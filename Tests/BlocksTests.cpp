@@ -134,6 +134,63 @@ auto tBoxes = test("BlocksFrustum/testsBoxesConservatively") = []
     check(!frustum.containsBox(Bounds {}), "an empty box is never visible");
 };
 
+auto tScreenRect = test("BlocksScreenFootprint/boxesProjectToTheirRectangle") = []
+{
+    auto viewProjection = cameraLookingDownMinusZ();
+
+    auto ahead = Bounds {};
+    ahead.include(Vec3 {-1.f, -1.f, -10.f});
+    ahead.include(Vec3 {1.f, 1.f, -10.f});
+    auto rect = screenRectOf(ahead, viewProjection);
+    auto corner = projected(viewProjection, {1.f, 1.f, -10.f});
+    check(nearlyEqual(rect.maximum.x, corner.x, 1e-4f));
+    check(nearlyEqual(rect.maximum.y, corner.y, 1e-4f));
+    check(nearlyEqual(rect.minimum.x, -corner.x, 1e-4f));
+
+    auto behind = Bounds {};
+    behind.include(Vec3 {-1.f, -1.f, 9.f});
+    behind.include(Vec3 {1.f, 1.f, 11.f});
+    check(screenRectOf(behind, viewProjection).empty());
+
+    auto aroundTheEye = Bounds {};
+    aroundTheEye.include(Vec3 {-1.f, -1.f, -1.f});
+    aroundTheEye.include(Vec3 {1.f, 1.f, 1.f});
+    check(screenRectOf(aroundTheEye, viewProjection) == ScreenRect::wholeScreen());
+
+    auto offToTheSide = Bounds {};
+    offToTheSide.include(Vec3 {50.f, -1.f, -10.f});
+    offToTheSide.include(Vec3 {60.f, 1.f, -10.f});
+    check(screenRectOf(offToTheSide, viewProjection).empty());
+    check(screenRectOf(Bounds {}, viewProjection).empty());
+};
+
+auto tOverlapLayers = test("BlocksScreenFootprint/overlapsLayerBackToFront") = []
+{
+    auto left = ScreenRect {{-1.f, -0.5f}, {-0.2f, 0.5f}};
+    auto right = ScreenRect {{0.2f, -0.5f}, {1.f, 0.5f}};
+    auto middle = ScreenRect {{-0.5f, -0.5f}, {0.5f, 0.5f}};
+    auto centre = ScreenRect {{-0.1f, -0.1f}, {0.1f, 0.1f}};
+
+    check(!left.overlaps(right) && left.overlaps(middle));
+    check(!ScreenRect {}.overlaps(ScreenRect::wholeScreen()));
+
+    auto apart = Vector<ScreenRect> {left, right};
+    check(overlapLayers(apart, 3) == Vector<int> {0, 0}, "side by side, one layer");
+    check(layerCountOf(overlapLayers(apart, 3)) == 1);
+
+    auto nested = Vector<ScreenRect> {left, right, middle};
+    check(overlapLayers(nested, 3) == Vector<int> {0, 0, 1},
+          "the nearest sees both behind it");
+
+    auto stacked = Vector<ScreenRect> {middle, centre, middle, centre};
+    check(overlapLayers(stacked, 4) == Vector<int> {0, 1, 2, 3});
+    check(overlapLayers(stacked, 2) == Vector<int> {0, 1, 1, 1},
+          "past the cap, all join the last layer");
+    check(overlapLayers(stacked, 0) == Vector<int> {0, 0, 0, 0});
+
+    check(overlapLayers({}, 3).empty() && layerCountOf({}) == 0);
+};
+
 auto tSpheres = test("BlocksFrustum/spheresGrowWithTheLargestScale") = []
 {
     auto bounds = Bounds {};
@@ -740,4 +797,64 @@ auto tBloomOff = test("BlocksBloom/offByDefault") = []
                        {0.4f, 0.3f, 0.2f}, settings.threshold, settings.softKnee),
                    {}),
           "a dim colour adds nothing to the glow");
+};
+
+auto tShaftSpots = test("BlocksLightShafts/holdsSpotsUpToTheMarchsLimit") = []
+{
+    auto lights = LightShaftLights {};
+    check(lights.empty(), "no light yet");
+
+    for (int index = 0; index < maxLightShaftSpots; ++index)
+        check(lights.addSpot(LightShaftSpot {}), "a spot within the limit");
+
+    check(!lights.addSpot(LightShaftSpot {}), "one past the limit is left out");
+    check(lights.numSpots == maxLightShaftSpots, "every spot within it is kept");
+    check(!lights.empty(), "spots alone light the haze");
+};
+
+auto tParallaxLayers = test("BlocksParallax/moreLayersAsTheViewGrazes") = []
+{
+    check(Shading::parallaxLayerCount(1.f) == Shading::fewestParallaxLayers);
+    check(Shading::parallaxLayerCount(0.f) == Shading::mostParallaxLayers);
+    check(Shading::parallaxLayerCount(0.5f) == 16.f);
+    check(Shading::parallaxLayerCount(-1.f) == Shading::mostParallaxLayers);
+};
+
+auto tParallaxSpan = test("BlocksParallax/spanRunsAwayFromTheEye") = []
+{
+    auto u = Vec3 {2.f, 0.f, 0.f};
+    auto v = Vec3 {0.f, 0.f, 2.f};
+    auto up = Vec3 {0.f, 1.f, 0.f};
+    auto diagonal = normalize(Vec3 {1.f, 1.f, 0.f});
+
+    auto span = Shading::parallaxRaySpan(u, v, diagonal, up, 0.1f);
+    check(nearlyEqual(span.x, -0.2f, 1e-5f), "45 degrees: a depth across");
+    check(nearlyEqual(span.y, 0.f, 1e-6f));
+
+    auto overhead = Shading::parallaxRaySpan(u, v, up, up, 0.1f);
+    check(overhead == Vec2 {}, "straight down stays put");
+
+    auto grazing = normalize(Vec3 {1.f, 0.01f, 0.f});
+    auto far = Shading::parallaxRaySpan(u, v, grazing, up, 0.1f);
+    auto limit = -0.2f / Shading::minimumParallaxCosine;
+    check(nearlyEqual(far.x, limit, 1e-3f), "a grazing ray's reach is capped");
+};
+
+auto tParallaxMarch = test("BlocksParallax/marchFindsTheField") = []
+{
+    auto span = Vec2 {1.f, 0.f};
+    auto constantDepth = [](float depth) { return [depth](Vec2) { return depth; }; };
+
+    auto deepest = Shading::parallaxOcclusionOffset(constantDepth(1.f), span, 8.f);
+    check(nearlyEqual(deepest.x, 1.f, 1e-4f), "an all-black field: the floor");
+
+    auto surface = Shading::parallaxOcclusionOffset(constantDepth(0.f), span, 8.f);
+    check(surface == Vec2 {}, "an all-white field: no offset");
+
+    auto between = Shading::parallaxOcclusionOffset(constantDepth(0.3f), span, 8.f);
+    check(nearlyEqual(between.x, 0.3f, 1e-4f), "refined between layers");
+
+    auto slope = [](Vec2 offset) { return 0.6f - 0.5f * offset.x; };
+    auto sloped = Shading::parallaxOcclusionOffset(slope, span, 8.f);
+    check(nearlyEqual(sloped.x, 0.4f, 1e-4f), "a planar field is met exactly");
 };

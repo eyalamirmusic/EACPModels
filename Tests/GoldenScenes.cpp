@@ -103,6 +103,63 @@ SceneResult litRoom()
     return result;
 }
 
+// One layered material's sweep, three spheres from none to full, in front
+// of the environment so transmission shows what is behind.
+SceneResult materialSweep(GalleryColumn column)
+{
+    auto scene = Scene {};
+    scene.model = makeExtensionSweep(column, {.steps = 3});
+    scene.camera = FramedOrbit {.yaw = 0.f, .pitch = 0.15f, .zoom = 0.9f};
+    scene.options = unmultisampled();
+    scene.options.showSky = true;
+    scene.width = 240;
+    scene.height = 96;
+    return {.scene = std::move(scene), .error = {}};
+}
+
+SceneResult multiscatterGrid()
+{
+    auto result = materialGrid(true, 1.f);
+    result.scene->options.multiscatterSpecular = true;
+    return result;
+}
+
+// The ground and cube under a wide rect light, the only light, seen from the
+// front and above so its reflection shows on the ground.
+SceneResult rectLight()
+{
+    auto light = makeRectLight({0.f, 2.f, -0.8f}, {0.f, 0.f, 0.4f}, 1.8f, 0.5f, 6.f);
+    light.colour = {1.f, 0.85f, 0.7f};
+
+    auto scene = Scene {};
+    scene.model = makeGroundAndCube();
+    scene.model.materials[0].roughnessFactor = 0.35f;
+    scene.camera = FramedOrbit {.yaw = 0.f, .pitch = 0.45f, .zoom = 0.75f};
+    scene.lights = Vector<PunctualLight> {light};
+    scene.options = shadowOptions(false);
+    scene.options.environmentIntensity = 0.05f;
+    scene.width = shadowImageSize;
+    scene.height = shadowImageSize;
+    return {.scene = std::move(scene), .error = {}};
+}
+
+// ShadowedCube's spot alone, its emitter a metre across: the shadow sharp
+// at the cube's base, softening away from it.
+SceneResult softSpotShadow()
+{
+    auto spot = makeSpotLight({0.6f, 2.6f, 0.9f}, {0.f, 0.f, 0.f}, 8.f, 0.6f, 0.9f);
+    spot.size = 1.f;
+
+    auto scene = Scene {};
+    scene.model = makeGroundAndCube();
+    scene.camera = overheadCamera();
+    scene.lights = Vector<PunctualLight> {spot};
+    scene.options = shadowOptions(true);
+    scene.width = shadowImageSize;
+    scene.height = shadowImageSize;
+    return {.scene = std::move(scene), .error = {}};
+}
+
 #ifdef EACP_MODELS_SAMPLE_DIRECTORY
 // A Khronos KHR_materials_* model from the front, as glTF-Sample-Viewer's
 // screenshots show it.
@@ -137,6 +194,17 @@ Vector<Entry> entries()
         {"MultiMaterial", [] { return turnedOwnAsset("MultiMaterial.glb"); }},
         {"ShadowedCube", shadowedCube},
         {"LitRoom", litRoom},
+        {"SheenSweep", [] { return materialSweep(GalleryColumn::Sheen); }},
+        {"AnisotropySweep", [] { return materialSweep(GalleryColumn::Anisotropy); }},
+        {"IridescenceSweep",
+         [] { return materialSweep(GalleryColumn::Iridescence); }},
+        {"DispersionSweep", [] { return materialSweep(GalleryColumn::Dispersion); }},
+        {"DiffuseTransmissionSweep",
+         [] { return materialSweep(GalleryColumn::DiffuseTransmission); }},
+        {"FlakesSweep", [] { return materialSweep(GalleryColumn::Flakes); }},
+        {"MultiscatterGrid", multiscatterGrid},
+        {"RectLight", rectLight},
+        {"SoftSpotShadow", softSpotShadow},
     };
 
 #ifdef EACP_MODELS_SAMPLE_DIRECTORY

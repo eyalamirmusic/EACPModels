@@ -4,6 +4,8 @@
 #include "FullscreenTriangle.h"
 
 #include <EACPModelsBlocks/Bloom/BloomComposite.h>
+#include <EACPModelsBlocks/Exposure/ExposureUniforms.h>
+#include <EACPModelsBlocks/Grading/ColourGrading.h>
 #include <EACPModelsBlocks/Shading/ToneCurve.h>
 #include <eacp/GPU/GPU.h>
 
@@ -49,11 +51,15 @@ enum class TonemapInput
 
 // Exposes the HDR target and maps it to the drawable through the blocks'
 // tone curves, chosen by the blocksToneCurve override (makeTonemapOverrides),
-// so each pipeline holds one curve.
+// so each pipeline holds one curve. The exposure is the manual one or the
+// blocks' AutoExposure's (autoExposure), and the blocks' colour grading
+// follows the curve, both left out by uniforms rather than variants.
 struct TonemapShader final : Blocks::ComposedProgram
 {
     eacp::GPU::Uniform<eacp::GPU::Texture2D> hdrImage;
     eacp::GPU::Uniform<eacp::GPU::Float> exposure;
+    Blocks::ExposureUniforms autoExposure;
+    Blocks::ColourGradingUniforms grading;
     Blocks::BloomCompositeUniforms bloom;
 
     TonemapShader()
@@ -71,6 +77,8 @@ struct TonemapShader final : Blocks::ComposedProgram
     void reflectMembers(eacp::GPU::ShaderVisitor& visitor) override
     {
         EACP_GPU_FIELDS(visitor, hdrImage, exposure)
+        autoExposure.visit(visitor);
+        grading.visit(visitor);
 
         if (input == TonemapInput::SceneWithBloom)
             bloom.visit(visitor);
@@ -93,14 +101,15 @@ struct TonemapShader final : Blocks::ComposedProgram
         if (input == TonemapInput::SceneWithBloom)
             hdr = Blocks::composeBloom(bloom, hdr, fragment);
 
-        auto exposed = max(hdr * exposure, 0.f);
+        auto exposed =
+            max(hdr * (exposure * Blocks::exposureOf(*this, autoExposure)), 0.f);
 
         auto mapped = Blocks::applyToneCurve(curve, exposed);
         auto isClampOnly = curve == static_cast<int>(Blocks::ToneCurve::None);
         auto encoded =
             select(isClampOnly, Blocks::Shading::srgbEncode(mapped), mapped);
 
-        setFragment(float4(encoded, 1.f));
+        setFragment(float4(Blocks::applyColourGrading(grading, encoded), 1.f));
     }
 
     const TonemapInput input;

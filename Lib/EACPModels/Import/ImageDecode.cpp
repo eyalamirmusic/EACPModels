@@ -1,6 +1,8 @@
 #include "ImageDecode.h"
 #include "OwnedResource.h"
 
+#include "../Textures/Ktx2.h"
+
 #include <limits>
 
 // Keep the loader's decoder local to this file. eacp-graphics also defines stbi_*.
@@ -34,5 +36,13 @@ std::optional<ImageData> decodeRgba8(Span<const std::uint8_t> encoded)
     auto bytes = static_cast<std::size_t>(image.width) * image.height * 4;
     image.rgba.assign(pixels->value, pixels->value + bytes);
     return image;
+}
+
+std::optional<ImageData> decodeImage(Span<const std::uint8_t> encoded)
+{
+    if (isKtx2(encoded))
+        return readKtx2(encoded);
+
+    return decodeRgba8(encoded);
 }
 } // namespace EACPModels

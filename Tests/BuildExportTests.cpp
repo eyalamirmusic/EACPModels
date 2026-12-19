@@ -80,6 +80,20 @@ auto tProvenanceFromGlb = test("AssetProvenance/readsWhatAGlbRecords") = []
     check(provenance->blenderVersion == "5.3.1");
 };
 
+auto tProvenanceEncoders = test("AssetProvenance/readsTheEncoders") = []
+{
+    auto glb = makeGlbHoldingJson(
+        R"({"asset":{"version":"2.0","extras":{"eacpProvenance":{)"
+        R"("formatVersion":1,"source":"Vault.py","options":[],)"
+        R"("encoders":["basisu 2.50.0"]}}}})");
+    auto provenance = readAssetProvenance(glb);
+
+    check(provenance.has_value());
+    if (provenance)
+        check(provenance->encoders.size() == 1
+              && provenance->encoders[0] == "basisu 2.50.0");
+};
+
 auto tProvenanceFromGltf = test("AssetProvenance/readsWhatAGltfRecords") = []
 {
     auto gltf = bytesOf(documentWithProvenance);
@@ -142,6 +156,7 @@ auto tExportedBoxRecordsSource =
     check(provenance->sourceSha256 == BLENDER_BOX_SOURCE_SHA256,
           "Box.glb is stale: build where Blender is found and commit it");
     check(provenance->options.empty());
+    check(provenance->encoders.empty(), "Box.py runs no encoder");
     check(!provenance->blenderVersion.empty());
 
     auto imported = importModel(*box);

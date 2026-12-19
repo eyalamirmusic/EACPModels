@@ -208,7 +208,12 @@ elseif (MODE STREQUAL "exportWithBlender")
     expect_records_source("${committed}/Box.glb" "${sources}/Box.py")
 
     # Other export options: Box.glb is exported again with them, and records
-    # them, and the .blend is too.
+    # them. The .blend has shown what it is here for, so it leaves the list
+    # rather than start another Blender beside Box.py's.
+    if (BLEND_SOURCE)
+        list(REMOVE_ITEM ASSET_SOURCES "${blend_name}")
+    endif ()
+
     set(ASSET_OPTIONS --quantize --lod-ratios 0.5)
     configure_project_or_fail("-DBLENDER_EXECUTABLE=${BLENDER}")
     build_project_or_fail(options_build)

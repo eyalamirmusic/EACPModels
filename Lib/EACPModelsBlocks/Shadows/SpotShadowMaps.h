@@ -29,6 +29,9 @@ struct SpotShadowFit final
     // How wide one texel is in world units, per unit of distance from the
     // light along its axis: 2 tan(fov / 2) / size.
     float texelWorldSizePerDistance = 0.f;
+    // The depth range the map was drawn over, which a soft shadow reads its
+    // blockers' distances back through (SpotSoftShadow).
+    ShadowDepthRange range;
 };
 
 // A spot light's perspective square over its cone (spotShadowFieldOfView),

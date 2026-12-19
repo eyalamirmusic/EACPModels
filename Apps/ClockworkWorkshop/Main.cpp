@@ -6,6 +6,7 @@
 int main(int argc, char** argv)
 {
     auto checkOnly = false;
+    auto benchmark = false;
     auto file = std::optional<eacp::FilePath> {};
     auto saveDirectory = std::optional<eacp::FilePath> {};
 
@@ -13,6 +14,7 @@ int main(int argc, char** argv)
         "ClockworkWorkshop",
         "A cinematic loop through a candle-lit clockwork workshop at night."};
     cli.flag("--check", checkOnly, "render known frames headlessly and verify them");
+    cli.flag("--bench", benchmark, "time a frame headlessly");
     cli.option("--save-frames",
                saveDirectory,
                "with --check, write the frames as PNGs here");
@@ -23,6 +25,9 @@ int main(int argc, char** argv)
 
     if (checkOnly)
         return ClockworkWorkshopDemo::runCheck(file, saveDirectory);
+
+    if (benchmark)
+        return ClockworkWorkshopDemo::runBenchmark(file);
 
     auto options = eacp::Graphics::WindowOptions {.title = "Clockwork Workshop",
                                                   .width = 1280,

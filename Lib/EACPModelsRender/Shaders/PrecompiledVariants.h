@@ -13,9 +13,65 @@
 // bundled and Khronos sample assets included. Header-only, for the shader tool.
 namespace EACPModels::Render
 {
-inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
+// A Vault texture set (albedo, ORM, normal and height maps) on a shadowed,
+// multiscatter variant with the layer `layer` turns on.
+inline PbrFeatures vaultTextured(PbrFeatures layer)
+{
+    layer.parallax = true;
+    layer.baseColourTexture = true;
+    layer.metallicRoughnessTexture = true;
+    layer.normalTexture = true;
+    layer.occlusionTexture = true;
+    layer.specularEnvironment = true;
+    layer.shadows = true;
+    layer.multiscatter = true;
+    return layer;
+}
+
+// The Vault demo's draws: shadowed, multiscatter, its texture sets on the
+// layered materials.
+inline eacp::Vector<PbrFeatures> vaultVariants()
 {
     return {
+        {.specularEnvironment = true, .shadows = true, .multiscatter = true},
+        {.specularEnvironment = true,
+         .shadows = true,
+         .clearcoat = true,
+         .multiscatter = true},
+        {.specularEnvironment = true,
+         .shadows = true,
+         .transmission = true,
+         .volume = true,
+         .multiscatter = true},
+        {.specularEnvironment = true,
+         .shadows = true,
+         .transmission = true,
+         .volume = true,
+         .dispersion = true,
+         .multiscatter = true},
+        {.specularEnvironment = true,
+         .shadows = true,
+         .transmission = true,
+         .iridescence = true,
+         .multiscatter = true},
+        vaultTextured({}),
+        vaultTextured({.clearcoat = true}),
+        vaultTextured({.sheen = true}),
+        vaultTextured({.anisotropy = true}),
+        vaultTextured({.iridescence = true}),
+        vaultTextured({.diffuseTransmission = true}),
+    };
+}
+
+inline PbrFeatures withTracedLighting(PbrFeatures features)
+{
+    features.tracedLighting = true;
+    return features;
+}
+
+inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
+{
+    auto variants = eacp::Vector<PbrFeatures> {
         {.specularEnvironment = true},
         {.baseColourTexture = true, .specularEnvironment = true},
         {.metallicRoughnessTexture = true, .specularEnvironment = true},
@@ -95,12 +151,47 @@ inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
          .specularExtension = true,
          .transmission = true,
          .volume = true},
+
+        {.specularEnvironment = true, .sheen = true},
+        {.specularEnvironment = true, .anisotropy = true},
+        {.specularEnvironment = true, .iridescence = true},
+        {.specularEnvironment = true,
+         .transmission = true,
+         .volume = true,
+         .dispersion = true},
+        {.specularEnvironment = true, .diffuseTransmission = true},
+        {.specularEnvironment = true, .clearcoat = true, .flakes = true},
+        {.specularEnvironment = true, .multiscatter = true},
+
+        {.specularEnvironment = true, .tracedLighting = true},
+        {.specularEnvironment = true, .shadows = true, .tracedLighting = true},
     };
+
+    // The Vault draws each both ways: ray traced, as it starts, and without
+    // once its T key turns the tracing off.
+    for (const auto& vault: vaultVariants())
+    {
+        variants.add(vault);
+        variants.add(withTracedLighting(vault));
+    }
+
+    return variants;
 }
 
 inline eacp::Vector<ShadowCasterFeatures> precompiledShadowCasterVariants()
 {
     return {{.instances = true}};
+}
+
+// The prepass draws the tests and demos make with temporal antialiasing on.
+inline eacp::Vector<GBufferFeatures> precompiledGBufferVariants()
+{
+    return {{.metallicRoughnessTexture = true},
+            {.metallicRoughnessTexture = true, .parallax = true},
+            {.instances = true},
+            {.skinning = true},
+            {.morphTargets = true},
+            {.baseColourTexture = true, .alphaMasked = true}};
 }
 
 // One tone curve per Tonemapper.

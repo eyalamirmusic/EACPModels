@@ -223,6 +223,23 @@ jobs:
       - name: Build
         run: cmake --build build
 
+      # A test binary that crashes on Windows can die with no log line, so
+      # Windows Error Reporting writes a minidump of any crashing process into
+      # the workspace for the step after the tests to analyse.
+      - name: Enable Windows crash dumps
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $dumps = Join-Path $env:GITHUB_WORKSPACE 'crash-dumps'
+          New-Item -ItemType Directory -Force -Path $dumps | Out-Null
+          $key = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps'
+          New-Item -Path $key -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpFolder -PropertyType ExpandString -Value $dumps -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpType -PropertyType DWord -Value 1 -Force | Out-Null
+          New-ItemProperty -Path $key -Name DumpCount -PropertyType DWord -Value 20 -Force | Out-Null
+          Get-ItemProperty -Path $key | Format-List DumpFolder, DumpType, DumpCount
+
       # Every ctest step gives a test without a TIMEOUT of its own 300 s, so a
       # hung suite fails the lane in minutes. The Linux lanes without a device
       # leave out the demos' --check entries, which fail rather than skip
@@ -231,7 +248,7 @@ jobs:
       - name: Test
         run: >
           ctest --test-dir build --output-on-failure -j 4 --timeout 300
-          ${{ runner.os == 'Linux' && !matrix.vulkan && '-E "^(Viewer|MaterialShowcase|AnimatedCharacter|LitScene|BlocksScene|ClockworkWorkshop)\."' || '' }}
+          ${{ runner.os == 'Linux' && !matrix.vulkan && '-E "^(Viewer|MaterialShowcase|AnimatedCharacter|LitScene|BlocksScene|ClockworkWorkshop|Vault)\."' || '' }}
 
       # -DEACP_MODELS_BUILD_RENDER=OFF, as a game drawing with the blocks
       # alone configures it: everything that links the PBR renderer must stand
@@ -257,6 +274,40 @@ jobs:
             ~/Library/Logs/DiagnosticReports/*.ips
             ~/Library/Logs/DiagnosticReports/*.crash
           if-no-files-found: warn
+
+      # The faulting module, exception and stack of each Windows crash dump,
+      # through the SDK's cdb for the runner's architecture, and the dumps.
+      - name: Analyse Windows crash dumps
+        if: failure() && runner.os == 'Windows'
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $dumps = Join-Path $env:GITHUB_WORKSPACE 'crash-dumps'
+          $files = @(Get-ChildItem -Path $dumps -Filter *.dmp -ErrorAction SilentlyContinue)
+          if ($files.Count -eq 0) { Write-Host "No crash dumps in $dumps"; exit 0 }
+          $arch = '${{ matrix.msvc-arch }}'
+          $cdb = "${env:ProgramFiles(x86)}\Windows Kits\10\Debuggers\$arch\cdb.exe"
+          if (-not (Test-Path $cdb)) { Write-Host "cdb not found at $cdb; skipping analysis"; exit 0 }
+          $pattern = 'FAULTING_MODULE|MODULE_NAME|IMAGE_NAME|ExceptionCode|EXCEPTION_CODE|FAILURE_BUCKET_ID|SYMBOL_NAME|PROCESS_NAME|^[0-9a-f`]+ [0-9a-f`]+ '
+          foreach ($file in $files)
+          {
+            Write-Host "::group::$($file.Name)"
+            $output = & $cdb -z $file.FullName -c '.symfix; .reload; !analyze -v; kb 30; q' 2>&1
+            $output | Select-String -Pattern $pattern | ForEach-Object { $_.Line }
+            $stack = $output | Select-String -Pattern '^STACK_TEXT:' -Context 0,30
+            if ($stack) { $stack.Context.PostContext }
+            Write-Host "::endgroup::"
+          }
+          exit 0
+
+      - name: Upload Windows crash dumps
+        if: failure() && runner.os == 'Windows'
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: crash-dumps-${{ matrix.cache-key }}
+          path: crash-dumps
+          if-no-files-found: ignore
 
       # Render images written by failed golden comparisons, for any lane.
       - name: Upload golden output

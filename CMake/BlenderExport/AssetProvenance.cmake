@@ -59,10 +59,12 @@ function(blender_json_quote out_var text)
 endfunction()
 
 # The provenance an export of SOURCE would record now. EXPORT_SCRIPT is left
-# out of it when not given, for checks that ignore the exporter.
+# out of it when not given, for checks that ignore the exporter. ENCODERS,
+# "<tool> <version>" each, are the encoders the export runs besides Blender
+# (blender_export_assets' ENCODERS), recorded only when there are some.
 function(blender_expected_provenance out_var)
     cmake_parse_arguments(PARSE_ARGV 1 ARG "" "SOURCE;EXPORT_SCRIPT"
-            "DEPENDS;OPTIONS")
+            "DEPENDS;OPTIONS;ENCODERS")
 
     cmake_path(GET ARG_SOURCE FILENAME source_name)
     cmake_path(GET ARG_SOURCE EXTENSION LAST_ONLY extension)
@@ -91,12 +93,23 @@ function(blender_expected_provenance out_var)
         string(JSON json SET "${json}" exportScriptSha256 "\"${script_hash}\"")
     endif ()
 
-    string(JSON json SET "${json}" options "[]")
+    _blender_json_set_strings(json "${json}" options ${ARG_OPTIONS})
+
+    if (ARG_ENCODERS)
+        _blender_json_set_strings(json "${json}" encoders ${ARG_ENCODERS})
+    endif ()
+
+    set(${out_var} "${json}" PARENT_SCOPE)
+endfunction()
+
+# JSON with MEMBER set to an array of the remaining arguments as strings.
+function(_blender_json_set_strings out_var json member)
+    string(JSON json SET "${json}" ${member} "[]")
     set(index 0)
 
-    foreach (option IN LISTS ARG_OPTIONS)
-        blender_json_quote(value "${option}")
-        string(JSON json SET "${json}" options ${index} "${value}")
+    foreach (text IN LISTS ARGN)
+        blender_json_quote(value "${text}")
+        string(JSON json SET "${json}" ${member} ${index} "${value}")
         math(EXPR index "${index} + 1")
     endforeach ()
 
@@ -152,30 +165,30 @@ function(_blender_json_member out_var json member)
     set(${out_var} "${value}" PARENT_SCOPE)
 endfunction()
 
-function(_blender_json_options out_var json)
-    string(JSON count ERROR_VARIABLE error LENGTH "${json}" options)
+function(_blender_json_strings out_var json member)
+    string(JSON count ERROR_VARIABLE error LENGTH "${json}" ${member})
 
     if (error)
         set(${out_var} "<none>" PARENT_SCOPE)
         return()
     endif ()
 
-    set(options "")
+    set(strings "")
 
     if (count GREATER 0)
         math(EXPR last "${count} - 1")
 
         foreach (index RANGE ${last})
-            string(JSON option GET "${json}" options ${index})
-            list(APPEND options "${option}")
+            string(JSON text GET "${json}" ${member} ${index})
+            list(APPEND strings "${text}")
         endforeach ()
     endif ()
 
-    set(${out_var} "${options}" PARENT_SCOPE)
+    set(${out_var} "${strings}" PARENT_SCOPE)
 endfunction()
 
 # The names of the fields where RECORDED is not what EXPECTED says, among
-# the format, the hashes in EXPECTED and the options.
+# the format, the hashes in EXPECTED, the options and the encoders.
 function(blender_provenance_differences out_var expected recorded)
     set(fields formatVersion sourceSha256 dependenciesSha256)
     string(JSON script_hash ERROR_VARIABLE no_script
@@ -196,12 +209,14 @@ function(blender_provenance_differences out_var expected recorded)
         endif ()
     endforeach ()
 
-    _blender_json_options(want "${expected}")
-    _blender_json_options(have "${recorded}")
+    foreach (member options encoders)
+        _blender_json_strings(want "${expected}" ${member})
+        _blender_json_strings(have "${recorded}" ${member})
 
-    if (NOT want STREQUAL have)
-        list(APPEND differences options)
-    endif ()
+        if (NOT want STREQUAL have)
+            list(APPEND differences ${member})
+        endif ()
+    endforeach ()
 
     set(${out_var} "${differences}" PARENT_SCOPE)
 endfunction()

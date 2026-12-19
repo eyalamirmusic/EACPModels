@@ -22,7 +22,9 @@ dependency fetched through CPM, never vendored or edited here.
 - `Lib/EACPModelsBlocks` — the `eacp-models-blocks` static library,
   namespace `EACPModels::Blocks`: pieces a game builds its own renderer
   from (`Program`, `Mesh`, `Culling`, `Instances`, `Shadows`, `Shading`,
-  `Sky`, `Quality`, `Bloom`). `Apps/BlocksScene` assembles them as a game would.
+  `Sky`, `Quality`, `Bloom`, `GBuffer`, `Temporal`, `Exposure`, `Grading`,
+  `Trace`, `Volumetrics`, `Focus`).
+  `Apps/BlocksScene` assembles them as a game would.
 - `Lib/EACPModelsRender` — the `eacp-models-render` PBR renderer, namespace
   `EACPModels::Render`, included as `<EACPModelsRender/EACPModelsRender.h>`.
 - `Apps/Viewer` — the `Viewer` demo: a `GPU::GPUView` in a window.
@@ -135,7 +137,24 @@ which fetch eacp themselves share one copy.
   own) with `Blocks::makeShadowCasterPipeline`, and `PbrShader` reads its
   `ShadowRecords` buffer through the blocks' lookups with `pbrShadowFilter`
   (`Taps9`) fixed, so it adds no variants. Keep shadow maths and lookups in
-  the blocks, not here. Its shader tool links the blocks too.
+  the blocks, not here. Its shader tool links the blocks too. With temporal
+  antialiasing (or `RenderOptions::gBuffer`) it draws `GBufferShader` into
+  the blocks' `GBufferTargets` first, with motion from the previous frame's
+  transforms it keeps, then resolves through the blocks'
+  `TemporalAntialiasing`; `TonemapShader` reads the blocks' `AutoExposure`
+  and colour grading through uniforms, which add no variants. Keep the
+  jitter, resolve, exposure and grading maths in the blocks. Its ray-traced
+  lighting (`RenderOptions::rtReflections`, `rtShadows`, `rtAo`, all off by
+  default) runs the blocks' `TracedLighting` over the trace geometry each
+  `GpuModel` builds at upload (`Tracing/`, rest pose, placements refitted
+  per frame) after the G-buffer, and `PbrShader` reads its records in the
+  `hasTracedLighting` variant (listed for D3D12 in `PrecompiledVariants.h`);
+  the blocks' `Tracer` runs on eacp's ray queries (hardware or eacp's
+  compute fallback; prepared with no pass open before the pass that traces),
+  and its kernels are precompiled with the blocks' other programs. `RenderOptions::lightShafts` and `depthOfField`
+  draw the blocks' `LightShafts` (before the temporal resolve) and
+  `DepthOfField` (after it). Keep the tracing, denoising, march and lens
+  maths in the blocks.
 - New sources go in the module's `CMakeLists.txt` under `target_sources(...)`.
   Platform-specific ones carry the platform as a suffix, as in eacp:
   `Thing-Linux.cpp`, `-Windows`, `-macOS`, `-Apple` (`.mm` for Objective-C++).
@@ -159,7 +178,11 @@ which fetch eacp themselves share one copy.
   downstream projects have it too) embeds it through eacp's ResEmbed.
   `blender_export_assets` (`CMake/BlenderExport.cmake`, its build and test
   steps in `CMake/BlenderExport/`) exports `.blend` and generator sources at
-  build time where Blender is found and uses the committed `.glb` otherwise;
+  build time where Blender is found and uses the committed `.glb` otherwise
+  (`ENCODERS basisu`, as the Vault's KTX2 textures need, also wants
+  Basis Universal's `basisu` at the release `CMake/Basisu.cmake` pins,
+  built once per machine by `cmake -P Tools/basisu/BuildBasisu.cmake`, and
+  records its version in the provenance);
   `blender_add_export_freshness_tests(<target>)`, called where tests are
   defined, registers the committed files' freshness tests. The provenance it records is read by `readAssetProvenance`
   (`Files/AssetProvenance.h`). Keep the two sides' hashing in step.

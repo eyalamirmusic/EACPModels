@@ -47,6 +47,34 @@ auto tGoldenShadowedCube =
 auto tGoldenLitRoom =
     test("Golden/litRoomFromItsCamera") = [] { checkSceneGolden("LitRoom"); };
 
+// The layered materials, one sweep each from none to full.
+auto tSheenGolden =
+    test("LayeredGolden/sheen") = [] { checkSceneGolden("SheenSweep"); };
+
+auto tAnisotropyGolden =
+    test("LayeredGolden/anisotropy") = [] { checkSceneGolden("AnisotropySweep"); };
+
+auto tIridescenceGolden =
+    test("LayeredGolden/iridescence") = [] { checkSceneGolden("IridescenceSweep"); };
+
+auto tDispersionGolden =
+    test("LayeredGolden/dispersion") = [] { checkSceneGolden("DispersionSweep"); };
+
+auto tDiffuseTransmissionGolden = test("LayeredGolden/diffuseTransmission") = []
+{ checkSceneGolden("DiffuseTransmissionSweep"); };
+
+auto tFlakesGolden = test("LayeredGolden/flakesUnderClearcoat") = []
+{ checkSceneGolden("FlakesSweep"); };
+
+auto tMultiscatterGolden = test("LayeredGolden/multiscatterMaterialGrid") = []
+{ checkSceneGolden("MultiscatterGrid"); };
+
+auto tRectLightGolden =
+    test("AreaLightGolden/rectLight") = [] { checkSceneGolden("RectLight"); };
+
+auto tSoftSpotGolden = test("AreaLightGolden/softSpotShadow") = []
+{ checkSceneGolden("SoftSpotShadow"); };
+
 #ifdef EACP_MODELS_SAMPLE_DIRECTORY
 // The Khronos KHR_materials_* models from the front, as glTF-Sample-Viewer's
 // screenshots show them.

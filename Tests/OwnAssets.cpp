@@ -2,6 +2,7 @@
 
 #include <NanoTest/NanoTest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <string>
 #include <string_view>
@@ -358,5 +359,40 @@ auto tOwnTwoBoneRig = test("OwnAssets/twoBoneRig") = []
     check(middle.maximum.z - middle.minimum.z > 0.8f,
           "the upper bone folds forwards");
     check(end.maximum.y > 1.99f, "and ends upright again");
+};
+
+auto tOwnVaultHeights = test("OwnAssets/vaultHeightMaps") = []
+{
+    auto result = importGltf(ownAssetPath("Vault.glb"));
+    check(result.model.has_value(), result.error);
+    if (!result.model)
+        return;
+
+    const auto& model = *result.model;
+    for (const auto& warning: model.warnings)
+        check(warning.find("EACP_materials_height") == std::string::npos, warning);
+
+    auto withHeight = 0;
+    for (const auto& material: model.materials)
+    {
+        if (!material.height)
+            continue;
+        ++withHeight;
+        const auto& texture = material.height->texture;
+        check(texture.textureIndex >= 0
+                  && texture.textureIndex < model.textures.size(),
+              material.name);
+        check(material.height->scale > 0 && material.height->scale < 0.02f,
+              material.name);
+    }
+    check(withHeight == 7, "every textured exhibit has a height map");
+
+    for (const auto* name: {"Marble", "Plaster", "Stone", "BrushedSteel"})
+    {
+        auto found = std::ranges::find_if(model.materials,
+                                          [&](const auto& material)
+                                          { return material.name == name; });
+        check(found != model.materials.end() && found->height.has_value(), name);
+    }
 };
 #endif

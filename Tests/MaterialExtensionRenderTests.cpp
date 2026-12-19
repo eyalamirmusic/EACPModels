@@ -132,6 +132,132 @@ auto tFeatures = test("MaterialMaps/variantsFollowTheExtensions") = []
     check(!features.specularExtension && !features.clearcoat);
 };
 
+auto tLayeredMaps = test("MaterialMaps/layeredTexturesTakeLayers") = []
+{
+    auto model = Model {};
+    auto colour = addImage(model, 2, 2, {200, 100, 50, 255});
+    auto data = addImage(model, 2, 2, {128, 255, 0, 255});
+
+    auto material = Material {};
+    material.sheen = SheenLayer {};
+    material.sheen->colourTexture = slotOf(colour);
+    material.anisotropy = AnisotropyLayer {.strength = 1.f};
+    material.anisotropy->texture = slotOf(data);
+    material.iridescence = IridescenceLayer {};
+    material.iridescence->thicknessTexture = slotOf(data);
+    material.diffuseTransmission = DiffuseTransmissionLayer {};
+    material.diffuseTransmission->colourTexture = slotOf(colour);
+    material.height = HeightLayer {.texture = slotOf(data), .scale = 0.004f};
+
+    auto layout = materialMapLayout(model, material);
+    check(layout.textures == Vector<int> {colour, data});
+    check(layout.layers[indexOf(MaterialMap::sheenColour)] == 0);
+    check(layout.layers[indexOf(MaterialMap::anisotropy)] == 1);
+    check(layout.layers[indexOf(MaterialMap::iridescenceThickness)] == 1);
+    check(layout.layers[indexOf(MaterialMap::diffuseTransmissionColour)] == 0);
+    check(layout.layers[indexOf(MaterialMap::height)] == 1);
+    check(layout.layers[indexOf(MaterialMap::sheenRoughness)] == -1);
+};
+
+auto tHeightMap = test("MaterialMaps/heightMapTakesTheLastLayerSlot") = []
+{
+    check(indexOf(MaterialMap::height) == materialMapCount - 1);
+    check(materialMapUvMatrices == 8, "map 14 needs an eighth matrix");
+
+    auto model = Model {};
+    auto height = addImage(model, 4, 4, {90, 90, 90, 255});
+
+    auto material = Material {};
+    material.height = HeightLayer {.texture = slotOf(height), .scale = 0.002f};
+
+    auto layout = materialMapLayout(model, material);
+    check(layout.textures == Vector<int> {height});
+    check(layout.layers[indexOf(MaterialMap::height)] == 0);
+};
+
+auto tParallaxFeature = test("MaterialMaps/parallaxNeedsAHeightMapAndScale") = []
+{
+    auto model = Model {};
+    auto height = addImage(model, 2, 2, {128, 128, 128, 255});
+
+    auto material = Material {};
+    model.materials.add(material);
+
+    material.height = HeightLayer {.texture = slotOf(height), .scale = 0.003f};
+    model.materials.add(material);
+
+    material.height->scale = 0.f;
+    model.materials.add(material);
+
+    material.height = HeightLayer {.scale = 0.003f};
+    model.materials.add(material);
+
+    auto gpuModel = GpuModel::upload(model);
+    if (!gpuModel.isValid())
+        return;
+
+    auto environment = PbrEnvironment::neutral();
+    auto format = GPU::PixelFormat::RGBA16Float;
+    auto featuresOf = [&](int index)
+    {
+        return pbrFeaturesFor(
+            gpuModel, gpuModel.materials[index], environment, format);
+    };
+
+    check(!featuresOf(0).parallax, "no height layer");
+    check(featuresOf(1).parallax, "a height map with a scale");
+    check(gpuModel.materials[1].extensions.heightScale == 0.003f);
+    check(!featuresOf(2).parallax, "a zero scale is flat");
+    check(!featuresOf(3).parallax, "a scale without a map");
+
+    auto unlit = gpuModel.materials[1];
+    unlit.unlit = true;
+    check(!pbrFeaturesFor(gpuModel, unlit, environment, format).parallax);
+};
+
+auto tLayeredFeatures = test("MaterialMaps/layeredVariantsFollowTheLayers") = []
+{
+    auto model = Model {};
+    auto material = Material {};
+    material.sheen = SheenLayer {};
+    material.anisotropy = AnisotropyLayer {};
+    material.iridescence = IridescenceLayer {};
+    material.diffuseTransmission = DiffuseTransmissionLayer {};
+    material.dispersion = 0.5f;
+    model.materials.add(material);
+
+    material.sheen->colourFactor = {0.5f, 0.2f, 0.1f};
+    material.anisotropy->strength = 0.6f;
+    material.iridescence->factor = 1.f;
+    material.diffuseTransmission->factor = 0.4f;
+    material.flakes = FlakeLayer {.coverage = 0.3f};
+    model.materials.add(material);
+
+    material.transmission = TransmissionLayer {.factor = 1.f};
+    material.volume = VolumeLayer {.thicknessFactor = 1.f};
+    model.materials.add(material);
+
+    auto gpuModel = GpuModel::upload(model);
+    if (!gpuModel.isValid())
+        return;
+
+    auto environment = PbrEnvironment::neutral();
+    auto format = GPU::PixelFormat::RGBA16Float;
+    auto featuresOf = [&](int index)
+    {
+        return pbrFeaturesFor(
+            gpuModel, gpuModel.materials[index], environment, format);
+    };
+
+    check(featuresOf(0) == PbrFeatures {}, "layers at their defaults are free");
+
+    auto features = featuresOf(1);
+    check(features.sheen && features.anisotropy && features.iridescence);
+    check(features.diffuseTransmission && features.flakes);
+    check(!features.dispersion, "dispersion needs a volume");
+    check(featuresOf(2).dispersion);
+};
+
 namespace
 {
 struct ExtensionView final : GPUView
@@ -476,4 +602,61 @@ auto tTransmissionReplacesDiffuse =
     auto behind = centreMean(renderSphere(
         litFrom(glass, std::numbers::pi_v<float>), "TransmissiveSunBehind", 0.f));
     check(behind.r > through.r + 0.1f, "a sun behind shines through");
+};
+
+namespace
+{
+int addStripes(Model& model, int stripes)
+{
+    auto image = ImageData {};
+    image.width = stripes * 4;
+    image.height = 4;
+
+    for (int y = 0; y < image.height; ++y)
+        for (int x = 0; x < image.width; ++x)
+        {
+            auto shade = std::uint8_t((x / 4) % 2 == 0 ? 230 : 20);
+            for (auto channel: Array<std::uint8_t, 4> {shade, shade, shade, 255})
+                image.rgba.add(channel);
+        }
+
+    model.images.add(image);
+    model.textures.add(TextureRef {.imageIndex = model.images.size() - 1});
+    return model.textures.size() - 1;
+}
+
+Image renderStripedSphere(std::optional<std::uint8_t> height, std::string_view name)
+{
+    auto material = dielectric({1.f, 1.f, 1.f, 1.f}, 0.8f);
+    auto model = sphereModel(material);
+    model.materials[0].baseColourTexture = slotOf(addStripes(model, 16));
+
+    if (height)
+        model.materials[0].height = HeightLayer {
+            .texture =
+                slotOf(addImage(model, 4, 4, {*height, *height, *height, 255})),
+            .scale = 0.15f};
+
+    return renderSphere(model, name);
+}
+} // namespace
+
+auto tParallaxShifts = test("MaterialExtensionRender/parallaxShiftsTheTexture") = []
+{
+    if (!hasDevice())
+        return;
+
+    auto flat = renderStripedSphere(std::nullopt, "ParallaxNone");
+    auto atSurface = renderStripedSphere(255, "ParallaxWhiteHeight");
+    auto sunken = renderStripedSphere(0, "ParallaxBlackHeight");
+    check(flat.isValid() && atSurface.isValid() && sunken.isValid());
+
+    auto unchanged = compareImages(atSurface, flat, 2);
+    check(unchanged.maxError <= 2, "a white height map is the surface itself");
+
+    auto shifted = compareImages(sunken, flat, 16);
+    check(shifted.overThresholdFraction > 0.05f, shifted.describe());
+
+    auto facing = luminance(centreMean(sunken)) - luminance(centreMean(flat));
+    check(std::abs(facing) < 0.05f, "facing the eye, the ray goes straight down");
 };

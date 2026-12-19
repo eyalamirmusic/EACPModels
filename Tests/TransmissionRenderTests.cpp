@@ -277,6 +277,7 @@ auto tCopyOnlyWhenNeeded =
     auto withGlass = renderGlass(glassScene(0.f, true), "GlassRedBehind");
     check(withGlass.draws.sceneColourCopied);
     check(withGlass.draws.transmissiveDraws == 1);
+    check(withGlass.draws.transmissionLayers == 1, "one copy without nesting");
     check(withGlass.draws.draws == 2, "both spheres drawn across the two passes");
 
     auto opaqueModel = Model {};
@@ -449,4 +450,58 @@ auto tFrontLightShadowed =
     check(upperMean(open.image) > 0.4f, "the sun shines through the glass top");
     check(upperMean(shaded.image) < upperMean(open.image) - 0.25f,
           "the ball's shadow stops the sun passing through the glass");
+};
+
+namespace
+{
+Material redGlass()
+{
+    auto material = glass(0.f);
+    material.baseColourFactor = {1.f, 0.f, 0.f, 1.f};
+    return material;
+}
+
+Material glowingWhite()
+{
+    auto material = Material {};
+    material.baseColourFactor = {0.f, 0.f, 0.f, 1.f};
+    material.emissiveFactor = {1.f, 1.f, 1.f};
+    return material;
+}
+
+// A red glass sphere in front of a white light-emitting one, and optionally a
+// clear glass pane, a sphere, in front of both on the camera's axis.
+Model nestedGlassScene(bool withPane)
+{
+    auto model = Model {};
+
+    if (withPane)
+        addSphere(model, 1.f, glass(0.f), placedAt({}));
+
+    addSphere(model, 0.5f, redGlass(), placedAt({0.f, 0.f, -2.f}));
+    addSphere(model, 1.5f, glowingWhite(), placedAt({0.f, 0.f, -4.f}));
+    model.bounds = boxBounds({-1.5f, -1.5f, -5.5f}, {1.5f, 1.5f, 1.f});
+    return model;
+}
+} // namespace
+
+auto tNestedGlass = test("Transmission/glassSeesGlassBehindIt") = []
+{
+    if (!hasDevice())
+        return;
+
+    auto nested = renderGlass(nestedGlassScene(true), "GlassInFrontOfRedGlass");
+    auto alone = renderGlass(nestedGlassScene(false), "RedGlassAlone");
+    check(nested.image.isValid() && alone.image.isValid());
+
+    auto seenThroughPane = redness(centreMean(nested.image));
+    auto seenDirectly = redness(centreMean(alone.image));
+    check(seenDirectly > 0.2f, "the red glass tints the white light behind it");
+    check(seenThroughPane > 0.2f, "the red glass is seen through the clear pane");
+    check(std::abs(seenThroughPane - seenDirectly) < 0.2f,
+          "the clear pane barely changes it");
+
+    check(nested.draws.transmissionLayers == 2, "the pane draws a layer later");
+    check(nested.draws.transmissiveDraws == 2);
+    check(alone.draws.transmissionLayers == 1);
 };

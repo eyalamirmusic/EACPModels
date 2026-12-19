@@ -41,6 +41,15 @@ struct PbrFeatures
     bool clearcoat = false;
     bool transmission = false;
     bool volume = false;
+    bool sheen = false;
+    bool anisotropy = false;
+    bool iridescence = false;
+    bool dispersion = false;
+    bool diffuseTransmission = false;
+    bool flakes = false;
+    bool parallax = false;
+    bool multiscatter = false;
+    bool tracedLighting = false;
 
     bool operator==(const PbrFeatures&) const = default;
 
@@ -63,6 +72,42 @@ struct PbrFeatures
         values.set("hasClearcoat", clearcoat);
         values.set("hasTransmission", transmission);
         values.set("hasVolume", volume);
+        values.set("hasSheen", sheen);
+        values.set("hasAnisotropy", anisotropy);
+        values.set("hasIridescence", iridescence);
+        values.set("hasDispersion", dispersion);
+        values.set("hasDiffuseTransmission", diffuseTransmission);
+        values.set("hasFlakes", flakes);
+        values.set("hasParallax", parallax);
+        values.set("multiscatterSpecular", multiscatter);
+        values.set("hasTracedLighting", tracedLighting);
+        return values;
+    }
+};
+
+// The GBufferShader variant a prepass draw needs, as PbrFeatures is PbrShader's.
+struct GBufferFeatures
+{
+    bool baseColourTexture = false;
+    bool metallicRoughnessTexture = false;
+    bool alphaMasked = false;
+    bool skinning = false;
+    bool morphTargets = false;
+    bool instances = false;
+    bool parallax = false;
+
+    bool operator==(const GBufferFeatures&) const = default;
+
+    GPU::OverrideValues overrides() const
+    {
+        auto values = GPU::OverrideValues {};
+        values.set("hasBaseColourTexture", baseColourTexture);
+        values.set("hasMetallicRoughnessTexture", metallicRoughnessTexture);
+        values.set("alphaMasked", alphaMasked);
+        values.set("hasSkinning", skinning);
+        values.set("hasMorphTargets", morphTargets);
+        values.set("hasInstances", instances);
+        values.set("hasParallax", parallax);
         return values;
     }
 };

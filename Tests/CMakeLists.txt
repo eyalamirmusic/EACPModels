@@ -47,6 +47,7 @@ nano_add_executable(EACPModelsTests
             GltfImporter.cpp
             ImageDecode.cpp
             KhronosMaterials.cpp
+            LayeredMaterialTests.cpp
             LevelOfDetailTests.cpp
             LibraryHelpers.cpp
             LightsAndUvTransform.cpp
@@ -60,6 +61,7 @@ nano_add_executable(EACPModelsTests
             PoseEvaluationTests.cpp
             ProceduralTests.cpp
             ShadowMathsTests.cpp
+            TextureTests.cpp
         TARGETS eacp-models)
 
 target_compile_definitions(EACPModelsTests PRIVATE
@@ -117,6 +119,10 @@ blender_add_asset_freshness_test(NAME BlenderExport.otherOptionsFail
         ASSET "${build_export_directory}/Box.glb"
         SOURCE "${build_export_directory}/Box.py"
         OPTIONS --selected-only)
+blender_add_asset_freshness_test(NAME BlenderExport.otherEncodersFail
+        ASSET "${build_export_directory}/Box.glb"
+        SOURCE "${build_export_directory}/Box.py"
+        ENCODERS basisu)
 blender_add_asset_freshness_test(NAME BlenderExport.otherDependenciesFail
         ASSET "${build_export_directory}/Box.glb"
         SOURCE "${build_export_directory}/Box.py"
@@ -134,6 +140,8 @@ set_tests_properties(BlenderExport.staleSourceFails PROPERTIES
         PASS_REGULAR_EXPRESSION "Box\\.glb is stale: its sourceSha256 differ")
 set_tests_properties(BlenderExport.otherOptionsFail PROPERTIES
         PASS_REGULAR_EXPRESSION "Box\\.glb is stale: its options differ")
+set_tests_properties(BlenderExport.otherEncodersFail PROPERTIES
+        PASS_REGULAR_EXPRESSION "Box\\.glb is stale: its encoders differ")
 set_tests_properties(BlenderExport.otherDependenciesFail PROPERTIES
         PASS_REGULAR_EXPRESSION "its dependenciesSha256 differ")
 set_tests_properties(BlenderExport.otherExporterFails PROPERTIES
@@ -186,7 +194,10 @@ if (TARGET eacp-models-render)
                 RenderTests.cpp
                 ShadowRenderTests.cpp
                 SkinningRenderTests.cpp
+                TemporalRenderTests.cpp
                 TouchNavigationTests.cpp
+                TraceRenderTests.cpp
+                TracedRenderTests.cpp
                 TransmissionRenderTests.cpp
             TARGETS eacp-models-render eacp-test-support)
 
@@ -206,6 +217,16 @@ if (TARGET eacp-models-render)
     if (TARGET eacp-models-render-shaders)
         target_sources(EACPModelsRenderTests PRIVATE PrecompiledShaderTests.cpp)
     endif ()
+
+    # The Vault demo's exhibits close up, from its own camera poses and look.
+    if (TARGET Vault)
+        target_sources(EACPModelsRenderTests PRIVATE
+                VaultGoldenTests.cpp
+                "${PROJECT_SOURCE_DIR}/Apps/Vault/VaultExhibits.cpp"
+                "${PROJECT_SOURCE_DIR}/Apps/Vault/VaultLook.cpp")
+        target_include_directories(EACPModelsRenderTests PRIVATE
+                "${PROJECT_SOURCE_DIR}/Apps/Vault")
+    endif ()
 endif ()
 
 # The building blocks on their own: CPU tests of culling, instance lists,
@@ -216,6 +237,9 @@ if (TARGET eacp-models-blocks)
             SOURCES
                 BlocksTests.cpp
                 BlocksRenderTests.cpp
+                BlocksTextureTests.cpp
+                TemporalTests.cpp
+                TraceTests.cpp
                 "${PROJECT_SOURCE_DIR}/Apps/BlocksScene/BlocksSceneView.cpp"
                 "${PROJECT_SOURCE_DIR}/Apps/BlocksScene/SceneSurfaceProgram.cpp"
             TARGETS eacp-models-blocks)
@@ -227,6 +251,12 @@ if (TARGET eacp-models-blocks)
     if (TARGET eacp-models-blocks-shaders)
         target_compile_definitions(EACPModelsBlocksTests PRIVATE
                 EACP_MODELS_BLOCKS_PRECOMPILED=1)
+    endif ()
+
+    # The tracer on the device. On the web these run as pages in headless
+    # Chrome instead (EACPModelsTraceWebTests), node having no WebGPU.
+    if (NOT EMSCRIPTEN)
+        target_sources(EACPModelsBlocksTests PRIVATE TraceDeviceTests.cpp)
     endif ()
     eacp_models_add_ios_test_bundle(EACPModelsBlocksTests
             com.eacpmodels.blockstests)
@@ -316,6 +346,16 @@ if (TARGET ClockworkWorkshop)
     endif ()
 endif ()
 
+# The vault Assets/src/Vault.py generates: its committed export is current,
+# and the Vault demo renders its loop headlessly.
+if (TARGET Vault)
+    blender_add_export_freshness_tests(Vault)
+
+    if (NOT EMSCRIPTEN)
+        add_test(NAME Vault.check COMMAND Vault --check)
+    endif ()
+endif ()
+
 # The web runs the suites under node on the host's file system, so the asset
 # paths above resolve, with one ctest entry per group, as eacp registers its
 # own; the render suite stands down there, node having no WebGPU device. The
@@ -334,26 +374,52 @@ if (EMSCRIPTEN)
         endif ()
     endforeach ()
 
+    # The trace kernels on WebGPU: the tracer's device cases, on eacp's
+    # compute fallback, as pages in headless Chrome, which is what shows they
+    # fit WebGPU's default limits. A page has no file system, and a readback waits on the nested
+    # pump, as in eacp's own GPUTests.
+    if (TARGET eacp-models-blocks)
+        nano_add_executable(EACPModelsTraceWebTests
+                SOURCES TraceDeviceTests.cpp
+                TARGETS eacp-models-blocks)
+        eacp_web_link_options(trace_web_link_options)
+        target_link_options(EACPModelsTraceWebTests PRIVATE ${trace_web_link_options})
+        target_link_libraries(EACPModelsTraceWebTests PRIVATE eacp-core-nested-pump)
+        set_target_properties(EACPModelsTraceWebTests PROPERTIES
+                EACP_WEB_NESTED_PUMP TRUE)
+        eacp_web_discover_tests(EACPModelsTraceWebTests HEADLESS)
+        list(APPEND web_suites EACPModelsTraceWebTests)
+    endif ()
+
     file(WRITE "${CMAKE_BINARY_DIR}/CTestCustom.cmake"
             "set(CTEST_CUSTOM_TESTS_IGNORE ${web_suites})\n")
 
     foreach (app Viewer MaterialShowcase AnimatedCharacter LitScene BlocksScene
-            ClockworkWorkshop)
+            ClockworkWorkshop Vault)
         if (TARGET ${app})
             eacp_web_add_app_tests(${app} RUN_FOR 3)
         endif ()
     endforeach ()
 
-    # The workshop's first frame is the heaviest of the demos' on SwiftShader,
-    # where the smoke run waits for it: about twice the others', so it gets
-    # twice their 60 s.
-    if (TEST ClockworkWorkshopHeadless)
-        set_tests_properties(ClockworkWorkshopHeadless PROPERTIES TIMEOUT 120)
-    endif ()
+    # The workshop's and the vault's first frames are the heaviest of the
+    # demos' on SwiftShader, where the smoke run waits for them: about twice
+    # the others', so they get twice their 60 s.
+    foreach (heavy ClockworkWorkshopHeadless VaultHeadless)
+        if (TEST ${heavy})
+            set_tests_properties(${heavy} PROPERTIES TIMEOUT 120)
+        endif ()
+    endforeach ()
 
     if (TARGET MaterialShowcase)
         eacp_web_add_app_tests(MaterialShowcase NAME MaterialShowcaseExtensions
                 RUN_FOR 3 ARGUMENTS --extensions)
+    endif ()
+
+    # The G-buffer prepass, temporal resolve and auto-exposure passes within
+    # WebGPU's default limits.
+    if (TARGET Viewer)
+        eacp_web_add_app_tests(Viewer NAME ViewerTemporal
+                RUN_FOR 3 ARGUMENTS --temporal)
     endif ()
 
     # The cascaded shadows: a depth array sampled with a comparison on WebGPU.

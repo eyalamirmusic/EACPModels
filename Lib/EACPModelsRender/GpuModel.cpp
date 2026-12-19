@@ -1,11 +1,15 @@
 #include "GpuModel.h"
 
 #include "PbrBinding.h"
+#include "Tracing/TracedScene.h"
 
 #include <EACPModels/Animation/Hierarchy.h>
 #include <EACPModels/Animation/SkinPalette.h>
+#include <EACPModels/Lighting/ShadingTables.h>
 #include <EACPModels/Maths/NormalMatrix.h>
 #include <EACPModels/Scene/SceneTraversal.h>
+#include <EACPModels/Threads/Concurrently.h>
+#include <EACPModelsBlocks/Textures/ImageTextures.h>
 
 #include <algorithm>
 #include <cmath>
@@ -128,6 +132,15 @@ GPU::Buffer makeFallbackStorageBuffer(GPU::Device& device)
         identity.data(), sizeof(float) * 16, GPU::BufferUsage::Storage);
 }
 
+GPU::Buffer makeShadingTableBuffer(GPU::Device& device)
+{
+    const auto& records = shadingTableRecords();
+    return device.makeBuffer(records.data(),
+                             static_cast<std::int64_t>(records.size())
+                                 * sizeof(float),
+                             GPU::BufferUsage::Storage);
+}
+
 GPU::Buffer makeIdentityInstanceBuffer(GPU::Device& device)
 {
     const auto identity = Blocks::InstanceTransform::from(Mat4 {});
@@ -148,14 +161,7 @@ void uploadLights(GPU::Device& device, const Model& model, GpuModel& result)
 
 GPU::Sampler makeDefaultSampler(GPU::Device& device)
 {
-    auto desc = GPU::SamplerDescriptor {};
-    desc.addressU = GPU::SamplerAddressMode::Repeat;
-    desc.addressV = GPU::SamplerAddressMode::Repeat;
-    desc.addressW = GPU::SamplerAddressMode::Repeat;
-    desc.minFilter = GPU::SamplerFilter::Linear;
-    desc.magFilter = GPU::SamplerFilter::Linear;
-    desc.mipFilter = GPU::SamplerMipFilter::Linear;
-    return device.makeSampler(desc);
+    return device.makeSampler(Blocks::materialSamplerDescriptor());
 }
 
 void uploadSamplers(GPU::Device& device, const Model& model, GpuModel& result)
@@ -171,48 +177,30 @@ void uploadSamplers(GPU::Device& device, const Model& model, GpuModel& result)
         desc.minFilter = toFilter(sampler.minFilter);
         desc.magFilter = toFilter(sampler.magFilter);
         desc.mipFilter = toMipFilter(sampler.mipFilter);
-        result.samplers.add(device.makeSampler(desc));
+        result.samplers.add(device.makeSampler(Blocks::withAnisotropy(desc)));
     }
 }
 
 void uploadTextures(GPU::Device& device, const Model& model, GpuModel& result)
 {
     auto srgbFlags = collectSrgbTextures(model);
+    auto prepared = Vector<Blocks::PreparedImageTexture> {};
+    prepared.resize(model.textures.size());
+
+    forEachConcurrently(
+        model.textures.size(),
+        [&](int i)
+        {
+            auto imageIndex = model.textures[i].imageIndex;
+            if (imageIndex >= 0 && imageIndex < model.images.size())
+                prepared[i] = Blocks::prepareImageTexture(
+                    device, model.images[imageIndex], srgbFlags[i] != 0);
+        });
+
     result.textures.reserve(model.textures.size());
 
-    for (int i = 0; i < model.textures.size(); ++i)
-    {
-        const auto& texRef = model.textures[i];
-        auto validImage =
-            texRef.imageIndex >= 0 && texRef.imageIndex < model.images.size();
-
-        if (!validImage)
-        {
-            result.textures.add(
-                device.makeTexture(GPU::TextureDescriptor {}, nullptr));
-            continue;
-        }
-
-        const auto& image = model.images[texRef.imageIndex];
-        auto expectedBytes =
-            static_cast<std::int64_t>(image.width) * image.height * 4;
-
-        if (image.width <= 0 || image.height <= 0
-            || static_cast<std::int64_t>(image.rgba.size()) < expectedBytes)
-        {
-            result.textures.add(
-                device.makeTexture(GPU::TextureDescriptor {}, nullptr));
-            continue;
-        }
-
-        auto desc = GPU::TextureDescriptor {};
-        desc.width = image.width;
-        desc.height = image.height;
-        desc.mipmapped = true;
-        desc.format = srgbFlags[i] != 0 ? GPU::TextureFormat::RGBA8UnormSrgb
-                                        : GPU::TextureFormat::RGBA8Unorm;
-        result.textures.add(device.makeTexture(desc, image.rgba.data()));
-    }
+    for (const auto& texture: prepared)
+        result.textures.add(Blocks::makeImageTexture(device, texture));
 }
 
 GpuTextureSlot convertSlot(const Model& model, const TextureSlot& slot)
@@ -261,6 +249,41 @@ GpuMaterialExtensions convertExtensions(const Model& model, const Material& mate
         if (std::isfinite(volume->attenuationDistance))
             result.attenuationDistance = volume->attenuationDistance;
     }
+
+    if (const auto& sheen = material.sheen)
+    {
+        const auto& colour = sheen->colourFactor;
+        result.sheen = std::max({colour.x, colour.y, colour.z}) > 0.f;
+        result.sheenColourFactor = colour;
+        result.sheenRoughness = sheen->roughnessFactor;
+    }
+
+    if (const auto& anisotropy = material.anisotropy)
+    {
+        result.anisotropyStrength = std::clamp(anisotropy->strength, 0.f, 1.f);
+        result.anisotropyRotation = anisotropy->rotation;
+    }
+
+    if (const auto& iridescence = material.iridescence)
+    {
+        result.iridescenceFactor = iridescence->factor;
+        result.iridescenceIor = iridescence->ior;
+        result.iridescenceThicknessMin = iridescence->thicknessMin;
+        result.iridescenceThicknessMax = iridescence->thicknessMax;
+    }
+
+    result.dispersion = material.dispersion;
+
+    if (const auto& diffuse = material.diffuseTransmission)
+    {
+        result.diffuseTransmissionFactor = diffuse->factor;
+        result.diffuseTransmissionColour = diffuse->colourFactor;
+    }
+
+    result.flakes = material.flakes;
+
+    if (const auto& height = material.height)
+        result.heightScale = std::max(height->scale, 0.f);
 
     auto slots = materialMapSlots(material);
     for (int map = 0; map < materialMapCount; ++map)
@@ -644,9 +667,11 @@ GpuModel GpuModel::upload(const Model& model)
     uploadMaterialMaps(device, model, result);
     uploadMeshes(device, model, result);
     collectDrawInstances(device, model, result);
+    result.traceGeometry = makeTraceGeometry(model, result);
     uploadLights(device, model, result);
     result.fallbackStorageBuffer.emplace(makeFallbackStorageBuffer(device));
     result.identityInstanceBuffer.emplace(makeIdentityInstanceBuffer(device));
+    result.shadingTables.emplace(makeShadingTableBuffer(device));
 
     return result;
 }
@@ -659,6 +684,7 @@ bool GpuModel::isValid() const
            && lightBuffer.has_value() && lightBuffer->isValid()
            && fallbackStorageBuffer.has_value() && fallbackStorageBuffer->isValid()
            && identityInstanceBuffer.has_value() && identityInstanceBuffer->isValid()
+           && shadingTables.has_value() && shadingTables->isValid()
            && defaultSampler.isValid();
 }
 
@@ -673,6 +699,22 @@ const GPU::Sampler& samplerFor(const GpuModel& model, const GpuTextureSlot& slot
     auto valid = slot.sampler >= 0 && slot.sampler < model.samplers.size()
                  && model.samplers[slot.sampler].isValid();
     return valid ? model.samplers[slot.sampler] : model.defaultSampler;
+}
+
+bool hasMaterialMapArray(const GpuModel& model,
+                         const GpuMaterialExtensions& extensions)
+{
+    auto index = extensions.mapArray;
+    return index >= 0 && index < model.materialMaps.size()
+           && model.materialMaps[index].isValid();
+}
+
+const GPU::Texture& materialMapArrayFor(const GpuModel& model,
+                                        const GpuMaterialExtensions& extensions)
+{
+    return hasMaterialMapArray(model, extensions)
+               ? model.materialMaps[extensions.mapArray]
+               : *model.fallbackMaterialMaps;
 }
 
 void setInstanceTransforms(GPU::ShaderProgram& program,

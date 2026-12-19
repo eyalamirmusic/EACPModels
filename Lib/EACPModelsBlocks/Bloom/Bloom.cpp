@@ -6,14 +6,14 @@ namespace EACPModels::Blocks
 {
 namespace
 {
-constexpr auto levelFormat = GPU::TextureFormat::RGBA16Float;
+constexpr auto bloomLevelFormat = GPU::TextureFormat::RGBA16Float;
 
 GPU::Texture makeLevel(const BloomLevelSize& size)
 {
     auto descriptor = GPU::TextureDescriptor {};
     descriptor.width = size.width;
     descriptor.height = size.height;
-    descriptor.format = levelFormat;
+    descriptor.format = bloomLevelFormat;
     descriptor.renderTarget = true;
     return GPU::Device::shared().makeTexture(descriptor, nullptr);
 }
@@ -23,7 +23,7 @@ OwningPointer<Program> makePrepared(GPU::BlendMode blendMode)
 {
     auto program = makeOwned<Program>();
     auto descriptor = GPU::RenderPipelineDescriptor {};
-    descriptor.colorFormat = GPU::pixelFormatFor(levelFormat);
+    descriptor.colorFormat = GPU::pixelFormatFor(bloomLevelFormat);
     descriptor.sampleCount = 1;
     descriptor.cullMode = GPU::CullMode::None;
     descriptor.depth = false;

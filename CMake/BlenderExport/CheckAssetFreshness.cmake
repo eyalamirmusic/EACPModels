@@ -1,10 +1,10 @@
 # cmake -DRECIPE=<file> -P CheckAssetFreshness.cmake
 #
 # The test blender_add_asset_freshness_test registers: fails when a committed
-# .glb does not record the source, dependencies and options it should have
-# been exported from. Needs no Blender. RECIPE sets ASSET, ASSET_SOURCE,
-# ASSET_DEPENDS, ASSET_OPTIONS and EXPORT_SCRIPT, which is empty unless the
-# exporter's hash is checked too.
+# .glb does not record the source, dependencies, options and encoders it
+# should have been exported from. Needs no Blender. RECIPE sets ASSET,
+# ASSET_SOURCE, ASSET_DEPENDS, ASSET_OPTIONS, ASSET_ENCODERS and EXPORT_SCRIPT,
+# which is empty unless the exporter's hash is checked too.
 
 include("${CMAKE_CURRENT_LIST_DIR}/AssetProvenance.cmake")
 include("${RECIPE}")
@@ -28,7 +28,8 @@ blender_expected_provenance(expected
         SOURCE "${ASSET_SOURCE}"
         EXPORT_SCRIPT "${EXPORT_SCRIPT}"
         DEPENDS ${ASSET_DEPENDS}
-        OPTIONS ${ASSET_OPTIONS})
+        OPTIONS ${ASSET_OPTIONS}
+        ENCODERS ${ASSET_ENCODERS})
 blender_provenance_differences(differences "${expected}" "${recorded}")
 
 if (NOT differences STREQUAL "")

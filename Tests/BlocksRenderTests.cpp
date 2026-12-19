@@ -307,6 +307,24 @@ auto tPrecompiled = test("BlocksRender/theBlocksOwnProgramsArePrecompiled") = []
               eacp::Strings::format("the bloom composite under curve {}",
                                     static_cast<int>(curve)));
     }
+
+    auto resolve = Blocks::TemporalResolveProgram {};
+    resolve.prepare(bloomDescriptor);
+    check(resolve.isPrecompiled(), "the temporal resolve");
+
+    auto measure = Blocks::LuminanceMeasureProgram {};
+    measure.prepare(bloomDescriptor);
+    check(measure.isPrecompiled(), "the luminance measure");
+
+    auto reduce = Blocks::LuminanceReduceProgram {};
+    reduce.prepare(bloomDescriptor);
+    check(reduce.isPrecompiled(), "the luminance reduce");
+
+    auto adaptDescriptor = bloomDescriptor;
+    adaptDescriptor.colorFormat = GPU::pixelFormatFor(GPU::TextureFormat::R32Float);
+    auto adapt = Blocks::ExposureAdaptProgram {};
+    adapt.prepare(adaptDescriptor);
+    check(adapt.isPrecompiled(), "the exposure adaptation");
 };
 #endif
 

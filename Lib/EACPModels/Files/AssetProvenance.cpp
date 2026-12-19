@@ -18,6 +18,7 @@ MIRO_REFLECT_EXTERNAL(EACPModels::AssetProvenance,
                       dependenciesSha256,
                       exportScriptSha256,
                       options,
+                      encoders,
                       blenderVersion)
 
 namespace EACPModels

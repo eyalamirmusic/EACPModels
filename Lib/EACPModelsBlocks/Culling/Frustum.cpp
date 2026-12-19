@@ -1,5 +1,7 @@
 #include "Frustum.h"
 
+#include "../Program/VectorPacking.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -7,14 +9,6 @@ namespace EACPModels::Blocks
 {
 namespace
 {
-Vec4 rowOf(const Mat4& matrix, int row)
-{
-    return {matrix.column(0)[row],
-            matrix.column(1)[row],
-            matrix.column(2)[row],
-            matrix.column(3)[row]};
-}
-
 Vec4 normalisedPlane(const Vec4& plane)
 {
     auto length =

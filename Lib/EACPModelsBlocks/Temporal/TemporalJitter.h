@@ -1,0 +1,49 @@
+#pragma once
+
+#include "../Common.h"
+
+// The arithmetic of temporal antialiasing, which needs no GPU: each frame the
+// projection moves by a sub-pixel offset from a Halton (2, 3) sequence, so a
+// pixel sees a different point of its footprint every frame, and the
+// resolve (TemporalAntialiasing) averages them over time through the
+// history.
+namespace EACPModels::Blocks
+{
+struct TemporalSettings final
+{
+    bool operator==(const TemporalSettings&) const = default;
+
+    // Off draws nothing, keeps no history and leaves the projection alone.
+    bool enabled = false;
+
+    // How much of each pixel's result is the frame just drawn; the rest is
+    // the reprojected history. Lower is smoother and slower to follow change.
+    float currentWeight = 0.1f;
+
+    // Jitter positions before the sequence repeats (at least 1).
+    int jitterSampleCount = 8;
+};
+
+// The radical inverse of index in base: 0.5, 0.25, 0.75, 0.125... for base 2
+// from index 1. Index 0 is 0.
+float getHaltonValue(int index, int base);
+
+// The frame's sub-pixel offset in pixels, x to the right and y down, each in
+// (-0.5, 0.5): Halton (2, 3) from index 1, repeating every sampleCount frames.
+Vec2 getTemporalJitter(int frameIndex, int sampleCount);
+
+// That offset in clip space for a target of width x height pixels, y up.
+Vec2 getJitterInClipSpace(const Vec2& jitterPixels, int width, int height);
+
+// The projection moved by the offset: every point it projects lands
+// jitterPixels away from where the projection put it.
+Mat4 getJitteredProjection(const Mat4& projection,
+                           const Vec2& jitterPixels,
+                           int width,
+                           int height);
+
+// How far a point moved on screen, in uv (x right, y down), from its clip
+// position last frame to this one's: what a G-buffer's motion target holds,
+// so the resolve reads last frame's colour at uv - motion.
+Vec2 getMotionInUv(const Vec4& currentClip, const Vec4& previousClip);
+} // namespace EACPModels::Blocks

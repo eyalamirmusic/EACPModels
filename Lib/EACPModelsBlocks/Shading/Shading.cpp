@@ -167,6 +167,14 @@ Float3 gammaEncode(const Float3& linear, float gamma)
     return pow(max(linear, 0.f), 1.f / gamma);
 }
 
+Float3 decodeTangentNormal(const Float4& texel)
+{
+    auto xy = texel.xy() * 2.f - 1.f;
+    auto rebuiltZ = sqrt(max(1.f - dot(xy, xy), 0.f));
+    auto storedZ = texel.z() * 2.f - 1.f;
+    return float3(xy, select(texel.z() > 0.f, storedZ, rebuiltZ));
+}
+
 Float3 srgbEncode(const Float3& linear)
 {
     return float3(srgbEncodeComponent(linear.x()),

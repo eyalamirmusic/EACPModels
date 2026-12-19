@@ -33,6 +33,7 @@ struct ViewerFiles
     std::optional<FilePath> watch;
     FilePath blender;
     bool shadows = false;
+    bool temporal = false;
 
     bool empty() const { return !model && !environment; }
 };
@@ -63,6 +64,8 @@ struct ViewerView final : TouchNavigable<GPU::GPUView>
         setSampleCount(1);
         options.sampleCount = samples;
         options.shadows.enabled = initialFiles.shadows;
+        options.temporalAntialiasing.enabled = initialFiles.temporal;
+        options.autoExposure.enabled = initialFiles.temporal;
         setHandlesMouseEvents(true);
         setGrabsFocusOnMouseDown(true);
         setAcceptsFileDrops(true);
@@ -96,7 +99,7 @@ struct ViewerView final : TouchNavigable<GPU::GPUView>
         if (!keepCamera)
             camera.frame(gpuModel().bounds);
 
-        setContinuous(shown.hasAnimations());
+        updateContinuous();
         repaint();
     }
 
@@ -167,14 +170,25 @@ struct ViewerView final : TouchNavigable<GPU::GPUView>
         if (!shown.hasAnimations())
             return;
 
-        auto& player = shown.getPlayer();
-        player.togglePlaying();
-        setContinuous(player.isPlaying());
+        shown.getPlayer().togglePlaying();
+        updateContinuous();
+    }
+
+    // Temporal antialiasing settles over frames, and auto-exposure adapts
+    // over time, so either keeps the view drawing as playback does.
+    void updateContinuous()
+    {
+        auto playing = shown.hasAnimations() && shown.getPlayer().isPlaying();
+        setContinuous(playing || options.temporalAntialiasing.enabled
+                      || options.autoExposure.enabled);
     }
 
     void update(Threads::FrameTime time) override
     {
         shown.update(static_cast<float>(time.delta));
+
+        if (time.delta > 0.0)
+            options.autoExposure.deltaSeconds = static_cast<float>(time.delta);
     }
 
     void loadFiles(const ViewerFiles& files)
@@ -302,6 +316,24 @@ struct ViewerView final : TouchNavigable<GPU::GPUView>
             options.bloom.enabled = !options.bloom.enabled;
             Console::print(Strings::format("Viewer: bloom {}",
                                            options.bloom.enabled ? "on" : "off"));
+            repaint();
+        }
+        else if (event.keyCode == Graphics::KeyCode::A)
+        {
+            auto& temporal = options.temporalAntialiasing;
+            temporal.enabled = !temporal.enabled;
+            Console::print(Strings::format("Viewer: temporal antialiasing {}",
+                                           temporal.enabled ? "on" : "off"));
+            updateContinuous();
+            repaint();
+        }
+        else if (event.keyCode == Graphics::KeyCode::E)
+        {
+            options.autoExposure.enabled = !options.autoExposure.enabled;
+            Console::print(
+                Strings::format("Viewer: auto-exposure {}",
+                                options.autoExposure.enabled ? "on" : "off"));
+            updateContinuous();
             repaint();
         }
         else
@@ -588,6 +620,7 @@ int main(int argc, char** argv)
     auto liveLink = false;
     auto checkLiveLinkReloads = 0;
     auto shadows = false;
+    auto temporal = false;
     auto watch = eacp::FilePath {};
     auto blender = eacp::FilePath {};
     auto paths = eacp::Vector<eacp::FilePath> {};
@@ -607,6 +640,10 @@ int main(int argc, char** argv)
                "folder until this many exports have reloaded in place");
     cli.option("--watch", watch, "a folder (or model file) to watch and reload");
     cli.flag("--shadows", shadows, "start with shadows on (S toggles them)");
+    cli.flag("--temporal",
+             temporal,
+             "start with temporal antialiasing and auto-exposure on (A and E "
+             "toggle them)");
     cli.option("--blender",
                blender,
                "the Blender executable for opening .blend files "
@@ -637,6 +674,7 @@ int main(int argc, char** argv)
 
     files.blender = blender;
     files.shadows = shadows;
+    files.temporal = temporal;
 
     if (liveLink)
         files.watch = EACPModels::defaultLiveLinkFolder();

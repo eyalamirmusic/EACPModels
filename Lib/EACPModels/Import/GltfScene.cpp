@@ -10,6 +10,30 @@ namespace EACPModels::Detail
 {
 namespace
 {
+float positiveOr(const Extras& extras, std::string_view key, float fallback)
+{
+    auto value = extras.getNumber(key);
+    return value && *value > 0.0 ? static_cast<float>(*value) : fallback;
+}
+
+void readAreaLightExtras(const Extras& extras, Light& light)
+{
+    light.size = positiveOr(extras, AreaLightProperties::size, 0.f);
+
+    if (light.type == LightType::Directional)
+        return;
+
+    auto width = positiveOr(extras, AreaLightProperties::width, 0.f);
+    auto height = positiveOr(extras, AreaLightProperties::height, 0.f);
+
+    if (width > 0.f && height > 0.f)
+    {
+        light.type = LightType::Rect;
+        light.width = width;
+        light.height = height;
+    }
+}
+
 bool hasValidInstanceFormat(std::string_view name, const cgltf_accessor& data)
 {
     if (name == "ROTATION")
@@ -141,6 +165,7 @@ std::string importScene(const cgltf_data& data, Model& model)
         }
         else if (source.type != cgltf_light_type_point)
             return "Invalid punctual light";
+        readAreaLightExtras(readExtras(data, source.extras), light);
     }
     for (const auto& source: Span(data.nodes, data.nodes_count))
     {

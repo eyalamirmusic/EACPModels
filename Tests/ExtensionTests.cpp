@@ -257,8 +257,7 @@ auto tInstancingInline = test("Instancing/transformsAndBounds") = []
 
 auto tUnsupportedCompression = test("Extensions/byDemandReportedCleanly") = []
 {
-    for (auto extension:
-         {"KHR_draco_mesh_compression", "EXT_texture_webp", "KHR_texture_basisu"})
+    for (auto extension: {"KHR_draco_mesh_compression", "EXT_texture_webp"})
     {
         auto required = importGltf(bytesOf(extensionDocument(extension, true)));
         check(!required.model.has_value());
@@ -284,6 +283,7 @@ auto tUnsupportedCompression = test("Extensions/byDemandReportedCleanly") = []
                           "KHR_materials_clearcoat",
                           "KHR_materials_transmission",
                           "KHR_materials_volume",
+                          "KHR_texture_basisu",
                           "KHR_xmp_json_ld"})
     {
         auto result = importGltf(bytesOf(extensionDocument(extension, true)));

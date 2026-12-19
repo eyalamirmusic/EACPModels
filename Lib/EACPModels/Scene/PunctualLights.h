@@ -3,6 +3,7 @@
 #include "../Model/Model.h"
 
 #include <numbers>
+#include <optional>
 
 namespace EACPModels
 {
@@ -24,9 +25,31 @@ struct PunctualLight
     float innerConeAngle = 0;
     float outerConeAngle = std::numbers::pi_v<float> / 4;
     // Whether the light gets a shadow map when the renderer's shadows are on
-    // (see assignShadowSlots for how many of each kind fit).
+    // (see assignShadowSlots for how many of each kind fit). Rect lights
+    // cast none.
     bool castsShadows = true;
+
+    // A rect light's half edges in world space: from its centre to the
+    // middle of its right edge (its local +X) and of its top edge (+Y). It
+    // emits along `direction`, and its intensity, in candela along it, is
+    // spread over its area.
+    Vec3 halfWidth;
+    Vec3 halfHeight;
+
+    // The emitter's diameter in world units, which widens a spot light's
+    // shadow penumbra with the distance from caster to receiver (PCSS); 0
+    // keeps the shadow's fixed filter.
+    float size = 0;
 };
+
+// A white rect light centred on `position`, facing `target`, its width
+// along the horizontal and its height in the plane with world +Y, in candela
+// along its axis.
+PunctualLight makeRectLight(const Vec3& position,
+                            const Vec3& target,
+                            float width,
+                            float height,
+                            float candela = 20.f);
 
 // Spot cone attenuation as saturate(cos(angle) * scale + offset)^2, the form
 // glTF-Sample-Renderer uses. Directional and point lights get scale 0 and
@@ -62,8 +85,24 @@ PunctualLight makeSpotLight(const Vec3& position,
 // lights take the shadow maps there are.
 inline constexpr auto castsShadowsProperty = "castsShadows";
 
+// The node extras a light node's soft shadow reads: the emitter's radius in
+// metres (PunctualLight::size is its diameter).
+inline constexpr auto shadowRadiusProperty = "shadowRadius";
+
+// The node extras an area light comes as, since KHR_lights_punctual has
+// none (Blender's area lights, as the asset generators write them): an
+// object {width, height, color [r, g, b], intensity in nits}, emitting along
+// the node's local -Z, on a node with no KHR_lights_punctual light.
+inline constexpr auto rectLightProperty = "eacpRectLight";
+
+// The rect light rectLightProperty describes, or none where it is missing
+// or has no area.
+std::optional<Light> rectLightFromNodeExtras(const Extras& extras);
+
 // Every light node reachable from the scene, with its world transform applied
-// and castsShadows from its node's castsShadowsProperty (true without one).
+// and castsShadows from its node's castsShadowsProperty (true without one):
+// the KHR_lights_punctual lights and the rectLightProperty ones, each
+// softened by its node's shadowRadiusProperty.
 Vector<PunctualLight> gatherSceneLights(const Model& model);
 
 // A key, fill and rim set of directional lights (lux), fixed in world space

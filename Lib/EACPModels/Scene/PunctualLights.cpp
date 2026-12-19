@@ -45,6 +45,41 @@ PunctualLight placeLight(const Light& source, const Mat4& world)
     light.range = source.range.value_or(0.f);
     light.innerConeAngle = source.innerConeAngle;
     light.outerConeAngle = source.outerConeAngle;
+    light.size = source.size;
+
+    if (source.type == LightType::Rect)
+    {
+        auto axis = [&](float x, float y)
+        {
+            auto value = world * Vec4 {x, y, 0.f, 0.f};
+            return Vec3 {value.x, value.y, value.z};
+        };
+        light.halfWidth = axis(source.width * 0.5f, 0.f);
+        light.halfHeight = axis(0.f, source.height * 0.5f);
+        light.castsShadows = false;
+    }
+
+    return light;
+}
+
+PunctualLight makeRectLight(const Vec3& position,
+                            const Vec3& target,
+                            float width,
+                            float height,
+                            float candela)
+{
+    auto light = PunctualLight {};
+    light.type = LightType::Rect;
+    light.position = position;
+    light.direction = normalize(target - position);
+    light.intensity = candela;
+    light.castsShadows = false;
+
+    auto side = cross(light.direction, Vec3 {0.f, 1.f, 0.f});
+    side = length(side) > 1e-5f ? normalize(side) : Vec3 {1.f, 0.f, 0.f};
+    auto up = cross(side, light.direction);
+    light.halfWidth = side * (width * 0.5f);
+    light.halfHeight = up * (height * 0.5f);
     return light;
 }
 
@@ -93,6 +128,32 @@ SpotConeFactors spotConeFactors(const PunctualLight& light)
     return {scale, -outerCos * scale};
 }
 
+std::optional<Light> rectLightFromNodeExtras(const Extras& extras)
+{
+    const auto* found = extras.find(rectLightProperty);
+    if (found == nullptr)
+        return {};
+
+    auto rect = Extras {};
+    rect.json = *found;
+    auto width = rect.getNumber("width").value_or(0.0);
+    auto height = rect.getNumber("height").value_or(0.0);
+    if (width <= 0.0 || height <= 0.0)
+        return {};
+
+    auto light = Light {};
+    light.type = LightType::Rect;
+    light.width = static_cast<float>(width);
+    light.height = static_cast<float>(height);
+    light.colour = rect.getVec3("color").value_or(Vec3 {1.f, 1.f, 1.f});
+
+    // Nits are the surface's radiance; a rect light's intensity is that
+    // spread over its area.
+    auto nits = static_cast<float>(rect.getNumber("intensity").value_or(1.0));
+    light.intensity = nits * light.width * light.height;
+    return light;
+}
+
 Vector<PunctualLight> gatherSceneLights(const Model& model)
 {
     auto lights = Vector<PunctualLight> {};
@@ -101,13 +162,24 @@ Vector<PunctualLight> gatherSceneLights(const Model& model)
     {
         const auto& node = model.nodes[nodeIndex];
         auto lightIndex = node.lightIndex;
+        auto source = std::optional<Light> {};
 
-        if (lightIndex < 0 || lightIndex >= model.lights.size())
+        if (lightIndex >= 0 && lightIndex < model.lights.size())
+            source = model.lights[lightIndex];
+        else
+            source = rectLightFromNodeExtras(node.extras);
+
+        if (!source)
             return;
 
-        auto light = placeLight(model.lights[lightIndex], world);
+        if (auto radius = node.extras.getNumber(shadowRadiusProperty);
+            radius && *radius > 0.0)
+            source->size = 2.f * static_cast<float>(*radius);
+
+        auto light = placeLight(*source, world);
         light.castsShadows =
-            node.extras.getBool(castsShadowsProperty).value_or(true);
+            light.castsShadows
+            && node.extras.getBool(castsShadowsProperty).value_or(true);
         lights.add(light);
     };
 

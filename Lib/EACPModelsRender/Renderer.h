@@ -14,11 +14,19 @@
 
 #include <EACPModels/Scene/SceneCamera.h>
 #include <EACPModelsBlocks/Bloom/Bloom.h>
+#include <EACPModelsBlocks/Exposure/AutoExposure.h>
+#include <EACPModelsBlocks/GBuffer/GBufferTargets.h>
+#include <EACPModelsBlocks/Grading/ColourGrading.h>
+#include <EACPModelsBlocks/Focus/DepthOfField.h>
+#include <EACPModelsBlocks/Temporal/TemporalAntialiasing.h>
+#include <EACPModelsBlocks/Trace/TracedLighting.h>
+#include <EACPModelsBlocks/Volumetrics/LightShafts.h>
 #include <eacp/GPU/GPU.h>
 #include <eacp/Graphics/Graphics.h>
 
 #include <array>
 #include <optional>
+#include <string>
 
 namespace EACPModels::Render
 {
@@ -26,6 +34,7 @@ namespace Graphics = eacp::Graphics;
 
 struct TonemapShader;
 struct ResolveExpandShader;
+struct GBufferShader;
 
 struct RenderOptions
 {
@@ -67,6 +76,17 @@ struct RenderOptions
     // for broader, brighter highlights than the surface has.
     SpecularAntialiasing specularAntialiasing = SpecularAntialiasing::off();
 
+    // Returns the light GGX's single scattering loses between microfacets,
+    // which a rough metal otherwise looks too dark for (Fdez-Aguera's
+    // energy compensation). Off by default, which keeps the single-scatter
+    // look the goldens were drawn with.
+    bool multiscatterSpecular = false;
+
+    // Parallax occlusion mapping for the materials with a height map
+    // (EACP_materials_height), in the scene and the G-buffer; off draws
+    // them flat, through the variants without it.
+    bool parallax = true;
+
     // The environment as the background (true) or the clear colour (false).
     bool showSky = false;
 
@@ -83,6 +103,56 @@ struct RenderOptions
     // The blocks' physically based bloom, added to the HDR target before
     // the tonemap; off by default (bloom.enabled), and free while off.
     Blocks::BloomSettings bloom;
+
+    // The blocks' temporal antialiasing: the scene is drawn through a
+    // jittered projection and blended with its history, reprojected through
+    // the G-buffer's motion, before bloom and the tonemap. Off by default.
+    // It works beside MSAA, but replaces most of what MSAA is for, so a view
+    // using it is best drawn with sampleCount 1. It needs frames drawn one
+    // after another: a cut calls Renderer::resetTemporalHistory().
+    Blocks::TemporalSettings temporalAntialiasing;
+
+    // Draws the thin G-buffer prepass (Renderer::gBuffer()) even without
+    // temporal antialiasing, which turns it on by itself.
+    bool gBuffer = false;
+
+    // The blocks' auto-exposure, measured from the scene after temporal
+    // antialiasing and before bloom; `exposure` above then scales what it
+    // chooses, as an exposure compensation. Off by default.
+    Blocks::AutoExposureSettings autoExposure;
+
+    // The blocks' colour grading of the display colour, after the tone curve.
+    // Off by default.
+    Blocks::ColourGradingSettings colourGrading;
+
+    // Ray-traced lighting (Blocks::TracedLighting), traced from the G-buffer
+    // (which any of these turns on) against the model's trace geometry and
+    // read by the scene's shading: reflections replace the environment's
+    // where a surface is smoother than the tier's roughness cutoff, shadows
+    // replace the maps' for up to three lights (rect lights first, which
+    // have no map) with soft shadows from their size, and occlusion darkens
+    // the ambient light. All off by default.
+    bool rtReflections = false;
+    bool rtShadows = false;
+    bool rtAo = false;
+
+    // How much tracing: the platform's tier unless a game picks its own.
+    Blocks::RayTracingTier rayTracingTier = Blocks::chooseRayTracingTier();
+
+    // How far ray-traced occlusion reaches, in world units.
+    float rtAoRadius = 1.f;
+
+    // The blocks' volumetric light shafts, marched against the shadow maps
+    // (so best with shadows on) for the first directional and first spot
+    // light, added to the scene before temporal antialiasing. Off by
+    // default.
+    Blocks::LightShaftSettings lightShafts;
+
+    // The blocks' depth of field, after temporal antialiasing and before
+    // auto-exposure and bloom. Off by default.
+    Blocks::DepthOfFieldSettings depthOfField;
+
+    bool anyRayTracing() const { return rtReflections || rtShadows || rtAo; }
 };
 
 // The scene pass's draw calls and the instances they drew: an instanced node
@@ -91,12 +161,27 @@ struct RenderOptions
 // the opaque and masked draws with KHR_materials_transmission, and
 // sceneColourCopied says whether they saw the opaque scene through a copy of
 // it (render() makes one when there are any) rather than the environment.
+// transmissionLayers counts the copies made, one per layer (see Renderer).
 struct SceneDraws
 {
     int draws = 0;
     int instances = 0;
     int transmissiveDraws = 0;
+    int transmissionLayers = 0;
     bool sceneColourCopied = false;
+};
+
+// The most scene copies transmissive draws are layered over.
+inline constexpr int maxTransmissionLayers = 3;
+
+// How a program the renderer prepared loaded: from the build's precompiled
+// shaders for the override values it was prepared with, or compiled from
+// source. variant names the overrides set to anything but zero or false.
+struct ProgramPrecompilation
+{
+    std::string program;
+    std::string variant;
+    bool precompiled = false;
 };
 
 // The display colour the clear colour ends up as after exposure, the
@@ -114,7 +199,11 @@ Graphics::Color displayedBackground(const RenderOptions& options);
 // as in glTF-Sample-Viewer: the opaque and masked draws without transmission
 // and the sky, then, after a SceneColourPyramid copy of that, the
 // transmissive draws (which sample the copy) and the blended ones, on the
-// same colour and depth.
+// same colour and depth. Transmissive draws go back to front in layers (the
+// blocks' overlapLayers over their screen rectangles): one behind a nearer
+// one it overlaps draws a layer earlier, and each layer after the first sees
+// a fresh copy holding the layers before it, up to maxTransmissionLayers
+// copies. Without overlapping transmissive draws there is one copy.
 struct Renderer
 {
     static constexpr auto hdrFormat = GPU::TextureFormat::RGBA16Float;
@@ -186,6 +275,37 @@ struct Renderer
     // The bloom chain the last render() drew; no result with bloom off.
     const Blocks::Bloom& bloom() const;
 
+    // The thin G-buffer the last render() drew before the scene, with
+    // options.gBuffer or temporal antialiasing on (GBufferShader): world
+    // normal and roughness, and motion and view depth, at the HDR target's
+    // size. Not valid while neither is on.
+    const Blocks::GBufferTargets& gBuffer() const;
+
+    // The temporal antialiasing the last render() resolved; no result while
+    // it is off.
+    const Blocks::TemporalAntialiasing& temporalAntialiasing() const;
+
+    // The auto-exposure the last render() measured; no result while it is off.
+    const Blocks::AutoExposure& autoExposure() const;
+
+    // Every scene, G-buffer and tonemap pipeline prepared so far, one entry
+    // each: what an app's self-check reads to see that the variants it draws
+    // with came precompiled where the build has eacp-models-render-shaders.
+    Vector<ProgramPrecompilation> describePrecompilation() const;
+
+    // The ray-traced lighting the last render() traced; no result while
+    // RenderOptions' rt options are off.
+    const Blocks::TracedLighting& tracedLighting() const;
+
+    // The light shafts and depth of field the last render() drew.
+    const Blocks::LightShafts& lightShafts() const;
+    const Blocks::DepthOfField& depthOfField() const;
+
+    // Forgets the previous frames: the next render() shows its own frame
+    // alone, with no motion, and takes the exposure it measures as it is.
+    // render() does this by itself when the model or the size changes.
+    void resetTemporalHistory();
+
 private:
     enum class ScenePart
     {
@@ -235,7 +355,36 @@ private:
         bool operator==(const TonemapKey&) const = default;
     };
 
+    struct GBufferKey
+    {
+        GPU::PrimitiveTopology topology = GPU::PrimitiveTopology::Triangles;
+        GPU::CullMode cullMode = GPU::CullMode::Back;
+        GPU::Winding frontFace = GPU::Winding::CounterClockwise;
+        GBufferFeatures features;
+
+        bool operator==(const GBufferKey&) const = default;
+    };
+
+    struct GBufferEntry
+    {
+        GBufferKey key;
+        OwningPointer<GBufferShader> shader;
+    };
+
+    // What the frame before this one drew with, for the G-buffer's motion:
+    // its view-projection without the jitter, and each DrawInstance's world
+    // matrix and, when skinned, joint palette.
+    struct PreviousFrame
+    {
+        const GpuModel* model = nullptr;
+        bool valid = false;
+        Mat4 viewProjection;
+        Vector<Mat4> worldMatrices;
+        Vector<Vector<Mat4>> palettes;
+    };
+
     PbrShader& shaderFor(const PipelineKey& key);
+    GBufferShader& gBufferShaderFor(const GBufferKey& key);
     TonemapShader& tonemapShaderFor(const TonemapKey& key);
     const GPU::Texture& hdrTargetFor(const HdrTargetKey& key);
 
@@ -254,15 +403,50 @@ private:
                  int sampleCount,
                  const RenderOptions& options);
 
-    void drawScenePart(GPU::RenderPass& pass,
+    void drawGBuffer(GPU::Frame& frame,
+                     const GpuModel& model,
+                     const SceneCamera& camera,
+                     const RenderOptions& options,
+                     const ModelDeformation& deformation,
+                     int width,
+                     int height);
+
+    void rememberFrame(const GpuModel& model,
+                       const SceneCamera& camera,
+                       const ModelDeformation& deformation,
+                       float aspect);
+
+    Mat4 jitteredProjection(const SceneCamera& camera, float aspect) const;
+
+    // Traces this frame's lighting after the G-buffer, for the scene's draws
+    // to read (bindTracedLighting).
+    void traceLighting(GPU::Frame& frame,
                        const GpuModel& model,
                        const SceneCamera& camera,
-                       GPU::PixelFormat colorFormat,
-                       int sampleCount,
                        const RenderOptions& options,
                        const ModelDeformation& deformation,
-                       ScenePart part,
-                       const SceneColourPyramid* scene);
+                       float aspect);
+
+    void bindTracedLighting(PbrShader& shader, int targetWidth, int targetHeight);
+
+    const GPU::Texture& lightShaftsOver(GPU::Frame& frame,
+                                        const GPU::Texture& scene,
+                                        const GpuModel& model,
+                                        const SceneCamera& camera,
+                                        const RenderOptions& options,
+                                        float aspect);
+
+    // Returns how many transmission layers the transmissive draws make.
+    int drawScenePart(GPU::RenderPass& pass,
+                      const GpuModel& model,
+                      const SceneCamera& camera,
+                      GPU::PixelFormat colorFormat,
+                      int sampleCount,
+                      const RenderOptions& options,
+                      const ModelDeformation& deformation,
+                      ScenePart part,
+                      const SceneColourPyramid* scene,
+                      int transmissionLayer);
 
     Vector<PipelineEntry> pipelines;
     std::optional<GPU::Texture> hdrTexture;
@@ -288,5 +472,25 @@ private:
     SceneColourPyramid sceneColourPyramid;
     Blocks::Bloom bloomChain;
     SceneDraws sceneDraws;
+
+    // The offset render() moves the projection by for temporal
+    // antialiasing, in clip space; zero outside render() and with it off.
+    Vec2 projectionJitter;
+    Vector<GBufferEntry> gBufferPipelines;
+    Blocks::GBufferTargets gBufferTargets;
+    Blocks::TemporalAntialiasing temporal;
+    Blocks::AutoExposure exposureChain;
+    PreviousFrame previousFrame;
+
+    Blocks::TracedLighting traced;
+    const GpuModel* tracedModel = nullptr;
+    Vector<Blocks::TraceInstance> tracedInstances;
+    // Whether this frame's draws read traced; the light channels it holds.
+    bool tracedThisFrame = false;
+    Vec4 tracedFrameView;
+    Vec4 tracedFrameLights;
+    std::optional<GPU::Buffer> neutralTraced;
+    Blocks::LightShafts shafts;
+    Blocks::DepthOfField focus;
 };
 } // namespace EACPModels::Render

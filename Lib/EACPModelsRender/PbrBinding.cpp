@@ -1,5 +1,6 @@
 #include "PbrBinding.h"
 
+#include "BindingPacking.h"
 #include "Shaders/PbrShader.h"
 #include "Transmission/SceneColour.h"
 
@@ -46,11 +47,6 @@ void setColumn(float* columns, int column, const Vec4& value)
     setColumn(columns, column, {value.x, value.y, value.z}, value.w);
 }
 
-float texCoordSet(const GpuTextureSlot& slot)
-{
-    return slot.texCoord == 1 ? 1.f : 0.f;
-}
-
 void setUvRows(Array<float, 16>& rows0,
                Array<float, 16>& rows1,
                int column,
@@ -70,18 +66,11 @@ float lightRecordKind(LightType type)
             return 1.f;
         case LightType::Spot:
             return 2.f;
+        case LightType::Rect:
+            return 3.f;
     }
 
     return 1.f;
-}
-
-const GPU::Texture& mapArrayFor(const GpuModel& model,
-                                const GpuMaterialExtensions& extensions)
-{
-    auto index = extensions.mapArray;
-    auto valid = index >= 0 && index < model.materialMaps.size()
-                 && model.materialMaps[index].isValid();
-    return valid ? model.materialMaps[index] : *model.fallbackMaterialMaps;
 }
 
 void bindMaterialExtensions(PbrShader& shader,
@@ -107,9 +96,38 @@ void bindMaterialExtensions(PbrShader& shader,
     setColumn(factors.data(), 3, extensions.attenuationColour, 0.f);
     shader.materialExtensions = factors;
 
-    const auto& maps = mapArrayFor(model, extensions);
-    auto usesArray = &maps != &*model.fallbackMaterialMaps;
-    auto uvs = Array<Array<float, 16>, 4> {};
+    auto layers = Array<float, 16> {};
+    setColumn(
+        layers.data(), 0, extensions.sheenColourFactor, extensions.sheenRoughness);
+    setColumn(layers.data(),
+              1,
+              {extensions.iridescenceFactor,
+               extensions.iridescenceIor,
+               extensions.iridescenceThicknessMin},
+              extensions.iridescenceThicknessMax);
+    setColumn(layers.data(),
+              2,
+              extensions.diffuseTransmissionColour,
+              extensions.diffuseTransmissionFactor);
+    setColumn(layers.data(),
+              3,
+              {extensions.anisotropyStrength,
+               extensions.anisotropyRotation,
+               extensions.dispersion},
+              extensions.heightScale);
+    shader.materialLayers = layers;
+
+    auto flakes = Array<float, 8> {};
+    if (const auto& layer = extensions.flakes)
+    {
+        setColumn(flakes.data(), 0, layer->colour, layer->coverage);
+        setColumn(flakes.data(), 1, {layer->roughness, layer->density, 0.f}, 0.f);
+    }
+    shader.flakeParameters = flakes;
+
+    const auto& maps = materialMapArrayFor(model, extensions);
+    auto usesArray = hasMaterialMapArray(model, extensions);
+    auto uvs = Array<Array<float, 16>, materialMapUvMatrices> {};
 
     for (int map = 0; map < materialMapCount; ++map)
     {
@@ -125,6 +143,10 @@ void bindMaterialExtensions(PbrShader& shader,
     shader.materialMapUvs1 = uvs[1];
     shader.materialMapUvs2 = uvs[2];
     shader.materialMapUvs3 = uvs[3];
+    shader.materialMapUvs4 = uvs[4];
+    shader.materialMapUvs5 = uvs[5];
+    shader.materialMapUvs6 = uvs[6];
+    shader.materialMapUvs7 = uvs[7];
     shader.materialMaps = maps;
 }
 
@@ -166,6 +188,13 @@ PbrFeatures pbrFeaturesFor(const GpuModel& model,
     features.clearcoat = extensions.hasClearcoat();
     features.transmission = extensions.hasTransmission();
     features.volume = extensions.hasVolume();
+    features.sheen = extensions.hasSheen();
+    features.anisotropy = extensions.hasAnisotropy();
+    features.iridescence = extensions.hasIridescence();
+    features.dispersion = extensions.hasDispersion();
+    features.diffuseTransmission = extensions.hasDiffuseTransmission();
+    features.flakes = extensions.hasFlakes();
+    features.parallax = extensions.hasParallax();
     return features;
 }
 
@@ -232,6 +261,7 @@ void bindLights(PbrShader& shader, const GpuModel& model)
 {
     shader.lights = *model.lightBuffer;
     shader.lightCount = static_cast<std::uint32_t>(model.lights.size());
+    shader.shadingTables = *model.shadingTables;
 }
 
 void bindSceneColour(PbrShader& shader,
@@ -335,6 +365,8 @@ GPU::Buffer makeLightBuffer(GPU::Device& device, const Vector<PunctualLight>& li
         records.set<&LightRecord::intensity>(i, light.intensity);
         records.set<&LightRecord::spotScale>(i, cone.scale);
         records.set<&LightRecord::spotOffset>(i, cone.offset);
+        records.set<&LightRecord::halfWidth>(i, hostVec3(light.halfWidth));
+        records.set<&LightRecord::halfHeight>(i, hostVec3(light.halfHeight));
     }
 
     auto bytes = records.bytes();

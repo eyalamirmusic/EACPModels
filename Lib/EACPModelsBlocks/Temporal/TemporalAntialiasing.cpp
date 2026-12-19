@@ -1,0 +1,179 @@
+#include "TemporalAntialiasing.h"
+
+#include <algorithm>
+
+namespace EACPModels::Blocks
+{
+namespace
+{
+constexpr auto historyFormat = GPU::TextureFormat::RGBA16Float;
+
+GPU::Texture makeHistory(int width, int height)
+{
+    auto descriptor = GPU::TextureDescriptor {};
+    descriptor.width = width;
+    descriptor.height = height;
+    descriptor.format = historyFormat;
+    descriptor.renderTarget = true;
+    return GPU::Device::shared().makeTexture(descriptor, nullptr);
+}
+
+bool hasSize(const GPU::Texture& texture, int width, int height)
+{
+    return texture.isValid() && texture.width() == width
+           && texture.height() == height;
+}
+} // namespace
+
+TemporalAntialiasing::TemporalAntialiasing() = default;
+TemporalAntialiasing::~TemporalAntialiasing() = default;
+TemporalAntialiasing::TemporalAntialiasing(TemporalAntialiasing&&) noexcept =
+    default;
+TemporalAntialiasing&
+    TemporalAntialiasing::operator=(TemporalAntialiasing&&) noexcept = default;
+
+Vec2 TemporalAntialiasing::beginFrame(int widthToUse,
+                                      int heightToUse,
+                                      const TemporalSettings& settings)
+{
+    if (!settings.enabled || widthToUse <= 0 || heightToUse <= 0)
+    {
+        histories.clear();
+        width = 0;
+        height = 0;
+        latest = -1;
+        resetHistory();
+        jitter = {};
+        return jitter;
+    }
+
+    if (widthToUse != width || heightToUse != height)
+    {
+        width = widthToUse;
+        height = heightToUse;
+        resetHistory();
+    }
+    else
+    {
+        ++frameIndex;
+    }
+
+    jitter = getTemporalJitter(frameIndex, settings.jitterSampleCount);
+    return jitter;
+}
+
+Vec2 TemporalAntialiasing::getJitter() const
+{
+    return jitter;
+}
+
+int TemporalAntialiasing::getFrameIndex() const
+{
+    return frameIndex;
+}
+
+const GPU::Texture* TemporalAntialiasing::getResult() const
+{
+    return latest >= 0 && latest < histories.size() ? &histories[latest] : nullptr;
+}
+
+bool TemporalAntialiasing::didReadHistory() const
+{
+    return readHistory;
+}
+
+void TemporalAntialiasing::resetHistory()
+{
+    historyValid = false;
+    frameIndex = 0;
+}
+
+bool TemporalAntialiasing::prepare(int targetWidth, int targetHeight)
+{
+    if (!program)
+    {
+        program = makeOwned<TemporalResolveProgram>();
+        auto descriptor = GPU::RenderPipelineDescriptor {};
+        descriptor.colorFormat = GPU::pixelFormatFor(historyFormat);
+        descriptor.cullMode = GPU::CullMode::None;
+        descriptor.depth = false;
+        program->prepare(descriptor);
+    }
+
+    if (!program->pipeline().isValid())
+        return false;
+
+    auto sized =
+        histories.size() == 2
+        && std::all_of(histories.begin(),
+                       histories.end(),
+                       [&](const GPU::Texture& history)
+                       { return hasSize(history, targetWidth, targetHeight); });
+
+    if (sized)
+        return true;
+
+    histories.clear();
+    latest = -1;
+    historyValid = false;
+
+    for (int i = 0; i < 2; ++i)
+    {
+        auto history = makeHistory(targetWidth, targetHeight);
+
+        if (!history.isValid())
+        {
+            histories.clear();
+            return false;
+        }
+
+        histories.add(std::move(history));
+    }
+
+    return true;
+}
+
+bool TemporalAntialiasing::resolve(GPU::Frame& frame,
+                                   const GPU::Texture& scene,
+                                   const GPU::Texture& motion,
+                                   const TemporalSettings& settings)
+{
+    readHistory = false;
+
+    if (!settings.enabled || width <= 0 || !hasSize(scene, width, height)
+        || !hasSize(motion, width, height) || !prepare(width, height))
+    {
+        latest = -1;
+        return false;
+    }
+
+    auto previous = latest;
+    auto target = previous == 0 ? 1 : 0;
+    auto canReadHistory = historyValid && previous >= 0;
+
+    auto& resolveProgram = *program;
+    resolveProgram.currentImage = scene;
+    resolveProgram.motionImage = motion;
+    resolveProgram.historyImage = canReadHistory ? histories[previous] : scene;
+    resolveProgram.texelSize = Vec4 {1.f / static_cast<float>(width),
+                                     1.f / static_cast<float>(height),
+                                     static_cast<float>(width),
+                                     static_cast<float>(height)};
+    resolveProgram.parameters = Vec4 {std::clamp(settings.currentWeight, 0.f, 1.f),
+                                      canReadHistory ? 1.f : 0.f,
+                                      0.f,
+                                      0.f};
+
+    {
+        auto descriptor = GPU::RenderPassDescriptor {};
+        descriptor.label = "Temporal resolve";
+        auto pass = frame.beginPass(histories[target], descriptor);
+        pass.draw(resolveProgram);
+    }
+
+    latest = target;
+    readHistory = canReadHistory;
+    historyValid = true;
+    return true;
+}
+} // namespace EACPModels::Blocks

@@ -8,13 +8,25 @@ add_library(eacp-models-import-dependencies OBJECT
         "${meshoptimizer_SOURCE_DIR}/src/indexcodec.cpp"
         "${meshoptimizer_SOURCE_DIR}/src/simplifier.cpp"
         "${meshoptimizer_SOURCE_DIR}/src/vertexcodec.cpp"
-        "${meshoptimizer_SOURCE_DIR}/src/vertexfilter.cpp")
+        "${meshoptimizer_SOURCE_DIR}/src/vertexfilter.cpp"
+        "${basis_universal_SOURCE_DIR}/transcoder/basisu_transcoder.cpp"
+        "${basis_universal_SOURCE_DIR}/zstd/zstddeclib.c"
+        Textures/Bcdec.c)
 
 target_include_directories(eacp-models-import-dependencies SYSTEM PUBLIC
         "${cgltf_SOURCE_DIR}"
         "${mikktspace_SOURCE_DIR}"
         "${meshoptimizer_SOURCE_DIR}/src"
-        "${stb_SOURCE_DIR}")
+        "${stb_SOURCE_DIR}"
+        "${basis_universal_SOURCE_DIR}/transcoder"
+        "${basis_universal_SOURCE_DIR}/zstd"
+        "${bcdec_SOURCE_DIR}")
+
+# The transcoder's own warnings are not this project's to fix.
+set_source_files_properties(
+        "${basis_universal_SOURCE_DIR}/transcoder/basisu_transcoder.cpp"
+        "${basis_universal_SOURCE_DIR}/zstd/zstddeclib.c"
+        PROPERTIES COMPILE_OPTIONS "$<IF:$<CXX_COMPILER_ID:MSVC>,/w,-w>")
 
 add_library(eacp-models STATIC)
 
@@ -49,15 +61,20 @@ target_sources(eacp-models PRIVATE
         Import/ObjImporter.cpp
         LevelOfDetail/LevelsOfDetail.cpp
         LevelOfDetail/MeshSimplification.cpp
+        Lighting/AreaLights.cpp
         Lighting/Directions.cpp
         Lighting/HdrImage.cpp
+        Lighting/LtcTableData.cpp
         Lighting/LumaWeightedResolve.cpp
         Lighting/NeutralEnvironment.cpp
+        Lighting/ShadingTables.cpp
+        Lighting/SheenBrdf.cpp
         Lighting/SpecularAntialiasing.cpp
         Lighting/SpecularBrdf.cpp
         Lighting/SphericalHarmonics.cpp
         Live/LiveModel.cpp
         Model/Extras.cpp
+        Model/Material.cpp
         ModelFormat.cpp
         Procedural/ColouredCube.cpp
         Procedural/ExtensionGallery.cpp
@@ -71,7 +88,10 @@ target_sources(eacp-models PRIVATE
         Scene/PunctualLights.cpp
         Scene/SceneBuilding.cpp
         Scene/SceneCamera.cpp
-        Shadows/ShadowMaths.cpp)
+        Shadows/ShadowMaths.cpp
+        Textures/BlockCompression.cpp
+        Textures/Ktx2.cpp
+        Threads/Concurrently.cpp)
 
 # The include root is Lib/, so code spells its includes
 # <EACPModels/EACPModels.h>, the same shape as eacp's <eacp/GPU/GPU.h>.

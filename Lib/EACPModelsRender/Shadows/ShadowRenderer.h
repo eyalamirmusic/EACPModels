@@ -80,6 +80,11 @@ public:
     // fallback buffer when the frame drew none.
     void bind(PbrShader& shader, const GpuModel& model);
 
+    // The cascades and the spot layers this frame drew, for a pass beside the
+    // scene's draws that reads them (light shafts); null when not drawn.
+    Blocks::CascadedShadowMap* drawnCascades();
+    Blocks::SpotShadowMaps* drawnSpots();
+
 private:
     struct CasterKey
     {

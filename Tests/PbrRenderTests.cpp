@@ -390,6 +390,53 @@ auto tPbrNormalMap = test("PbrRender/normalMapTiltsTheShading") = []
     check(brightness(centreOf(tilted)) > brightness(centreOf(flat)) + 0.3f);
 };
 
+auto tPbrTwoChannelNormals = test("PbrRender/twoChannelNormalMapRebuildsZ") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto tilted = renderQuad(normalMappedQuad({218, 128, 0, 255}), withoutAmbient());
+    auto flat = renderQuad(normalMappedQuad({128, 128, 0, 255}), withoutAmbient());
+    auto stored =
+        renderQuad(normalMappedQuad({128, 128, 255, 255}), withoutAmbient());
+    check(tilted.isValid() && flat.isValid() && stored.isValid());
+    if (!tilted.isValid() || !flat.isValid() || !stored.isValid())
+        return;
+
+    check(brightness(centreOf(tilted)) > brightness(centreOf(flat)) + 0.3f);
+    check(std::abs(brightness(centreOf(flat)) - brightness(centreOf(stored)))
+              < 0.02f,
+          "a blue of 0 rebuilds the flat normal");
+};
+
+auto tPbrCompressedBaseColour = test("PbrRender/blockCompressedBaseColourDraws") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto material = greyMaterial();
+    material.unlit = true;
+    material.baseColourFactor = {1.f, 1.f, 1.f, 1.f};
+    auto model = quadModel(material);
+
+    auto image = ImageData {};
+    image.width = 4;
+    image.height = 4;
+    image.compressed =
+        CompressedImage {BlockFormat::BC1, 1, {0x1F, 0x00, 0x1F, 0x00, 0, 0, 0, 0}};
+    model.images.add(std::move(image));
+    model.textures.add(TextureRef {model.images.size() - 1, -1});
+
+    auto& slot = model.materials[0].baseColourTexture;
+    slot.textureIndex = model.textures.size() - 1;
+    slot.srgb = true;
+
+    auto rendered = renderQuad(model);
+    check(rendered.isValid());
+    if (rendered.isValid())
+        check(isBlue(centreOf(rendered)));
+};
+
 namespace
 {
 // The first column right of the centre that is no longer the lit quad.

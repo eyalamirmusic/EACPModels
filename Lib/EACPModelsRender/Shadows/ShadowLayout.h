@@ -22,6 +22,8 @@ namespace EACPModels::Render::ShadowRecords
 //   spotMatrices        4 columns per spot layer
 //   spotTexelFactors    per spot layer, 2 tan(fov / 2) / map size: a texel's
 //                       world size per unit of distance from the light
+//   spotSoftShadows     one per spot layer: (near, far, the light's size, 0),
+//                       a size above 0 reading it as a soft shadow
 //   pointParameters     (near, far, 2 / map size, filter step in texels)
 //   lightSlots          one per light: (ShadowKind, layer)
 inline constexpr unsigned header = 0;
@@ -31,7 +33,8 @@ inline constexpr unsigned cascadeTexelSizes = 3;
 inline constexpr unsigned cascadeMatrices = 4;
 inline constexpr unsigned spotMatrices = cascadeMatrices + 4 * maxShadowCascades;
 inline constexpr unsigned spotTexelFactors = spotMatrices + 4 * maxSpotShadows;
-inline constexpr unsigned pointParameters = spotTexelFactors + 1;
+inline constexpr unsigned spotSoftShadows = spotTexelFactors + 1;
+inline constexpr unsigned pointParameters = spotSoftShadows + maxSpotShadows;
 inline constexpr unsigned lightSlots = pointParameters + 1;
 
 static_assert(maxShadowCascades == 4 && maxSpotShadows == 4,

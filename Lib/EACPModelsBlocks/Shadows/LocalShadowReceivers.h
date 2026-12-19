@@ -37,6 +37,37 @@ GPU::Float sampleSpotShadow(ComposedProgram& program,
                             const GPU::Float3& world,
                             const GPU::Float3& normal);
 
+// What a spot light's soft shadow adds to its lookup: the emitter's diameter
+// in world units and the depth range its map was drawn with
+// (SpotShadowFit::range).
+struct SpotSoftShadow final
+{
+    GPU::Float lightSize;
+    GPU::Float nearPlane;
+    GPU::Float farPlane;
+};
+
+// The widest penumbra a soft spot shadow filters over, and how far its
+// blocker search reaches, in texels of the map.
+inline constexpr float maxSoftShadowTexels = 24.f;
+
+// How many depth planes the blocker search compares the map against.
+inline constexpr int softShadowSearchPlanes = 8;
+
+// Percentage-closer soft shadows (Fernando, 2005) on a spot light's layer:
+// the map's texels around the receiver, within the reach of an emitter
+// soft.lightSize across, are compared against softShadowSearchPlanes depth
+// planes between the near plane and the receiver (a comparing map has no
+// plain read), which gives their mean blocker distance and so the penumbra
+// (softShadowPenumbraUv); that many uv are then filtered with Taps16, never
+// fewer than lookup.filterRadius. Offset, projected and lit behind the light
+// as sampleSpotShadow is; 1 where the search finds no blocker.
+GPU::Float sampleSoftSpotShadow(ComposedProgram& program,
+                                const SpotShadowLookup& lookup,
+                                const SpotSoftShadow& soft,
+                                const GPU::Float3& world,
+                                const GPU::Float3& normal);
+
 struct PointShadowLookup final
 {
     const GPU::Uniform<GPU::TextureDepthCube>& map;

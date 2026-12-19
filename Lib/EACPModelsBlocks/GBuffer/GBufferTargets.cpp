@@ -1,0 +1,105 @@
+#include "GBufferTargets.h"
+
+#include "../Textures/TargetSizes.h"
+
+namespace EACPModels::Blocks
+{
+namespace
+{
+GPU::Texture makeTarget(int width, int height, bool withDepth)
+{
+    auto descriptor = GPU::TextureDescriptor {};
+    descriptor.width = width;
+    descriptor.height = height;
+    descriptor.format = gBufferFormat;
+    descriptor.renderTarget = true;
+    descriptor.depth = withDepth;
+    return GPU::Device::shared().makeTexture(descriptor, nullptr);
+}
+} // namespace
+
+bool GBufferTargets::prepare(int width, int height)
+{
+    if (width <= 0 || height <= 0)
+    {
+        release();
+        return false;
+    }
+
+    if (hasSize(surface, width, height) && hasSize(motion, width, height))
+        return true;
+
+    surface = makeTarget(width, height, true);
+    motion = makeTarget(width, height, false);
+
+    if (!isValid())
+    {
+        release();
+        return false;
+    }
+
+    return true;
+}
+
+void GBufferTargets::release()
+{
+    surface.reset();
+    motion.reset();
+}
+
+bool GBufferTargets::isValid() const
+{
+    return surface.has_value() && surface->isValid() && motion.has_value()
+           && motion->isValid();
+}
+
+int GBufferTargets::getWidth() const
+{
+    return isValid() ? surface->width() : 0;
+}
+
+int GBufferTargets::getHeight() const
+{
+    return isValid() ? surface->height() : 0;
+}
+
+GPU::RenderPass GBufferTargets::beginPass(GPU::Frame& frame,
+                                          std::string_view label) const
+{
+    auto targets = Array<GPU::ColorTarget, 2> {};
+    targets[gBufferSurfaceTarget] = {&*surface, {0.f, 0.f, 0.f, 1.f}, true};
+    targets[gBufferMotionTarget] = {
+        &*motion, {0.f, 0.f, gBufferClearedDepth, 0.f}, true};
+
+    auto descriptor = GPU::RenderPassDescriptor {};
+    descriptor.label = label;
+    return frame.beginMultiTargetPass(
+        Span<const GPU::ColorTarget>(targets.data(), targets.size()), descriptor);
+}
+
+GPU::RenderPipelineDescriptor GBufferTargets::makePipeline()
+{
+    auto format = GPU::pixelFormatFor(gBufferFormat);
+
+    auto descriptor = GPU::RenderPipelineDescriptor {};
+    descriptor.colorFormat = format;
+    descriptor.sampleCount = 1;
+    descriptor.depth = true;
+    descriptor.depthCompare = GPU::DepthCompare::LessEqual;
+    descriptor.depthWrite = true;
+    auto motionTarget = GPU::ColorTargetState {};
+    motionTarget.format = format;
+    descriptor.extraColorTargets.add(motionTarget);
+    return descriptor;
+}
+
+const GPU::Texture* GBufferTargets::getSurface() const
+{
+    return isValid() ? &*surface : nullptr;
+}
+
+const GPU::Texture* GBufferTargets::getMotion() const
+{
+    return isValid() ? &*motion : nullptr;
+}
+} // namespace EACPModels::Blocks

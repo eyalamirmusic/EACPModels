@@ -11,6 +11,7 @@
 // any "</script" would not survive the HTML parser if inlined as it is.
 
 import {readFileSync, writeFileSync} from 'node:fs';
+import {dirname, join} from 'node:path';
 
 const [pagePath, scriptPath, outputPath] = process.argv.slice(2);
 
@@ -20,8 +21,28 @@ if (!outputPath)
     process.exit(2);
 }
 
+// eacp's page code is either inline in the page (older eacp) or in
+// eacp-app.js beside it (CMake/Web/Host/app.js), which goes inline too.
+const hostScriptTag = '<script src="eacp-app.js"></script>';
+
+function withHostScriptInline(html)
+{
+    if (!html.includes(hostScriptTag))
+        return html;
+
+    const hostScript = readFileSync(join(dirname(pagePath), 'eacp-app.js'), 'utf8');
+
+    if (hostScript.toLowerCase().includes('</script'))
+    {
+        console.error('eacp-app.js contains "</script", so it cannot go inline');
+        process.exit(1);
+    }
+
+    return html.replace(hostScriptTag, () => `<script>\n${hostScript}</script>`);
+}
+
 const loader = 'element.src = config.script;';
-const page = readFileSync(pagePath, 'utf8');
+const page = withHostScriptInline(readFileSync(pagePath, 'utf8'));
 const loaderCount = page.split(loader).length - 1;
 
 if (loaderCount !== 1)

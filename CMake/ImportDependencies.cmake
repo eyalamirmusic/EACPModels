@@ -37,3 +37,24 @@ CPMAddPackage(
         GIT_TAG 8547fc321b782a2235dfc14c65a346a640544cd8
         DOWNLOAD_ONLY YES
         ${import_fetch_quiet})
+
+# KTX2 (KHR_texture_basisu): only the transcoder and its Zstandard decoder are
+# compiled, which turn Basis payloads into BC4, BC5, BC7 or BC6H and unpack
+# Zstandard-supercompressed levels. The release is the one assets are encoded
+# with (CMake/Basisu.cmake).
+include("${CMAKE_CURRENT_LIST_DIR}/Basisu.cmake")
+
+CPMAddPackage(
+        NAME basis_universal
+        GITHUB_REPOSITORY BinomialLLC/basis_universal
+        GIT_TAG ${EACP_MODELS_BASISU_TAG}
+        DOWNLOAD_ONLY YES
+        ${import_fetch_quiet})
+
+# The CPU decoder of every BC format, for devices without block compression.
+CPMAddPackage(
+        NAME bcdec
+        GITHUB_REPOSITORY iOrange/bcdec
+        GIT_TAG 80859ed3b7afb1c527a2a99d70c61457bea72d0c
+        DOWNLOAD_ONLY YES
+        ${import_fetch_quiet})

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "MaterialMaps.h"
+#include "Tracing/TraceGeometry.h"
 
 #include <EACPModels/Maths/UvTransform.h>
 #include <EACPModels/Model/Model.h>
@@ -95,6 +96,28 @@ struct GpuMaterialExtensions
     float attenuationDistance = 0.f;
     Vec3 attenuationColour {1.f, 1.f, 1.f};
 
+    bool sheen = false;
+    Vec3 sheenColourFactor;
+    float sheenRoughness = 0.f;
+
+    float anisotropyStrength = 0.f;
+    float anisotropyRotation = 0.f;
+
+    float iridescenceFactor = 0.f;
+    float iridescenceIor = 1.3f;
+    float iridescenceThicknessMin = 100.f;
+    float iridescenceThicknessMax = 400.f;
+
+    float dispersion = 0.f;
+
+    float diffuseTransmissionFactor = 0.f;
+    Vec3 diffuseTransmissionColour {1.f, 1.f, 1.f};
+
+    std::optional<FlakeLayer> flakes;
+
+    // EACP_materials_height: metres from white (the surface) to black.
+    float heightScale = 0.f;
+
     Array<GpuTextureSlot, materialMapCount> maps;
 
     // The material's array in GpuModel::materialMaps, -1 when it has no maps.
@@ -103,6 +126,17 @@ struct GpuMaterialExtensions
     bool hasClearcoat() const { return clearcoatFactor > 0.f; }
     bool hasTransmission() const { return transmissionFactor > 0.f; }
     bool hasVolume() const { return hasTransmission() && volume; }
+    bool hasSheen() const { return sheen; }
+    bool hasAnisotropy() const { return anisotropyStrength > 0.f; }
+    bool hasIridescence() const { return iridescenceFactor > 0.f; }
+    bool hasDispersion() const { return hasVolume() && dispersion > 0.f; }
+    bool hasDiffuseTransmission() const { return diffuseTransmissionFactor > 0.f; }
+    bool hasFlakes() const { return flakes.has_value(); }
+
+    bool hasParallax() const
+    {
+        return heightScale > 0.f && maps[indexOf(MaterialMap::height)].layer >= 0;
+    }
 };
 
 struct GpuMaterial
@@ -194,6 +228,13 @@ struct GpuModel
     Vector<GPU::Buffer> instanceBuffers;
     std::optional<GPU::Buffer> identityInstanceBuffer;
 
+    // The LTC and sheen tables (shadingTableRecords) PbrShader reads.
+    std::optional<GPU::Buffer> shadingTables;
+
+    // The geometry RenderOptions' ray-traced lighting runs over, kept on the
+    // CPU (makeTraceGeometry).
+    TraceGeometry traceGeometry;
+
     static GpuModel upload(const Model& model);
     bool isValid() const;
 };
@@ -202,6 +243,14 @@ bool hasTexture(const GpuModel& model, const GpuTextureSlot& slot);
 
 // The slot's sampler, or the model's default where the slot names none.
 const GPU::Sampler& samplerFor(const GpuModel& model, const GpuTextureSlot& slot);
+
+// The material's MaterialMap array, or the model's fallback where it has none.
+const GPU::Texture& materialMapArrayFor(const GpuModel& model,
+                                        const GpuMaterialExtensions& extensions);
+
+// Whether materialMapArrayFor gives the material's own array.
+bool hasMaterialMapArray(const GpuModel& model,
+                         const GpuMaterialExtensions& extensions);
 
 // Points the program's instance slot at the batch's transforms, or at the
 // model's identity transform for a single draw (batch null).

@@ -8,6 +8,7 @@ target_sources(eacp-models-render PRIVATE
         Environment/EnvironmentLighting.cpp
         Environment/SkyRenderer.cpp
         FlyThroughCamera.cpp
+        GBufferBinding.cpp
         GpuModel.cpp
         Input/OrbitControls.cpp
         Input/TouchNavigation.cpp
@@ -20,6 +21,7 @@ target_sources(eacp-models-render PRIVATE
         Shadows/ShadowRenderer.cpp
         SkeletonOverlay.cpp
         Tonemap.cpp
+        Tracing/TracedScene.cpp
         Transmission/SceneColour.cpp)
 
 target_include_directories(eacp-models-render PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")

@@ -1,13 +1,26 @@
 #include "../Bloom/BloomComposite.h"
+#include "../Exposure/ExposurePrograms.h"
+#include "../Focus/DepthOfFieldPrograms.h"
 #include "../Program/BlockVariants.h"
 #include "../Shadows/ShadowCasters.h"
 #include "../Sky/GradientSkyProgram.h"
+#include "../Temporal/TemporalResolveProgram.h"
+#include "../Trace/CameraRays.h"
+#include "../Trace/HitShading.h"
+#include "../Trace/RayQueryTraceKernels.h"
+#include "../Trace/SurfaceRays.h"
+#include "../Trace/TraceComposite.h"
+#include "../Trace/TraceDenoiser.h"
+#include "../Trace/TraceResolve.h"
+#include "../Trace/TraceSurfaces.h"
+#include "../Volumetrics/LightShaftPrograms.h"
 
 #include <eacp/GPU/Codegen/ShaderSets.h>
 
 // The programs this library owns, compiled at build time into
 // eacp-models-blocks-shaders: a caster per vertex layout, the bloom
-// filters, and the sky and the bloom composite under every tone curve (one
+// filters, the temporal resolve, the auto-exposure passes, the trace
+// kernels, and the sky and the bloom composite under every tone curve (one
 // blob on Metal and SPIR-V, one each on D3D12).
 // A game's own programs, composed from the shading functions, go in the
 // game's shader set, listed with makeBlockVariants.
@@ -24,4 +37,17 @@ EACP_SHADER_SET()
     visit<BloomDownsampleProgram, BloomUpsampleProgram>();
     visitWithOverrides<BloomCompositeProgram>(
         makeBlockVariants({}, listAllToneCurves()));
+    visit<TemporalResolveProgram>();
+    visit<LuminanceMeasureProgram, LuminanceReduceProgram, ExposureAdaptProgram>();
+    visit<CameraRayKernel, RayQueryClosestHitKernel, RayQueryAnyHitKernel>();
+    visit<TemporalAccumulationKernel, AtrousKernel, SignalToTextureKernel>();
+    visit<TraceCompositeKernel>();
+    visit<GBufferSurfaceKernel, HitSurfaceKernel>();
+    visit<OcclusionRayKernel, ShadowRayKernel, ReflectionRayKernel>();
+    visit<ReflectionShadingKernel>();
+    visit<VisibilityResolveKernel,
+          RadianceResolveKernel,
+          TracedLightingComposeKernel>();
+    visit<LightShaftMarchProgram, LightShaftCompositeProgram>();
+    visit<DepthOfFieldProgram>();
 }

@@ -267,4 +267,32 @@ float pointShadowDepth(float majorAxisDistance, const ShadowDepthRange& range)
     auto farthest = range.farPlane;
     return farthest * (distance - nearest) / ((farthest - nearest) * distance);
 }
+
+float shadowDepthDistance(float depth, const ShadowDepthRange& range)
+{
+    auto nearest = range.nearPlane;
+    auto farthest = range.farPlane;
+    auto denominator = farthest - depth * (farthest - nearest);
+    return farthest * nearest / std::max(denominator, 1e-6f);
+}
+
+float softShadowPenumbra(float receiverDistance,
+                         float blockerDistance,
+                         float lightSize)
+{
+    auto blocker = std::max(blockerDistance, 1e-4f);
+    return std::max(receiverDistance - blocker, 0.f) * lightSize / blocker;
+}
+
+float softShadowPenumbraUv(float receiverDistance,
+                           float blockerDistance,
+                           float lightSize,
+                           float texelWorldSizePerDistance,
+                           float mapSize)
+{
+    auto mapWidth =
+        std::max(receiverDistance * texelWorldSizePerDistance * mapSize, 1e-6f);
+    return softShadowPenumbra(receiverDistance, blockerDistance, lightSize)
+           / mapWidth;
+}
 } // namespace EACPModels

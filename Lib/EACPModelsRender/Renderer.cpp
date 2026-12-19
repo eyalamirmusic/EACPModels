@@ -1,10 +1,14 @@
 #include "Renderer.h"
 
+#include "GBufferBinding.h"
+#include "Shaders/GBufferShader.h"
 #include "Shaders/PbrShader.h"
 #include "Shaders/ResolveExpandShader.h"
 #include "Shaders/TonemapShader.h"
+#include "Tracing/TracedScene.h"
 
 #include <EACPModels/Lighting/LumaWeightedResolve.h>
+#include <EACPModelsBlocks/Culling/ScreenFootprint.h>
 #include <EACPModels/Maths/NormalMatrix.h>
 
 #include <algorithm>
@@ -34,6 +38,9 @@ struct DrawItem
 
     // The instances one instanced draw puts at pose; null for a single draw.
     const InstanceBatch* batch = nullptr;
+
+    // Which copy of the scene a transmissive draw sees (see Renderer.h).
+    int transmissionLayer = 0;
 };
 
 struct StreamedPalette
@@ -258,15 +265,55 @@ DrawLists collectDrawLists(const GpuModel& model,
     auto frontToBack = [](const DrawItem& a, const DrawItem& b)
     { return a.viewDistance < b.viewDistance; };
     std::stable_sort(lists.opaque.begin(), lists.opaque.end(), frontToBack);
-    std::stable_sort(
-        lists.transmissive.begin(), lists.transmissive.end(), frontToBack);
 
-    std::stable_sort(lists.blended.begin(),
-                     lists.blended.end(),
-                     [](const DrawItem& a, const DrawItem& b)
-                     { return a.viewDistance > b.viewDistance; });
+    auto backToFront = [](const DrawItem& a, const DrawItem& b)
+    { return a.viewDistance > b.viewDistance; };
+    std::stable_sort(
+        lists.transmissive.begin(), lists.transmissive.end(), backToFront);
+    std::stable_sort(lists.blended.begin(), lists.blended.end(), backToFront);
 
     return lists;
+}
+
+// Skinned, morphed and instanced draws reach past their primitive's bounds,
+// so they are taken to cover the screen.
+Blocks::ScreenRect screenRectOf(const DrawItem& item, const Mat4& viewProjection)
+{
+    const auto& primitive = *item.primitive;
+
+    if (item.skinned || item.batch != nullptr || primitive.hasMorphTargets()
+        || primitive.bounds.empty())
+        return Blocks::ScreenRect::wholeScreen();
+
+    return Blocks::screenRectOf(primitive.bounds,
+                                viewProjection * item.pose.worldMatrix);
+}
+
+int assignTransmissionLayers(Vector<DrawItem>& backToFront,
+                             const Mat4& viewProjection)
+{
+    auto rects = Vector<Blocks::ScreenRect> {};
+
+    for (const auto& item: backToFront)
+        rects.add(screenRectOf(item, viewProjection));
+
+    auto layers = Blocks::overlapLayers(rects, maxTransmissionLayers);
+
+    for (int index = 0; index < static_cast<int>(layers.size()); ++index)
+        backToFront[index].transmissionLayer = layers[index];
+
+    return std::max(Blocks::layerCountOf(layers), 1);
+}
+
+Vector<DrawItem> drawsInLayer(const Vector<DrawItem>& items, int layer)
+{
+    auto inLayer = Vector<DrawItem> {};
+
+    for (const auto& item: items)
+        if (item.transmissionLayer == layer)
+            inLayer.add(item);
+
+    return inLayer;
 }
 
 int pixelExtent(float size)
@@ -402,6 +449,26 @@ PbrShader& Renderer::shaderFor(const PipelineKey& key)
 
     auto* pointer = shader.get();
     pipelines.add(PipelineEntry {key, std::move(shader)});
+    return *pointer;
+}
+
+GBufferShader& Renderer::gBufferShaderFor(const GBufferKey& key)
+{
+    for (auto& entry: gBufferPipelines)
+    {
+        if (entry.key == key)
+            return *entry.shader;
+    }
+
+    auto shader = makeOwned<GBufferShader>();
+    auto desc = Blocks::GBufferTargets::makePipeline();
+    desc.topology = key.topology;
+    desc.cullMode = key.cullMode;
+    desc.frontFace = key.frontFace;
+    shader->prepare(desc, key.features.overrides());
+
+    auto* pointer = shader.get();
+    gBufferPipelines.add(GBufferEntry {key, std::move(shader)});
     return *pointer;
 }
 
@@ -593,6 +660,15 @@ void Renderer::render(GPU::Frame& frame,
 
     resolveWeight = weight;
 
+    if (previousFrame.model != &model)
+    {
+        resetTemporalHistory();
+        previousFrame.model = &model;
+    }
+
+    auto jitter = temporal.beginFrame(width, height, options.temporalAntialiasing);
+    projectionJitter = Blocks::getJitterInClipSpace(jitter, width, height);
+
     auto casters = options.shadows.enabled ? shadowCasters(model, deformation)
                                            : Vector<ShadowCaster> {};
     shadowMaps.render(frame,
@@ -602,20 +678,42 @@ void Renderer::render(GPU::Frame& frame,
                       static_cast<float>(width) / static_cast<float>(height),
                       options.shadows);
 
+    auto aspect = static_cast<float>(width) / static_cast<float>(height);
+    auto drawsGBuffer = options.gBuffer || options.temporalAntialiasing.enabled
+                        || options.anyRayTracing() || options.lightShafts.enabled
+                        || options.depthOfField.enabled;
+
+    if (drawsGBuffer)
+    {
+        drawGBuffer(frame, model, camera, options, deformation, width, height);
+    }
+    else
+    {
+        gBufferTargets.release();
+        previousFrame.valid = false;
+    }
+
+    tracedThisFrame = false;
+
+    if (drawsGBuffer && options.anyRayTracing())
+        traceLighting(frame, model, camera, options, deformation, aspect);
+
     auto drawPart = [&](const GPU::RenderPassDescriptor& descriptor,
                         ScenePart part,
-                        const SceneColourPyramid* scene)
+                        const SceneColourPyramid* scene,
+                        int transmissionLayer)
     {
         auto pass = frame.beginPass(target, descriptor);
-        drawScenePart(pass,
-                      model,
-                      camera,
-                      GPU::pixelFormatFor(hdrFormat),
-                      target.sampleCount(),
-                      options,
-                      deformation,
-                      part,
-                      scene);
+        return drawScenePart(pass,
+                             model,
+                             camera,
+                             GPU::pixelFormatFor(hdrFormat),
+                             target.sampleCount(),
+                             options,
+                             deformation,
+                             part,
+                             scene,
+                             transmissionLayer);
     };
 
     auto scenePass = GPU::RenderPassDescriptor {};
@@ -623,40 +721,498 @@ void Renderer::render(GPU::Frame& frame,
 
     if (!hasTransmissiveDraws(model, options.unlit))
     {
-        drawPart(scenePass, ScenePart::everything, nullptr);
+        drawPart(scenePass, ScenePart::everything, nullptr, 0);
     }
     else
     {
         scenePass.depthAction = GPU::DepthAction::Keep;
-        drawPart(scenePass, ScenePart::beforeCopy, nullptr);
-
-        auto copied = sceneColourPyramid.build(frame, target);
+        drawPart(scenePass, ScenePart::beforeCopy, nullptr, 0);
 
         auto behindPass = GPU::RenderPassDescriptor {};
         behindPass.clear = false;
         behindPass.depthAction = GPU::DepthAction::Resume;
-        drawPart(behindPass,
-                 ScenePart::afterCopy,
-                 copied ? &sceneColourPyramid : nullptr);
+
+        auto layers = 1;
+
+        for (int layer = 0; layer < layers; ++layer)
+        {
+            auto copied = sceneColourPyramid.build(frame, target);
+            layers = drawPart(behindPass,
+                              ScenePart::afterCopy,
+                              copied ? &sceneColourPyramid : nullptr,
+                              layer);
+        }
     }
 
-    const auto& scene = expandedScene(frame, target);
+    const auto* scene = &expandedScene(frame, target);
     resolveWeight = 0.f;
+    tracedThisFrame = false;
 
-    auto withBloom = bloomChain.render(frame, scene, options.bloom);
+    if (options.lightShafts.enabled)
+        scene = &lightShaftsOver(frame, *scene, model, camera, options, aspect);
+
+    if (const auto* motion = gBufferTargets.getMotion();
+        motion != nullptr
+        && temporal.resolve(frame, *scene, *motion, options.temporalAntialiasing))
+        scene = temporal.getResult();
+
+    if (const auto* motion = gBufferTargets.getMotion();
+        motion != nullptr && options.depthOfField.enabled
+        && focus.render(frame, *scene, *motion, options.depthOfField))
+        scene = focus.getResult();
+
+    exposureChain.render(frame, *scene, options.autoExposure);
+    auto withBloom = bloomChain.render(frame, *scene, options.bloom);
 
     auto& tonemap = tonemapShaderFor({GPU::pixelFormatFor(frame.drawableFormat()),
                                       std::max(options.targetSampleCount, 1),
                                       options.tonemapper,
                                       withBloom});
-    tonemap.hdrImage = scene;
+    tonemap.hdrImage = *scene;
     tonemap.exposure = options.exposure;
+    exposureChain.setUniforms(
+        tonemap.autoExposure, 1.f, *scene, options.autoExposure);
+    tonemap.grading.set(options.colourGrading);
 
     if (withBloom)
         bloomChain.setComposite(tonemap.bloom, options.bloom.intensity);
 
-    auto pass = frame.beginPass();
-    pass.draw(tonemap);
+    {
+        auto pass = frame.beginPass();
+        pass.draw(tonemap);
+    }
+
+    if (drawsGBuffer)
+        rememberFrame(model,
+                      camera,
+                      deformation,
+                      static_cast<float>(width) / static_cast<float>(height));
+
+    projectionJitter = {};
+}
+
+Mat4 Renderer::jitteredProjection(const SceneCamera& camera, float aspect) const
+{
+    auto projection = camera.projection(aspect);
+
+    if (projectionJitter.x == 0.f && projectionJitter.y == 0.f)
+        return projection;
+
+    return Mat4::translation({projectionJitter.x, projectionJitter.y, 0.f})
+           * projection;
+}
+
+void Renderer::drawGBuffer(GPU::Frame& frame,
+                           const GpuModel& model,
+                           const SceneCamera& camera,
+                           const RenderOptions& options,
+                           const ModelDeformation& deformation,
+                           int width,
+                           int height)
+{
+    if (!gBufferTargets.prepare(width, height))
+    {
+        previousFrame.valid = false;
+        return;
+    }
+
+    auto aspect = static_cast<float>(width) / static_cast<float>(height);
+    auto current = camera.projection(aspect) * camera.view;
+    auto jittered = jitteredProjection(camera, aspect) * camera.view;
+    auto hasPrevious =
+        previousFrame.valid
+        && previousFrame.worldMatrices.size() == model.instances.size();
+    auto previousViewProjection =
+        hasPrevious ? previousFrame.viewProjection : current;
+
+    const auto fallbackMaterial = GpuMaterial {};
+    auto lists = collectDrawLists(
+        model, camera.view, fallbackMaterial, deformation, false, options.unlit);
+
+    struct StreamedPalettes
+    {
+        GPU::BufferRange current;
+        GPU::BufferRange previous;
+        bool mirrored = false;
+        bool written = false;
+    };
+
+    auto palettes = Vector<StreamedPalettes> {};
+    palettes.resize(model.instances.size(), StreamedPalettes {});
+
+    auto indexOf = [&](const DrawInstance& instance)
+    { return static_cast<int>(&instance - model.instances.data()); };
+
+    auto palettesFor = [&](const DrawInstance& instance) -> const StreamedPalettes&
+    {
+        auto index = indexOf(instance);
+        auto& entry = palettes[index];
+
+        if (!entry.written)
+        {
+            auto palette = mergedPalette(
+                instance.restPalette, deformation.skinPalette(instance.nodeIndex));
+            const auto* previous =
+                hasPrevious ? &previousFrame.palettes[index] : nullptr;
+            auto previousUsable =
+                previous != nullptr && previous->size() == palette.size();
+
+            entry.current = streamPalette(palette);
+            entry.previous =
+                previousUsable ? streamPalette(*previous) : entry.current;
+            entry.mirrored = palette[0].linearDeterminant() < 0.f;
+            entry.written = true;
+        }
+
+        return entry;
+    };
+
+    auto pass = gBufferTargets.beginPass(frame);
+
+    for (const auto& item: lists.opaque)
+    {
+        const auto& instance = *item.instance;
+        const auto& primitive = *item.primitive;
+        const auto& material = *item.material;
+        const auto* palette = item.skinned ? &palettesFor(instance) : nullptr;
+        auto paletteMirrored = palette != nullptr && palette->mirrored;
+        auto batchMirrored = item.batch != nullptr && item.batch->mirrored;
+        auto mirrored = (item.pose.mirrored != paletteMirrored) != batchMirrored;
+
+        auto key = GBufferKey {};
+        key.topology = primitive.topology;
+        key.cullMode =
+            material.doubleSided ? GPU::CullMode::None : GPU::CullMode::Back;
+        key.frontFace =
+            mirrored ? GPU::Winding::Clockwise : GPU::Winding::CounterClockwise;
+        key.features = gBufferFeaturesFor(
+            model, material, primitive, item.skinned, item.batch != nullptr);
+        key.features.parallax = key.features.parallax && options.parallax;
+
+        auto& shader = gBufferShaderFor(key);
+        auto index = indexOf(instance);
+        shader.modelMatrix = item.pose.worldMatrix;
+        shader.previousModelMatrix =
+            hasPrevious ? previousFrame.worldMatrices[index] : item.pose.worldMatrix;
+        shader.normalMatrix = item.pose.normalMatrix;
+        shader.viewProjection = jittered;
+        shader.currentViewProjection = current;
+        shader.previousViewProjection = previousViewProjection;
+        shader.cameraPosition = camera.eye;
+
+        bindGBufferMaterial(shader, model, material, primitive);
+        bindGBufferJointMatrices(
+            shader,
+            model,
+            palette != nullptr ? std::optional {palette->current} : std::nullopt,
+            palette != nullptr ? std::optional {palette->previous} : std::nullopt);
+        bindGBufferMorphTargets(
+            shader, model, primitive, morphWeightsFor(instance, deformation));
+        setInstanceTransforms(shader, model, item.batch);
+        pass.bind(shader, *primitive.vertexBuffer);
+        drawPrimitive(pass, shader, primitive, item.batch);
+    }
+}
+
+void Renderer::rememberFrame(const GpuModel& model,
+                             const SceneCamera& camera,
+                             const ModelDeformation& deformation,
+                             float aspect)
+{
+    previousFrame.model = &model;
+    previousFrame.valid = gBufferTargets.isValid();
+    previousFrame.viewProjection = camera.projection(aspect) * camera.view;
+    previousFrame.worldMatrices.clear();
+    previousFrame.palettes.clear();
+
+    for (const auto& instance: model.instances)
+    {
+        previousFrame.worldMatrices.add(poseOf(instance, deformation).worldMatrix);
+        previousFrame.palettes.add(
+            instance.isSkinned()
+                ? mergedPalette(instance.restPalette,
+                                deformation.skinPalette(instance.nodeIndex))
+                : Vector<Mat4> {});
+    }
+}
+
+const Blocks::GBufferTargets& Renderer::gBuffer() const
+{
+    return gBufferTargets;
+}
+
+const Blocks::TemporalAntialiasing& Renderer::temporalAntialiasing() const
+{
+    return temporal;
+}
+
+const Blocks::AutoExposure& Renderer::autoExposure() const
+{
+    return exposureChain;
+}
+
+namespace
+{
+std::string describeOverrides(const GPU::OverrideValues& overrides)
+{
+    auto described = std::string {};
+
+    for (const auto& entry: overrides.entries())
+    {
+        if (entry.value.bits == 0)
+            continue;
+
+        described += described.empty() ? "" : " ";
+        described += entry.name;
+
+        if (entry.value.type != GPU::PipelineConstantType::Bool)
+            described += "=" + std::to_string(entry.value.asInt());
+    }
+
+    return described.empty() ? "defaults" : described;
+}
+
+template <typename Program>
+ProgramPrecompilation describeProgram(const std::string& name,
+                                      const Program& program,
+                                      const GPU::OverrideValues& overrides)
+{
+    return {.program = name,
+            .variant = describeOverrides(overrides),
+            .precompiled = program.isPrecompiled(overrides)};
+}
+} // namespace
+
+Vector<ProgramPrecompilation> Renderer::describePrecompilation() const
+{
+    auto described = Vector<ProgramPrecompilation> {};
+
+    for (const auto& entry: pipelines)
+        described.add(
+            describeProgram(entry.key.shadingRate == PbrShadingRate::PerSample
+                                ? "PbrShader (per sample)"
+                                : "PbrShader",
+                            *entry.shader,
+                            entry.key.features.overrides()));
+
+    for (const auto& entry: gBufferPipelines)
+        described.add(describeProgram(
+            "GBufferShader", *entry.shader, entry.key.features.overrides()));
+
+    for (const auto& entry: tonemapShaders)
+        if (entry.shader)
+            described.add(describeProgram(
+                entry.key.withBloom ? "TonemapShader (with bloom)" : "TonemapShader",
+                *entry.shader,
+                makeTonemapOverrides(entry.key.tonemapper)));
+
+    return described;
+}
+
+const Blocks::TracedLighting& Renderer::tracedLighting() const
+{
+    return traced;
+}
+
+const Blocks::LightShafts& Renderer::lightShafts() const
+{
+    return shafts;
+}
+
+const Blocks::DepthOfField& Renderer::depthOfField() const
+{
+    return focus;
+}
+
+void Renderer::resetTemporalHistory()
+{
+    temporal.resetHistory();
+    exposureChain.resetHistory();
+    traced.resetHistory();
+    previousFrame.valid = false;
+}
+
+namespace
+{
+bool samePlacements(const Vector<Blocks::TraceInstance>& a,
+                    const Vector<Blocks::TraceInstance>& b)
+{
+    if (a.size() != b.size())
+        return false;
+
+    for (int i = 0; i < a.size(); ++i)
+        if (!std::equal(a[i].transform.data(),
+                        a[i].transform.data() + 16,
+                        b[i].transform.data()))
+            return false;
+
+    return true;
+}
+
+Blocks::TracedLightingSettings tracedSettingsFor(const RenderOptions& options)
+{
+    auto settings = Blocks::TracedLightingSettings {};
+    settings.reflections = options.rtReflections;
+    settings.shadows = options.rtShadows;
+    settings.occlusion = options.rtAo;
+    settings.tier = options.rayTracingTier;
+    settings.occlusionRadius = options.rtAoRadius;
+    return settings;
+}
+} // namespace
+
+void Renderer::traceLighting(GPU::Frame& frame,
+                             const GpuModel& model,
+                             const SceneCamera& camera,
+                             const RenderOptions& options,
+                             const ModelDeformation& deformation,
+                             float aspect)
+{
+    const auto& geometry = model.traceGeometry;
+
+    if (geometry.empty() || gBufferTargets.getMotion() == nullptr)
+        return;
+
+    if (tracedModel != &model || !traced.hasScene())
+    {
+        tracedModel = nullptr;
+        traced.resetHistory();
+
+        if (!traced.setScene(
+                geometry.scene,
+                Span<const Blocks::TraceMaterial>(geometry.materials.data(),
+                                                  geometry.materials.size())))
+            return;
+
+        tracedModel = &model;
+        tracedInstances = geometry.scene.instances;
+    }
+
+    auto posed = posedTraceInstances(model, deformation);
+
+    if (!samePlacements(posed, tracedInstances))
+    {
+        traced.updateInstances(
+            Span<const Blocks::TraceInstance>(posed.data(), posed.size()));
+        tracedInstances = std::move(posed);
+    }
+
+    traced.setLights(
+        Span<const PunctualLight>(model.lights.data(), model.lights.size()));
+
+    auto environment = pbrEnvironment(options);
+    auto tint = options.environmentIntensity;
+    traced.setEnvironment({environment.specularCube,
+                           environment.specularMaxLevel,
+                           Vec3 {tint, tint, tint}});
+
+    auto traceCamera =
+        Blocks::TraceCamera::fromView(camera.view, camera.verticalFov, aspect);
+    auto settings = tracedSettingsFor(options);
+
+    if (!traced.render(frame, gBufferTargets, traceCamera, settings))
+        return;
+
+    const auto& channels = traced.shadowLights();
+    auto channel = [&](int i)
+    { return options.rtShadows ? static_cast<float>(channels[i]) : -1.f; };
+
+    tracedThisFrame = true;
+    tracedFrameView = {
+        traceCamera.forward.x, traceCamera.forward.y, traceCamera.forward.z, 0.f};
+    tracedFrameLights = {channel(0), channel(1), channel(2), 0.f};
+}
+
+void Renderer::bindTracedLighting(PbrShader& shader,
+                                  int targetWidth,
+                                  int targetHeight)
+{
+    auto inverseWidth = 1.f / static_cast<float>(std::max(targetWidth, 1));
+    auto inverseHeight = 1.f / static_cast<float>(std::max(targetHeight, 1));
+    const auto* result = tracedThisFrame ? traced.result() : nullptr;
+
+    if (result != nullptr)
+    {
+        auto grid = traced.gridSize();
+        shader.traced = *result;
+        shader.tracedGrid = Vec4 {static_cast<float>(grid.width),
+                                  static_cast<float>(grid.height),
+                                  inverseWidth,
+                                  inverseHeight};
+        shader.tracedLights = tracedFrameLights;
+        shader.tracedView = tracedFrameView;
+        return;
+    }
+
+    if (!neutralTraced)
+    {
+        const auto records = Array<float, 12> {
+            0.f, 0.f, 0.f, 0.f, 1.f, 1.f, 1.f, 1.f, -1.f, 0.f, 0.f, 0.f};
+        neutralTraced = GPU::Device::shared().makeBuffer(
+            records.data(), sizeof(float) * 12, GPU::BufferUsage::Storage);
+    }
+
+    shader.traced = *neutralTraced;
+    shader.tracedGrid = Vec4 {1.f, 1.f, inverseWidth, inverseHeight};
+    shader.tracedLights = Vec4 {-1.f, -1.f, -1.f, 0.f};
+    shader.tracedView = Vec4 {0.f, 0.f, -1.f, 0.f};
+}
+
+const GPU::Texture& Renderer::lightShaftsOver(GPU::Frame& frame,
+                                              const GPU::Texture& scene,
+                                              const GpuModel& model,
+                                              const SceneCamera& camera,
+                                              const RenderOptions& options,
+                                              float aspect)
+{
+    const auto* motion = gBufferTargets.getMotion();
+
+    if (motion == nullptr)
+        return scene;
+
+    const auto& slots = shadowMaps.lastFrame().slots;
+    auto* cascades = shadowMaps.drawnCascades();
+    auto* spots = shadowMaps.drawnSpots();
+    auto lights = Blocks::LightShaftLights {};
+
+    for (int i = 0; i < model.lights.size(); ++i)
+    {
+        const auto& light = model.lights[i];
+        auto slot = i < slots.size() ? slots[i] : ShadowSlot {};
+        auto radiance = light.colour * light.intensity;
+
+        if (light.type == LightType::Directional && !lights.sun.has_value())
+        {
+            auto sun = Blocks::LightShaftSun {};
+            sun.travel = light.direction;
+            sun.radiance = radiance;
+            sun.shadow = slot.kind == ShadowKind::Directional ? cascades : nullptr;
+            lights.sun = sun;
+        }
+        else if (light.type == LightType::Spot)
+        {
+            auto cone = spotConeFactors(light);
+            auto spot = Blocks::LightShaftSpot {};
+            spot.position = light.position;
+            spot.axis = light.direction;
+            spot.radiance = radiance;
+            spot.coneScale = cone.scale;
+            spot.coneOffset = cone.offset;
+            spot.range = light.range;
+            spot.shadow = slot.kind == ShadowKind::Spot ? spots : nullptr;
+            spot.layer = slot.kind == ShadowKind::Spot ? slot.layer : -1;
+            lights.addSpot(spot);
+        }
+    }
+
+    auto traceCamera =
+        Blocks::TraceCamera::fromView(camera.view, camera.verticalFov, aspect);
+
+    if (shafts.render(
+            frame, scene, *motion, traceCamera, lights, options.lightShafts))
+        return *shafts.getResult();
+
+    return scene;
 }
 
 void Renderer::drawSky(GPU::RenderPass& pass,
@@ -695,25 +1251,27 @@ void Renderer::drawScene(GPU::RenderPass& pass,
                   options,
                   deformation,
                   ScenePart::everything,
-                  nullptr);
+                  nullptr,
+                  0);
 }
 
-void Renderer::drawScenePart(GPU::RenderPass& pass,
-                             const GpuModel& model,
-                             const SceneCamera& camera,
-                             GPU::PixelFormat colorFormat,
-                             int sampleCount,
-                             const RenderOptions& options,
-                             const ModelDeformation& deformation,
-                             ScenePart part,
-                             const SceneColourPyramid* scene)
+int Renderer::drawScenePart(GPU::RenderPass& pass,
+                            const GpuModel& model,
+                            const SceneCamera& camera,
+                            GPU::PixelFormat colorFormat,
+                            int sampleCount,
+                            const RenderOptions& options,
+                            const ModelDeformation& deformation,
+                            ScenePart part,
+                            const SceneColourPyramid* scene,
+                            int transmissionLayer)
 {
     auto aspect = pass.targetHeight() > 0
                       ? static_cast<float>(pass.targetWidth())
                             / static_cast<float>(pass.targetHeight())
                       : 1.f;
     auto viewMatrix = camera.view;
-    auto projection = camera.projection(aspect);
+    auto projection = jitteredProjection(camera, aspect);
     auto viewProjection = projection * viewMatrix;
     auto cameraPosition = camera.eye;
     auto drawsShadows = options.shadows.enabled && shadowMaps.hasMaps();
@@ -730,9 +1288,15 @@ void Renderer::drawScenePart(GPU::RenderPass& pass,
     if (part != ScenePart::afterCopy)
         sceneDraws = {};
 
+    auto transmissionLayers = assignTransmissionLayers(
+        lists.transmissive, camera.projection(aspect) * viewMatrix);
+
     if (part == ScenePart::afterCopy)
+    {
         sceneDraws.sceneColourCopied =
             scene != nullptr && scene->buffer() != nullptr;
+        sceneDraws.transmissionLayers = transmissionLayers;
+    }
 
     auto palettes = Vector<StreamedPalette> {};
     palettes.resize(model.instances.size(), StreamedPalette {});
@@ -781,10 +1345,14 @@ void Renderer::drawScenePart(GPU::RenderPass& pass,
             key.shadingRate = shadingRateFor(options, sampleCount);
             key.features = pbrFeaturesFor(
                 model, material, environmentForDraws, colorFormat, options.unlit);
+            key.features.parallax = key.features.parallax && options.parallax;
             key.features.skinning = item.skinned;
             key.features.morphTargets = primitive.hasMorphTargets();
             key.features.shadows = drawsShadows && !key.features.unlit;
             key.features.instances = item.batch != nullptr;
+            key.features.multiscatter =
+                options.multiscatterSpecular && !key.features.unlit;
+            key.features.tracedLighting = tracedThisFrame && !key.features.unlit;
 
             auto& shader = shaderFor(key);
             shader.modelMatrix = item.pose.worldMatrix;
@@ -809,6 +1377,7 @@ void Renderer::drawScenePart(GPU::RenderPass& pass,
             bindEnvironment(shader, model, environmentForDraws);
             bindSceneColour(shader, model, scene);
             shadowMaps.bind(shader, model);
+            bindTracedLighting(shader, pass.targetWidth(), pass.targetHeight());
             setInstanceTransforms(shader, model, item.batch);
 
             pass.bind(shader, *primitive.vertexBuffer);
@@ -827,11 +1396,21 @@ void Renderer::drawScenePart(GPU::RenderPass& pass,
         drawSky(pass, viewMatrix, projection, colorFormat, sampleCount, options);
     }
 
-    if (part != ScenePart::beforeCopy)
+    if (part == ScenePart::everything)
     {
         drawList(lists.transmissive);
         drawList(lists.blended);
     }
+
+    if (part == ScenePart::afterCopy)
+    {
+        drawList(drawsInLayer(lists.transmissive, transmissionLayer));
+
+        if (transmissionLayer == transmissionLayers - 1)
+            drawList(lists.blended);
+    }
+
+    return transmissionLayers;
 }
 
 const SceneColourPyramid& Renderer::sceneColour() const

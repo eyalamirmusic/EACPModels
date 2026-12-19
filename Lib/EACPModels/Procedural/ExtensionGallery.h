@@ -6,7 +6,8 @@
 
 namespace EACPModels
 {
-// One column per implemented KHR_materials_* extension, left to right.
+// One column per implemented KHR_materials_* extension, left to right, then
+// the metallic flakes (from material extras).
 enum class GalleryColumn
 {
     EmissiveStrength,
@@ -15,10 +16,16 @@ enum class GalleryColumn
     Specular,
     Clearcoat,
     Transmission,
-    Volume
+    Volume,
+    Sheen,
+    Anisotropy,
+    Iridescence,
+    Dispersion,
+    DiffuseTransmission,
+    Flakes
 };
 
-constexpr auto galleryColumnCount = 7;
+constexpr auto galleryColumnCount = 13;
 
 GalleryColumn galleryColumn(int index);
 std::string_view extensionName(GalleryColumn column);
@@ -39,4 +46,9 @@ struct ExtensionGallerySettings
 // makeMaterialGrid lays its own: the extension changes along X, the sweep
 // rises along Y, the node index being step * galleryColumnCount + column.
 Model makeExtensionGallery(const ExtensionGallerySettings& settings = {});
+
+// One column's sweep on its own, laid along X from t = 0 on the left: the
+// spheres of a golden image per material.
+Model makeExtensionSweep(GalleryColumn column,
+                         const ExtensionGallerySettings& settings = {});
 } // namespace EACPModels

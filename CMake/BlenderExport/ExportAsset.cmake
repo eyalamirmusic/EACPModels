@@ -2,10 +2,13 @@
 #
 # The build step of blender_export_assets for one source. RECIPE sets
 # BLENDER_EXECUTABLE, ASSET_SOURCE, ASSET_DEPENDS, ASSET_OPTIONS,
+# ASSET_ENCODERS, BASISU_EXECUTABLE (where ASSET_ENCODERS has basisu),
 # EXPORT_SCRIPT, ASSET_OUTPUT (the build tree's .glb) and ASSET_COMMITTED
 # (the committed .glb, or empty). Blender runs only when neither .glb records
 # the provenance an export would record now; whichever is current is then
-# copied over the other.
+# copied over the other. The generator finds basisu through
+# EACP_MODELS_BASISU, and the version it must report through
+# EACP_MODELS_BASISU_VERSION.
 
 include("${CMAKE_CURRENT_LIST_DIR}/AssetProvenance.cmake")
 include("${RECIPE}")
@@ -14,7 +17,8 @@ blender_expected_provenance(expected
         SOURCE "${ASSET_SOURCE}"
         EXPORT_SCRIPT "${EXPORT_SCRIPT}"
         DEPENDS ${ASSET_DEPENDS}
-        OPTIONS ${ASSET_OPTIONS})
+        OPTIONS ${ASSET_OPTIONS}
+        ENCODERS ${ASSET_ENCODERS})
 
 function(blender_is_current out_var glb)
     blender_read_recorded_provenance(recorded "${glb}")
@@ -54,8 +58,18 @@ function(blender_run_export)
         set(scene "${ASSET_SOURCE}" --python-exit-code 1)
     endif ()
 
+    set(encoder_environment "")
+
+    if (BASISU_EXECUTABLE)
+        include("${CMAKE_CURRENT_LIST_DIR}/../Basisu.cmake")
+        list(APPEND encoder_environment
+                "EACP_MODELS_BASISU=${BASISU_EXECUTABLE}"
+                "EACP_MODELS_BASISU_VERSION=${EACP_MODELS_BASISU_VERSION}")
+    endif ()
+
     execute_process(
             COMMAND "${CMAKE_COMMAND}" -E env PYTHONDONTWRITEBYTECODE=1
+                ${encoder_environment}
                 "${BLENDER_EXECUTABLE}" -b --factory-startup ${scene}
                 --python "${EXPORT_SCRIPT}"
                 -- "${partial}" --provenance-file "${provenance_file}"

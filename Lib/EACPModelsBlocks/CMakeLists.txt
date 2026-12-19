@@ -6,11 +6,18 @@ target_sources(eacp-models-blocks PRIVATE
         Bloom/BloomComposite.cpp
         Bloom/BloomPrograms.cpp
         Culling/Frustum.cpp
+        Culling/ScreenFootprint.cpp
+        Exposure/AutoExposure.cpp
+        Exposure/ExposurePrograms.cpp
+        Exposure/ExposureSettings.cpp
+        GBuffer/GBufferTargets.cpp
+        Grading/ColourGrading.cpp
         Instances/InstanceLists.cpp
         Instances/InstanceStreams.cpp
         Mesh/GpuMesh.cpp
         Mesh/MeshVertices.cpp
         Quality/QualityGovernor.cpp
+        Shading/Parallax.cpp
         Shading/Shading.cpp
         Shadows/CascadedShadowMap.cpp
         Shadows/CascadedShadowReceiver.cpp
@@ -21,7 +28,30 @@ target_sources(eacp-models-blocks PRIVATE
         Shadows/ShadowReceiver.cpp
         Shadows/ShadowTargets.cpp
         Shadows/SpotShadowMaps.cpp
-        Sky/GradientSkyProgram.cpp)
+        Sky/GradientSkyProgram.cpp
+        Temporal/TemporalAntialiasing.cpp
+        Temporal/TemporalJitter.cpp
+        Temporal/TemporalResolveProgram.cpp
+        Textures/ImageTextures.cpp
+        Textures/TextureArrays.cpp
+        Trace/CameraRays.cpp
+        Trace/HitShading.cpp
+        Trace/RayQueryTraceKernels.cpp
+        Trace/RayTracingTier.cpp
+        Trace/SurfaceRays.cpp
+        Trace/TraceComposite.cpp
+        Trace/TraceDenoiser.cpp
+        Trace/TracedLighting.cpp
+        Trace/TraceLights.cpp
+        Trace/TraceResolve.cpp
+        Trace/TraceSampling.cpp
+        Trace/TraceSurfaces.cpp
+        Trace/Tracer.cpp
+        Volumetrics/LightShafts.cpp
+        Volumetrics/LightShaftPrograms.cpp
+        Focus/DepthOfField.cpp
+        Focus/DepthOfFieldPrograms.cpp
+        Focus/FocusMaths.cpp)
 
 target_include_directories(eacp-models-blocks PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
@@ -41,11 +71,27 @@ eacp_add_precompiled_shaders(eacp-models-blocks
             Shaders/BlocksShaderSet.cpp
             Bloom/BloomComposite.cpp
             Bloom/BloomPrograms.cpp
+            Exposure/ExposurePrograms.cpp
+            Shading/Parallax.cpp
             Shading/Shading.cpp
             Shadows/CascadedShadowReceiver.cpp
             Shadows/LocalShadowReceivers.cpp
             Shadows/ShadowReceiver.cpp
             Sky/GradientSkyProgram.cpp
+            Temporal/TemporalResolveProgram.cpp
+            Trace/CameraRays.cpp
+            Trace/HitShading.cpp
+            Trace/RayQueryTraceKernels.cpp
+            Trace/SurfaceRays.cpp
+            Trace/TraceComposite.cpp
+            Trace/TraceDenoiser.cpp
+            Trace/TraceLights.cpp
+            Trace/TraceResolve.cpp
+            Trace/TraceSampling.cpp
+            Trace/TraceSurfaces.cpp
+            Volumetrics/LightShaftPrograms.cpp
+            Focus/DepthOfFieldPrograms.cpp
+            Focus/FocusMaths.cpp
         LINK eacp-models)
 
 if (TARGET eacp-models-blocks-shaders)

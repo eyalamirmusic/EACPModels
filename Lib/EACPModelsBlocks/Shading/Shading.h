@@ -98,6 +98,12 @@ Float antialiasedRoughness(const Float& perceptualRoughness,
 Float3 compressForResolve(const Float3& radiance, const Float& weight);
 Float3 expandAfterResolve(const Float3& stored, const Float& weight);
 
+// A tangent-space normal from a normal map's texel, -1..1. A two-channel map
+// (BC5, which samples with a blue of 0) has its z rebuilt from x and y; a
+// three-channel one keeps its own, since no unit tangent normal points to
+// z = -1.
+Float3 decodeTangentNormal(const GPU::Float4& texel);
+
 // Value noise in 0..1 on a unit lattice, smoothstep-blended. valueNoise hashes
 // with a sine; quickValueNoise with multiplies (a different pattern, cheaper
 // where sines are dear).

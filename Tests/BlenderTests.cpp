@@ -308,22 +308,74 @@ void checkIsTwoBoneRig(const ImportResult& result)
         check(model.bounds == exported.model->bounds,
               "the committed .glb is what this Blender exports");
 }
+
+enum class RealExport
+{
+    twoBoneRig,
+    compactSampler,
+    flatSampler,
+    gameMarkers
+};
+
+struct RealExportJob
+{
+    FilePath blend;
+    BlendImportOptions options;
+};
+
+Vector<RealExportJob> realExportJobs()
+{
+    auto compact = BlendImportOptions {};
+    compact.exportSettings.quantize = true;
+    compact.exportSettings.meshopt = true;
+
+    auto flat = BlendImportOptions {};
+    flat.meshes.normals = NormalShading::Flat;
+
+    auto sampler = ownAsset("src/ShadingSampler.blend");
+
+    return {{ownAsset("src/TwoBoneRig.blend"), {}},
+            {sampler, compact},
+            {sampler, flat},
+            {ownAsset("src/GameMarkers.blend"), {}}};
+}
+
+// Every export the cases read starts at once on first use, so the group waits
+// for about one Blender launch rather than one per export.
+ImportResult realExport(RealExport which)
+{
+    static auto results = Vector<std::optional<ImportResult>> {};
+
+    if (results.empty())
+    {
+        auto jobs = realExportJobs();
+
+        for (int index = 0; index < jobs.size(); ++index)
+            results.add(std::nullopt);
+
+        for (int index = 0; index < jobs.size(); ++index)
+            importBlendAsync(jobs[index].blend, jobs[index].options)
+                .then([index](const ImportResult& imported)
+                      { results[index] = imported; });
+    }
+
+    auto index = static_cast<int>(which);
+    auto finished = eacp::Threads::runEventLoopUntil(
+        [&] { return results[index].has_value(); }, MS {60000});
+
+    if (!finished)
+        return ImportResult {{}, "Blender did not finish exporting in time"};
+
+    return *results[index];
+}
 } // namespace
 
 auto tRealBlendImport = test("RealBlender/importsTheTwoBoneRigBlend") = []
 {
-    auto blender = realBlender("RealBlender/importsTheTwoBoneRigBlend");
-    if (!blender)
+    if (!realBlender("RealBlender/importsTheTwoBoneRigBlend"))
         return;
 
-    auto stopwatch = eacp::Time::Stopwatch {};
-    auto result = importBlend(ownAsset("src/TwoBoneRig.blend"));
-    eacp::Console::print(eacp::Strings::format(
-        "RealBlender: {} exported TwoBoneRig.blend in {:.0f} ms",
-        blender->str(),
-        stopwatch.elapsedMilliseconds()));
-
-    checkIsTwoBoneRig(result);
+    checkIsTwoBoneRig(realExport(RealExport::twoBoneRig));
 };
 
 auto tRealBlendCompact =
@@ -332,10 +384,7 @@ auto tRealBlendCompact =
     if (!realBlender("RealBlender/compactExportMatchesTheCommittedFullExport"))
         return;
 
-    auto options = BlendImportOptions {};
-    options.exportSettings.quantize = true;
-    options.exportSettings.meshopt = true;
-    auto compact = importBlend(ownAsset("src/ShadingSampler.blend"), options);
+    auto compact = realExport(RealExport::compactSampler);
     auto full = importGltf(ownAsset("ShadingSampler.glb"));
     check(compact.model.has_value(), compact.error);
     check(full.model.has_value(), full.error);
@@ -348,9 +397,7 @@ auto tRealBlendCompact =
     tolerances.textureCoordinate = 2.f / 65535.f;
     DrawnCorners::checkSameCorners(*full.model, *compact.model, tolerances);
 
-    options.exportSettings = {};
-    options.meshes.normals = NormalShading::Flat;
-    auto flat = importBlend(ownAsset("src/ShadingSampler.blend"), options);
+    auto flat = realExport(RealExport::flatSampler);
     check(flat.model.has_value(), flat.error);
     if (flat.model)
         for (const auto& mesh: flat.model->meshes)
@@ -365,9 +412,11 @@ auto tRealBlendCompact =
                 }
 };
 
-auto tRealBlendLive = test("RealBlender/liveModelReexportsASavedBlend") = []
+// A group of its own, so it runs beside RealBlender: its two Blender launches
+// follow one another.
+auto tRealBlendLive = test("RealBlenderLive/reexportsASavedBlend") = []
 {
-    if (!realBlender("RealBlender/liveModelReexportsASavedBlend"))
+    if (!realBlender("RealBlenderLive/reexportsASavedBlend"))
         return;
 
     auto folder = TemporaryFile {};
@@ -408,7 +457,7 @@ auto tRealBlendGameMarkers = test("RealBlender/importsGameMarkersBlend") = []
     if (!realBlender("RealBlender/importsGameMarkersBlend"))
         return;
 
-    auto result = importBlend(ownAsset("src/GameMarkers.blend"));
+    auto result = realExport(RealExport::gameMarkers);
     check(result.model.has_value(), result.error);
     auto exported = importGltf(ownAsset("GameMarkers.glb"));
     check(exported.model.has_value(), exported.error);

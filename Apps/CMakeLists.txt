@@ -13,7 +13,7 @@ set(apps BlocksScene)
 # leave out.
 if (TARGET eacp-models-render)
     list(APPEND apps AnimatedCharacter ClockworkWorkshop LitScene MaterialShowcase
-            Viewer)
+            Vault Viewer)
 endif ()
 
 # On the web web-pages writes each demo as one self-contained page, listed by

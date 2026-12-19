@@ -128,4 +128,24 @@ Mat4 pointShadowFaceViewProjection(const Vec3& lightPosition,
 // relative to the light, is majorAxisDistance: what a cube lookup compares
 // against.
 float pointShadowDepth(float majorAxisDistance, const ShadowDepthRange& range);
+
+// The distance along the light's axis a spot or point map's stored depth
+// stands for: pointShadowDepth's inverse.
+float shadowDepthDistance(float depth, const ShadowDepthRange& range);
+
+// Percentage-closer soft shadows (Fernando, 2005): how wide the penumbra
+// an emitter lightSize across casts is where a receiver at receiverDistance
+// from it sees blockers at blockerDistance, in world units at the receiver.
+float softShadowPenumbra(float receiverDistance,
+                         float blockerDistance,
+                         float lightSize);
+
+// The same in shadow-map uv: a width at a distance d from a spot light spans
+// width / (d * 2 tan(fov / 2)) of its map, texelWorldSizePerDistance * size
+// being 2 tan(fov / 2).
+float softShadowPenumbraUv(float receiverDistance,
+                           float blockerDistance,
+                           float lightSize,
+                           float texelWorldSizePerDistance,
+                           float mapSize);
 } // namespace EACPModels

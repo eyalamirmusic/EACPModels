@@ -119,7 +119,14 @@ into a pass the caller opened.
 | `Shading/` | `Shading::` functions (lambert, wrapped diffuse, specular, rim, hemisphere ambient, haze, value noise, `shadeStylised`), `ToneCurve`, and the uniform groups in `SceneUniforms.h` |
 | `Sky/` | `GradientSkyProgram`: a gradient and a sun glow behind everything |
 | `Bloom/` | `Bloom`, a physically based bloom (13-tap downsample with a Karis average on the first level, tent upsample) in half-size RGBA16Float levels it owns; `BloomCompositeUniforms` with `composeBloom` for a game's present program, or `BloomCompositeProgram`; `BloomSettings` |
+| `GBuffer/` | `GBufferTargets`, a thin G-buffer of two RGBA16Float targets (world normal and roughness; motion in uv, view depth and coverage) and their depth, and `makeGBufferTexels` with `motionInUv` for a game's prepass program |
+| `Temporal/` | `TemporalAntialiasing`, a resolve that blends the scene with its reprojected history (`TemporalResolveProgram`); `getTemporalJitter`, `getJitteredProjection`, `getMotionInUv`; `TemporalSettings` |
+| `Exposure/` | `AutoExposure`, the scene's mean log luminance measured and adapted on the GPU into a 1 x 1 texture; `ExposureUniforms` with `exposureOf` for a game's present program; `AutoExposureSettings`, `adaptLuminance` |
+| `Grading/` | `ColourGradingUniforms` with `applyColourGrading` (contrast, saturation, lift, gamma, gain) for a game's present program; `ColourGradingSettings`, `gradeColour` |
 | `Quality/` | `QualityGovernor`, a level picked from the GPU's frame times |
+| `Trace/` | Ray tracing: `Tracer` (`makeTracer`) on eacp's ray queries, hardware where the device has them and eacp's compute fallback elsewhere, camera and G-buffer rays, shading at hits, `TraceDenoiser` (temporal accumulation and a-trous passes); `TracedLighting`, ray-traced reflections, shadows and ambient occlusion from a G-buffer; `RayTracingTier` (`chooseRayTracingTier`: `Full`, or `Reduced` on the web) |
+| `Volumetrics/` | `LightShafts`, the light a thin haze scatters toward the camera, marched against the shadow maps for a sun and up to `maxLightShaftSpots` spots; `LightShaftSettings` |
+| `Focus/` | `DepthOfField`, a thin lens's circle of confusion (`circleOfConfusion`) from the G-buffer's view depth, near and far in one gather; `DepthOfFieldSettings` |
 
 - **Variants.** A program's only variants are two pipeline overrides,
   `blocksShadowFilter` (0, 1, 4, 9 or 16 taps) and `blocksToneCurve` (0 to
@@ -188,6 +195,71 @@ into a pass the caller opened.
   Kaplanyan's widening of the roughness by the normal's screen-space
   variance, `Shading::antialiasedRoughness` in the blocks) is off by
   default: it calms sparkle but broadens and brightens thin glossy metal.
+- **Temporal antialiasing.** `TemporalAntialiasing::beginFrame` gives the
+  frame's sub-pixel jitter (Halton 2, 3, `jitterSampleCount` positions),
+  which `getJitteredProjection` adds to the projection both the G-buffer and
+  the scene are drawn through. The G-buffer's motion is measured through
+  the projection without the jitter, from last frame's transforms, so a
+  still scene has none. `resolve(frame, hdrScene, motion, settings)` reads
+  last frame's result where each pixel's nearest neighbour came from
+  (Catmull-Rom), clips it to the box the current 3x3 neighbourhood spans in
+  YCoCg, and blends `currentWeight` of the new frame in, both weighted by
+  1 / (1 + luma). A resize, `resetHistory()` or a history that falls off the
+  screen shows the current frame alone. Everything stays within WebGPU's
+  default limits: two 8-byte targets in the prepass, three textures in the
+  resolve. The PBR renderer turns it on with
+  `RenderOptions::temporalAntialiasing.enabled` (and draws the G-buffer
+  alone with `RenderOptions::gBuffer`); it resolves before auto-exposure and
+  bloom, and works beside MSAA. Its prepass (`GBufferShader`) writes the
+  geometric normal, the roughness and motion from last frame's node
+  matrices, joint palettes and camera; morph targets move with this frame's
+  weights in both, so their own motion is not in it.
+- **Auto-exposure and grading.** `AutoExposure::render` measures the HDR
+  scene's mean log2 luminance (clamped to `minLuminance`..`maxLuminance`)
+  into a 64 x 64 level, halves it to 1 x 1 and eases last frame's value
+  towards it (`brighteningSpeed`, `darkeningSpeed`, `deltaSeconds`), all on
+  the GPU; the present program's exposure is then `key / adapted`, times its
+  own. `ColourGradingUniforms` grades the display colour after the tone
+  curve. Disabled, both leave the picture exactly as it was. The PBR
+  renderer has them as `RenderOptions::autoExposure` (with `exposure` as the
+  compensation) and `RenderOptions::colourGrading`.
+- **Ray-traced lighting.** `TracedLighting` traces from the G-buffer's
+  surfaces, after the G-buffer and before the scene pass, in compute passes
+  of its own: `setScene` with the geometry and each instance's
+  `TraceMaterial` (refitted, not rebuilt, by `updateInstances`), `setLights`,
+  `setEnvironment`, then `render(frame, gBuffer, camera, settings)`.
+  Reflections are one bounce deep and replace the environment's where a
+  surface is smoother than the tier's `reflectionRoughnessCutoff`; shadows
+  cover up to three lights (rect lights first, which have no map), soft
+  from each light's size; occlusion darkens the ambient light within
+  `occlusionRadius`. Each effect is denoised on its own, reprojected through
+  the G-buffer's motion, and `result()` holds three records per trace pixel
+  for the scene's shader to read. The `RayTracingTier` sets the trace grid's
+  size, the rays per pixel, the roughness reached and the denoiser's passes:
+  `Full` traces every pixel, `Reduced` (the web's, by
+  `chooseRayTracingTier`) a quarter, with one ray of each kind. Either way
+  `fitTraceGrid` shrinks the grid where its largest buffer would pass
+  `maxTraceBindingBytes` (128 MiB, the smallest storage binding every
+  backend allows, WebGPU's default included), so a 1080p `Full` trace runs
+  on about two thirds of the pixels. The PBR
+  renderer turns them on with `RenderOptions::rtReflections`, `rtShadows`
+  and `rtAo` (`rayTracingTier`, `rtAoRadius`), all off by default, over the
+  trace geometry each `GpuModel` builds at upload (rest pose: skinning and
+  morphs are not followed; instanced nodes are), where glass and blended
+  surfaces leave `tracedOccluderMask` out of their instances' masks, so
+  they show in reflections but cast no traced shadow. Its `PbrShader` reads the
+  records in the `hasTracedLighting` variant.
+- **Light shafts and depth of field.** `LightShafts::render` marches the
+  haze behind each pixel at a reduced size against the shadow maps drawn
+  this frame, for the first sun and the first `maxLightShaftSpots` (six)
+  spots, and adds it to the
+  scene before the temporal resolve, which smooths the march's jitter.
+  `DepthOfField::render` blurs the scene by a thin lens's circle of
+  confusion (focus distance, focal length, f-number, sensor height, capped
+  at `maxRadiusPixels`), after the temporal resolve and before
+  auto-exposure and bloom. The PBR renderer has them as
+  `RenderOptions::lightShafts` and `RenderOptions::depthOfField`, off by
+  default; either turns the G-buffer on.
 
 `Apps/BlocksScene` is the worked example a game would follow: its view
 assembles every block in passes it opens, with one shadow map or, with
@@ -331,8 +403,9 @@ same steps are free functions for a single `Primitive`
 | `EXT_meshopt_compression`, `KHR_meshopt_compression` | Decoded at import; the `fallback` buffer is never loaded |
 | `EXT_mesh_gpu_instancing` | Translation, rotation and scale per instance, drawn as GPU instances; custom attributes are ignored with a warning |
 | `MSFT_lod` | Read into `Model::levelOfDetailChains`, with the `MSFT_screencoverage` thresholds in the node's extras; see [Levels of detail](#levels-of-detail) |
+| `KHR_texture_basisu` | KTX2 images: Basis Universal (ETC1S, UASTC) transcoded by the channels their data format descriptor names, UASTC RRRG (a normal map's x and y) to BC5, UASTC RRR to BC4 and anything else to BC7 (UASTC HDR to BC6H), and BC1 to BC7 levels kept as they are, uncompressed or Zstandard/zlib supercompressed; uploaded compressed where the device has BC and decoded to RGBA8 on the CPU where it has not. The PNG or JPEG fallback is used where the KTX2 image cannot be read |
 | `KHR_xmp`, `KHR_xmp_json_ld` | Ignored silently (metadata only) |
-| `KHR_draco_mesh_compression`, `EXT_texture_webp`, `KHR_texture_basisu` | Not supported: export without Draco, and with PNG or JPEG textures |
+| `KHR_draco_mesh_compression`, `EXT_texture_webp` | Not supported: export without Draco, and with PNG or JPEG textures |
 
 A file that requires any other extension fails to load with an "Unsupported
 required extension" error. Any other extension a file only uses loads with an
@@ -479,8 +552,9 @@ frames headlessly and verifies them, with no window.
   environment. Every model it opens reloads when the file changes, and
   `--live-link` follows the `Tools/blender/eacp_live_link.py` Blender add-on,
   which exports on every save. Keys: `S` shadows, `B` sky or clear
-  background, `L` unlit, `T` tonemapper, `G` bloom, `=`/`-` exposure,
-  `Space` play or pause, `N` next clip.
+  background, `L` unlit, `T` tonemapper, `G` bloom, `A` temporal
+  antialiasing, `E` auto-exposure, `=`/`-` exposure, `Space` play or pause,
+  `N` next clip.
 - **MaterialShowcase**: a metallic × roughness grid of spheres, and a gallery
   of the `KHR_materials_*` extensions: one column each for emissive_strength,
   unlit, ior, specular, clearcoat, transmission and volume, each sweeping its
@@ -517,11 +591,59 @@ frames headlessly and verifies them, with no window.
   sun, whose emission is strong enough to carry it, glow warmly while the
   lamp-lit desk and the dark corners stay clean. `Space` pause, `F` the
   fly-through or an orbit camera (`FlyThroughCamera`, which LitScene
-  shares), `S` shadows, `G` bloom, `=`/`-` exposure. Its `--check` renders
-  eight frames spread over the camera's path, with and without bloom, and
+  shares), `S` shadows, `G` bloom, `A` temporal antialiasing, `=`/`-`
+  exposure. Its `--check` renders
+  four frames spread over the camera's path, with and without bloom, and
   fails on a load error, a black or blown-out frame, a still scene, a
   seam, or bloom that darkens any pixel, hazes the frame or its dark
   regions, or haloes the brightest pixels in fewer than half the frames.
+  `--bench` prints the time an off-screen frame takes, read back.
+- **Vault**: the flagship, a 36 s cinematic loop through a collector's
+  vault at night, `Assets/Vault.glb`, which `Assets/src/Vault.py`
+  generates and the app embeds on every platform. Five exhibits each show
+  one of the layered materials: a car-paint sculpture (metallic flakes
+  under clearcoat), a large 153-facet diamond (dispersion) on a black
+  pedestal in a glass vitrine, a brushed-steel watch (anisotropy), a
+  beetle beside a soap film (iridescence) and a jade lantern (diffuse
+  transmission). A rectangular ceiling panel (an LTC rect light, from the
+  node's `eacpRectLight` extras) lights the vitrine, a smaller light box
+  gives the soap film something bright to reflect, spotlights with soft
+  shadows (each light's `shadowRadius`) the exhibits, and a neon sign
+  glows on the back wall. Every surface's textures (albedo, normal, ORM,
+  height) are baked by the generator and stored as Basis Universal KTX2
+  (`KHR_texture_basisu`, required: ETC1S albedo, UASTC normals marked
+  two-channel, UASTC with rate-distortion optimisation and Zstandard for
+  ORM and height, full mip chains), encoded with `basisu` (so exporting
+  the vault needs it as well as Blender; see `ENCODERS` below) and
+  transcoded on load to BC7, BC5 for the normals and BC4 for the height
+  maps, sampled anisotropically. It draws with everything the renderer has on:
+  temporal antialiasing, auto-exposure under an exposure compensation
+  that keeps it night, colour grading (cool shadows, warm highlights),
+  bloom, multiscatter specular and shadows, and the ray-traced effects
+  (`enableRayTracedEffects`): reflections in the marble floor and the
+  vitrine, ray-traced shadows (the ceiling panel's included) and ambient
+  occlusion, light shafts in a faint haze under the sculpture's spot, and a
+  gentle depth of field (50 mm at f/4) that the fly-through focuses on the
+  exhibit in the middle of the picture, pulling focus as the camera turns;
+  the orbit camera keeps everything sharp. `VaultLook.h` picks a quality
+  tier per platform (full on desktops; reduced, with smaller shadow maps,
+  a shorter bloom chain and the `Reduced` ray tracing tier, on the web,
+  phones and software rasterizers). `Space` pause, `F` the fly-through or
+  an orbit camera (a drag orbits, a double click or double tap returns to
+  the fly-through), `1`–`6` an exhibit close up, `R` the whole vault, `S`
+  shadows, `G` bloom, `A` temporal antialiasing, `E` auto-exposure, `C`
+  colour grading, `T` ray tracing, `H` the haze, `D` depth of field,
+  `=`/`-` exposure. Its `--check` renders six frames spread over the
+  camera's path, each settled over three frames as the app draws them, and
+  fails on a load error, a missing light or layered material, an image
+  that is not block-compressed, a black, blown-out or unchanging frame, a
+  frame that was not ray traced, hazed and focused, or any program (the
+  renderer's pipelines, the blocks' temporal, exposure, bloom, light-shaft
+  and depth-of-field passes, and the trace kernels) that compiled from
+  source where the build precompiles its shader set. `--bench` prints
+  the time importing the vault and an off-screen frame take.
+  `EACPModelsRenderTests` holds a golden image of each exhibit close up
+  (`VaultGolden.*`, one ctest entry each), ray traced.
 - **BlocksScene**: a scene built from `eacp-models-blocks` rather than
   opened from a file: instanced cubes and spheres on a ground, shadowed,
   hazed and under a gradient sky, with the camera turning round it.
@@ -535,7 +657,8 @@ The apps also build for the web (Emscripten and WebGPU), where files come in
 through the browser's chooser and drops on the canvas, and for iOS and
 Android. On those three each carries its default model inside the app (the
 Viewer `Assets/MultiMaterial.glb`, LitScene the room, AnimatedCharacter
-`Assets/TwoBoneRig.glb`, ClockworkWorkshop the workshop on every platform). On a touch screen one finger orbits, a double tap
+`Assets/TwoBoneRig.glb`, ClockworkWorkshop the workshop and Vault the vault
+on every platform). On a touch screen one finger orbits, a double tap
 frames the model, and two fingers pinch to zoom and drag to pan.
 
 On the web `cmake --build build-web --target web-pages` writes each demo as
@@ -626,6 +749,18 @@ blender_add_export_freshness_tests(MyGame)
   `--selected-only`. They are recorded as given, so changing any of them,
   or writing the same one differently, exports again and makes a committed
   file stale.
+- `ENCODERS basisu` says the generator also runs Basis Universal's `basisu`
+  encoder (as `Assets/src/Vault.py` does for its KTX2 textures), at the
+  release `CMake/Basisu.cmake` pins, the one the loader transcodes with
+  (v2_50, `basisu` 2.50.0). It is not built with the project:
+  `cmake -P Tools/basisu/BuildBasisu.cmake` builds it once per machine
+  into `~/.local/share/eacp-models/basisu-v2_50/bin/basisu`
+  (`%LOCALAPPDATA%\eacp-models\basisu-v2_50\bin\basisu.exe` on Windows).
+  It is found as the `BASISU_EXECUTABLE` cache variable, else the
+  `EACP_MODELS_BASISU` environment variable, else that location, else
+  `basisu` on `PATH`, and must report the pinned version; the generator
+  gets it as `EACP_MODELS_BASISU`. Where it is not found the committed
+  `.glb` is used, as where Blender is not.
 
 ### Provenance and stale assets
 
@@ -639,6 +774,7 @@ Each export records in `asset.extras.eacpProvenance`:
 | `dependenciesSha256` | SHA-256 of a `<name> <SHA-256>` line per `DEPENDS` file, in order; empty for none |
 | `exportScriptSha256` | the SHA-256 of `export_gltf.py` |
 | `options` | the `OPTIONS` given |
+| `encoders` | `<tool> <version>` per `ENCODERS` entry, as `basisu 2.50.0`; absent for none |
 | `blenderVersion` | the Blender that exported it |
 
 Text files (`.py`, `.txt`, `.json`, `.c`, `.cc`, `.cpp`, `.h`, `.hpp`,
@@ -650,7 +786,7 @@ for each committed `.glb` that `blender_export_assets(<target> ...)` calls
 before it exported (those with an `OUTPUT_DIR`), a ctest entry,
 `BlenderAssetFreshness.<target>.<name>`, that needs no Blender and fails
 when the `.glb` does not record its source's, dependencies' and options'
-current hashes, saying which differ. It is a call of its own so that the
+current hashes and its encoders' pinned versions, saying which differ. It is a call of its own so that the
 tests are registered where the project defines its tests (after
 `enable_testing()`, under the project's own tests option), while the export
 can stay beside the library or app that embeds the assets: a library that
@@ -659,7 +795,8 @@ call's `FRESHNESS_TEST` keyword still registers the same tests at once, in
 the calling directory, for existing callers.
 
 `blender_add_asset_freshness_test(NAME <test> ASSET <glb> SOURCE <file>
-[DEPENDS ...] [OPTIONS ...] [CHECK_EXPORTER])` registers one directly.
+[DEPENDS ...] [OPTIONS ...] [ENCODERS ...] [CHECK_EXPORTER])` registers one
+directly.
 `CHECK_EXPORTER` also fails a test when `export_gltf.py` has changed since,
 which is off by default so that updating this library does not fail a
 project's tests before its assets are exported again.

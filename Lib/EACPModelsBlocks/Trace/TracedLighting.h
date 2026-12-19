@@ -1,0 +1,155 @@
+#pragma once
+
+#include "../GBuffer/GBufferTargets.h"
+#include "HitShading.h"
+#include "RayTracingTier.h"
+#include "SurfaceRays.h"
+#include "TraceDenoiser.h"
+#include "TraceLights.h"
+#include "TraceResolve.h"
+#include "Tracer.h"
+
+#include <optional>
+
+// Ray-traced reflections, shadows and ambient occlusion from a G-buffer,
+// assembled from the trace pieces: surface records from the G-buffer, rays
+// from them, the tracer's hits, shading at reflection hits, a denoiser per
+// effect (reprojected through the G-buffer's motion), and the records a
+// renderer's shader reads (TraceResolve.h's three per trace pixel). Each frame,
+// after the G-buffer and before the pass that shades the scene:
+//
+//   traced.setScene(scene, materials);        // when the geometry changes
+//   traced.updateInstances(instances);        // when only placements do
+//   traced.setLights(lights);
+//   traced.setEnvironment(environment);
+//   traced.render(frame, gBuffer, TraceCamera::fromView(view, fov, aspect),
+//                 settings);
+//   // bind *traced.result(), sized traced.gridSize(), to the scene's shader
+//
+// Shadows go to the lights shadowLights() names, one channel each.
+namespace EACPModels::Blocks
+{
+// The instance mask bit shadow and occlusion rays look for. An instance whose
+// mask leaves it out, such as glass the light passes through, is seen in
+// reflections but neither shadows nor occludes.
+inline constexpr std::uint32_t tracedOccluderMask = 0x01u;
+
+struct TracedLightingSettings
+{
+    bool reflections = false;
+    bool shadows = false;
+    bool occlusion = false;
+
+    RayTracingTier tier = chooseRayTracingTier();
+
+    // How far an occluding surface darkens a point, in world units.
+    float occlusionRadius = 1.f;
+
+    // Surfaces at most this rough reflect one mirror ray.
+    float mirrorRoughness = 0.05f;
+
+    // How far rays start off their surface: this, plus rayBiasPerDepth times
+    // the view depth, along the normal.
+    float rayBias = 1e-3f;
+    float rayBiasPerDepth = 1.5e-3f;
+
+    // Shadows and occlusion, bounded by one, ignore suppressFireflies.
+    TraceDenoiserSettings denoiser;
+
+    bool anyEnabled() const { return reflections || shadows || occlusion; }
+};
+
+class TracedLighting
+{
+public:
+    TracedLighting();
+    ~TracedLighting();
+    TracedLighting(TracedLighting&&) noexcept;
+    TracedLighting& operator=(TracedLighting&&) noexcept;
+
+    // The geometry and each instance's material (by TraceInstance::id).
+    bool setScene(const TraceScene& scene, Span<const TraceMaterial> materials);
+
+    // The scene's instances moved: refitted, not rebuilt.
+    bool updateInstances(Span<const TraceInstance> instances);
+
+    bool hasScene() const;
+
+    void setLights(Span<const PunctualLight> lights);
+
+    void setEnvironment(const TraceEnvironment& environment);
+
+    // Traces what the settings ask for over the G-buffer's surfaces at the
+    // tier's resolution, in a compute pass of its own. False, leaving no
+    // result, with nothing enabled, no scene, no device or no G-buffer.
+    bool render(GPU::Frame& frame,
+                const GBufferTargets& gBuffer,
+                const TraceCamera& camera,
+                const TracedLightingSettings& settings);
+
+    // The same from the G-buffer's two textures.
+    bool render(GPU::Frame& frame,
+                const GPU::Texture& surface,
+                const GPU::Texture& motion,
+                const TraceCamera& camera,
+                const TracedLightingSettings& settings);
+
+    // The last render's records (tracedLightingRecordCount per trace pixel),
+    // null before one.
+    const GPU::Buffer* result() const;
+    TraceGridSize gridSize() const;
+
+    // Which light each shadow channel holds, -1 for none, as setLights chose
+    // them (chooseTracedShadowLights).
+    const Array<int, maxTracedShadowLights>& shadowLights() const;
+
+    // The surface records the last render traced from.
+    const GPU::Buffer* surfaceRecords() const;
+
+    // The denoised signals of the last render, null for an effect that was
+    // off: the mean reflected radiance, the three lights' visibility, the
+    // occlusion.
+    const TraceDenoiser& reflectionDenoiser() const;
+    const TraceDenoiser& shadowDenoiser() const;
+    const TraceDenoiser& occlusionDenoiser() const;
+
+    // Forgets the denoisers' histories, for a cut.
+    void resetHistory();
+
+    int frameIndex() const { return frameCount; }
+
+private:
+    struct Kernels;
+
+    bool prepare(const TraceGridSize& size, const TracedLightingSettings& settings);
+    GPU::Buffer& sizedBuffer(std::optional<GPU::Buffer>& buffer, std::int64_t bytes);
+
+    OwningPointer<Tracer> tracer;
+    OwningPointer<Kernels> kernels;
+    bool sceneSet = false;
+    int materialCount = 0;
+    int lightCount = 0;
+    Array<int, maxTracedShadowLights> shadowChannels {-1, -1, -1};
+    TraceEnvironment environment;
+
+    TraceGridSize grid;
+    std::optional<GPU::Buffer> materials;
+    std::optional<GPU::Buffer> lights;
+    std::optional<GPU::Buffer> surfaces;
+    std::optional<GPU::Buffer> rays;
+    std::optional<GPU::Buffer> hits;
+    std::optional<GPU::Buffer> visibility;
+    std::optional<GPU::Buffer> radiance;
+    std::optional<GPU::Buffer> reflectionSignal;
+    std::optional<GPU::Buffer> shadowSignal;
+    std::optional<GPU::Buffer> occlusionSignal;
+    std::optional<GPU::Buffer> traced;
+    std::optional<GPU::Texture> fallbackCube;
+
+    TraceDenoiser reflectionFilter;
+    TraceDenoiser shadowFilter;
+    TraceDenoiser occlusionFilter;
+    bool hasResult = false;
+    int frameCount = 0;
+};
+} // namespace EACPModels::Blocks

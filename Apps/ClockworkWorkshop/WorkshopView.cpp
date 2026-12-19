@@ -331,6 +331,8 @@ void WorkshopView::keyDown(const Graphics::KeyEvent& event)
         options.shadows.enabled = !options.shadows.enabled;
     else if (event.keyCode == G)
         options.bloom.enabled = !options.bloom.enabled;
+    else if (event.keyCode == A)
+        options.temporalAntialiasing.enabled = !options.temporalAntialiasing.enabled;
     else if (event.keyCode == Equals)
         options.exposure = stepExposure(options.exposure, 0.5f);
     else if (event.keyCode == Minus)

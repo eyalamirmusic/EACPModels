@@ -8,6 +8,7 @@
 #include "Environment/ShIrradiance.h"
 #include "Environment/SkyRenderer.h"
 #include "FlyThroughCamera.h"
+#include "GBufferBinding.h"
 #include "GpuModel.h"
 #include "Input/OrbitControls.h"
 #include "Input/TouchNavigation.h"

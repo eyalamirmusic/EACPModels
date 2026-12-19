@@ -33,6 +33,11 @@ Made in Blender for this repository:
   clip, "Loop". The script is the source (there is no `.blend`):
   `blender_export_assets` runs it and exports the `.glb`, recording its
   provenance (Blender 5.3.1). Own work.
+- `src/Vault.py` and `Vault.glb`: the Vault demo's scene, a collector's vault
+  at night with five exhibits, one material each, and a camera loop, "Loop".
+  Every texture is baked by the script from procedural node graphs, so the
+  script is the whole source: `blender_export_assets` runs it and exports
+  the `.glb`, recording its provenance (Blender 5.3.1). Own work.
 - `ShadingSampler-Quantized.glb`, `-Compact.glb`, `-Bare.glb`,
   `-Meshopt.glb`, `TwoBoneRig-Compact.glb` and `LitRoom-Compact.glb`: the
   same scenes exported with `export_gltf.py`'s compact options

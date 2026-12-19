@@ -55,6 +55,89 @@ struct VolumeLayer
     Vec3 attenuationColour {1, 1, 1};
 };
 
+// KHR_materials_sheen: a cloth-like retroreflective layer over the base, its
+// colour from the texture's sRGB rgb, its roughness from its texture's alpha.
+struct SheenLayer
+{
+    Vec3 colourFactor;
+    TextureSlot colourTexture;
+    float roughnessFactor = 0;
+    TextureSlot roughnessTexture;
+};
+
+// KHR_materials_anisotropy: the specular lobe stretched along a direction in
+// the tangent plane, rotated from the tangent by `rotation` radians. The
+// texture's red and green are a direction in [-1, 1] and its blue scales the
+// strength.
+struct AnisotropyLayer
+{
+    float strength = 0;
+    float rotation = 0;
+    TextureSlot texture;
+};
+
+// KHR_materials_iridescence: a thin film over the base whose interference
+// tints the reflection. Its thickness, in nanometres, runs from thicknessMin
+// to thicknessMax with the thickness texture's green (thicknessMax without
+// one); its strength is the factor times the texture's red.
+struct IridescenceLayer
+{
+    float factor = 0;
+    TextureSlot texture;
+    float ior = 1.3f;
+    float thicknessMin = 100;
+    float thicknessMax = 400;
+    TextureSlot thicknessTexture;
+};
+
+// KHR_materials_diffuse_transmission: the share of the diffuse base (the
+// texture's alpha) that scatters through to the other side, tinted by the
+// colour (the colour texture's sRGB rgb).
+struct DiffuseTransmissionLayer
+{
+    float factor = 0;
+    TextureSlot texture;
+    Vec3 colourFactor {1, 1, 1};
+    TextureSlot colourTexture;
+};
+
+// EACP_materials_height: the surface's relief, for parallax. The texture's
+// red is the height, white at the surface and black scale metres below it.
+// The extension holds heightTexture ({index, texCoord}) and heightScale.
+inline constexpr auto heightExtension = "EACP_materials_height";
+
+struct HeightLayer
+{
+    TextureSlot texture;
+    float scale = 0;
+};
+
+// Metallic flakes under the clearcoat, as in car paint: no glTF extension
+// carries them, so they come from the material's extras (flakeProperties).
+// coverage is the share of the surface the flakes cover, colour their
+// reflectance, roughness how far each flake's normal tilts from the
+// surface's, and density the flakes per texture-coordinate unit.
+struct FlakeLayer
+{
+    float coverage = 0;
+    Vec3 colour {1, 1, 1};
+    float roughness = 0.3f;
+    float density = 400;
+};
+
+// The material extras keys a flake layer is read from: flakeCoverage (above
+// 0 turns the layer on), flakeColour ([r, g, b], linear), flakeRoughness and
+// flakeDensity. Blender writes them from the material's custom properties.
+namespace FlakeProperties
+{
+inline constexpr auto coverage = "flakeCoverage";
+inline constexpr auto colour = "flakeColour";
+inline constexpr auto roughness = "flakeRoughness";
+inline constexpr auto density = "flakeDensity";
+} // namespace FlakeProperties
+
+std::optional<FlakeLayer> flakeLayerFrom(const Extras& extras);
+
 struct Material
 {
     std::string name;
@@ -81,6 +164,17 @@ struct Material
     std::optional<ClearcoatLayer> clearcoat;
     std::optional<TransmissionLayer> transmission;
     std::optional<VolumeLayer> volume;
+    std::optional<SheenLayer> sheen;
+    std::optional<AnisotropyLayer> anisotropy;
+    std::optional<IridescenceLayer> iridescence;
+    std::optional<DiffuseTransmissionLayer> diffuseTransmission;
+    std::optional<HeightLayer> height;
+
+    // KHR_materials_dispersion: how far the volume's ior spreads over the
+    // spectrum, 20 / Abbe number; 0 for none.
+    float dispersion = 0;
+
+    std::optional<FlakeLayer> flakes;
 
     Extras extras;
 };

@@ -1,6 +1,7 @@
 #include "../Environment/IblShaders.h"
 #include "../Environment/SkyShader.h"
 #include "../Transmission/SceneColourKernels.h"
+#include "GBufferShader.h"
 #include "OverlayShader.h"
 #include "PbrShader.h"
 #include "PrecompiledVariants.h"
@@ -24,6 +25,7 @@ EACP_SHADER_SET()
     visit<PbrShader>(PbrShadingRate::PerSample);
     visitWithOverrides<ShadowCasterShader>(
         overridesOf(precompiledShadowCasterVariants()));
+    visitWithOverrides<GBufferShader>(overridesOf(precompiledGBufferVariants()));
     visitWithOverrides<TonemapShader>(precompiledTonemapVariants());
     visitWithOverrides(TonemapShader(TonemapInput::SceneWithBloom).graph(),
                        precompiledTonemapVariants());

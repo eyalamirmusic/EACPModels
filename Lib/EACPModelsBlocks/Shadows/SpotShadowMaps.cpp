@@ -33,7 +33,9 @@ SpotShadowFit fitSpotShadow(const PunctualLight& spot,
 {
     auto halfAngle = spotShadowFieldOfView(spot) * 0.5f;
     auto size = static_cast<float>(std::max(mapSize, 1));
-    return {spotShadowViewProjection(spot, range), 2.f * std::tan(halfAngle) / size};
+    return {spotShadowViewProjection(spot, range),
+            2.f * std::tan(halfAngle) / size,
+            range};
 }
 
 SpotShadowMaps::SpotShadowMaps(const SpotShadowMapSettings& settingsToUse)

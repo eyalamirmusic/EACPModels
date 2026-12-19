@@ -24,6 +24,10 @@ struct AssetProvenance
     std::string dependenciesSha256;
     std::string exportScriptSha256;
     Vector<std::string> options;
+
+    // The encoders the export ran besides Blender, "<tool> <version>" each
+    // (blender_export_assets' ENCODERS), as "basisu 2.50.0".
+    Vector<std::string> encoders;
     std::string blenderVersion;
 };
 

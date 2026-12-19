@@ -23,7 +23,13 @@ bool isMaterialExtension(std::string_view extension)
            || extension == "KHR_materials_specular"
            || extension == "KHR_materials_clearcoat"
            || extension == "KHR_materials_transmission"
-           || extension == "KHR_materials_volume";
+           || extension == "KHR_materials_volume"
+           || extension == "KHR_materials_sheen"
+           || extension == "KHR_materials_anisotropy"
+           || extension == "KHR_materials_iridescence"
+           || extension == "KHR_materials_dispersion"
+           || extension == "KHR_materials_diffuse_transmission"
+           || extension == heightExtension;
 }
 
 // Metadata with nothing to draw, so nothing to warn about.
@@ -39,7 +45,8 @@ bool supported(std::string_view extension)
            || extension == "KHR_mesh_quantization"
            || extension == "EXT_meshopt_compression"
            || extension == "KHR_meshopt_compression"
-           || extension == "EXT_mesh_gpu_instancing" || extension == "MSFT_lod";
+           || extension == "EXT_mesh_gpu_instancing" || extension == "MSFT_lod"
+           || extension == "KHR_texture_basisu";
 }
 
 // Compressions the importer leaves out until there is demand for them.
@@ -49,8 +56,6 @@ std::string_view unsupportedHint(std::string_view extension)
         return " (Draco meshes are not supported: export without Draco)";
     if (extension == "EXT_texture_webp")
         return " (WebP textures are not supported: export PNG or JPEG)";
-    if (extension == "KHR_texture_basisu")
-        return " (KTX2 textures are not supported: export PNG or JPEG)";
     return {};
 }
 

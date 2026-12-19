@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Time the live link end to end: save in Blender -> the Viewer has reloaded.
 
-Starts `Viewer --check-live-link <saves - 1> --watch <folder>` (headless), then
-a headless Blender with the eacp_live_link add-on that saves a scene <saves>
-times (live_link_saves.py). The first export is shown, the rest must reload in
-place with the camera kept. Prints each save's latency from the moment Blender
+Starts `Viewer --check-live-link <saves - 1> --watch <folder>` (headless) and,
+beside it, a headless Blender with the eacp_live_link add-on that saves a scene
+<saves> times (live_link_saves.py): first once the Viewer is watching, then
+each time the Viewer has shown the save before (or --gap seconds after it).
+The first export is shown, the rest must reload in place with the camera kept. Prints each save's latency from the moment Blender
 started saving to the moment the Viewer had the new model, and fails when any
 exceeds --limit-ms.
 
@@ -32,6 +33,7 @@ TOOLS = Path(__file__).resolve().parent
 BLENDER_VARIABLE = "EACP_MODELS_BLENDER"
 MACOS_BLENDER = Path("/Applications/Blender.app/Contents/MacOS/Blender")
 
+VIEWER_READY = "--check-live-link: ready"
 VIEWER_UPDATE = re.compile(r"--check-live-link: update (\d+) (\w+) at ([\d.]+)")
 BLENDER_SAVE = re.compile(r"^eacp-save (\d+) ([\d.]+)")
 BLENDER_EXPORTED = re.compile(r"^eacp-exported (\d+) ([\d.]+)")
@@ -64,8 +66,13 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--viewer", type=Path, required=True)
     parser.add_argument("--blender", default=None)
-    parser.add_argument("--saves", type=int, default=6)
-    parser.add_argument("--gap", type=float, default=1.0, help="seconds between saves")
+    parser.add_argument("--saves", type=int, default=3)
+    parser.add_argument(
+        "--gap",
+        type=float,
+        default=0.0,
+        help="seconds between saves (default: save again once the Viewer has shown the last)",
+    )
     parser.add_argument("--limit-ms", type=float, default=2000.0)
     parser.add_argument(
         "--folder",
@@ -114,66 +121,109 @@ def measure(args, blender: Path, folder: Path, blend: Path) -> int:
     )
     threading.Thread(target=pump, args=(viewer.stdout, "viewer", lines), daemon=True).start()
 
-    blender_process = None
+    try:
+        blender_process = start_blender(args, blender, folder, blend)
+    except OSError:
+        viewer.kill()
+        raise
+
+    threading.Thread(
+        target=pump, args=(blender_process.stdout, "blender", lines), daemon=True
+    ).start()
+
+    return watch(args, viewer, blender_process, lines)
+
+
+def start_blender(args, blender: Path, folder: Path, blend: Path):
+    # Blender starts up beside the Viewer and saves first once it is watching.
+    return subprocess.Popen(
+        [
+            str(blender),
+            "-b",
+            "--factory-startup",
+            "--python-exit-code",
+            "1",
+            "--python",
+            str(TOOLS / "eacp_live_link.py"),
+            "--python",
+            str(TOOLS / "live_link_saves.py"),
+            "--",
+            str(folder),
+            str(blend),
+            str(args.saves),
+            str(args.gap),
+        ],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+
+
+def watch(args, viewer, blender_process, lines: queue.Queue) -> int:
     saves: dict[int, float] = {}
     exports: dict[int, float] = {}
     updates: list[tuple[str, float]] = []
-    open_streams = {"viewer"}
+    open_streams = {"viewer", "blender"}
     deadline = time.monotonic() + 60.0 + args.saves * (args.gap + 10.0)
 
-    while open_streams and time.monotonic() < deadline:
-        try:
-            tag, line = lines.get(timeout=1.0)
-        except queue.Empty:
-            continue
+    try:
+        while open_streams and time.monotonic() < deadline:
+            try:
+                tag, line = lines.get(timeout=1.0)
+            except queue.Empty:
+                continue
 
-        if line is None:
-            open_streams.discard(tag)
-            continue
+            if line is None:
+                open_streams.discard(tag)
 
-        print(f"[{tag}] {line}")
+                if tag == "viewer":
+                    stop_saving(blender_process)
+                else:
+                    # Blender is done or gone: the Viewer has its limit to
+                    # show the last save, not the whole deadline.
+                    grace = time.monotonic() + args.limit_ms / 1000.0 + 5.0
+                    deadline = min(deadline, grace)
 
-        if tag == "viewer" and "ready" in line and blender_process is None:
-            blender_process = subprocess.Popen(
-                [
-                    str(blender),
-                    "-b",
-                    "--factory-startup",
-                    "--python-exit-code",
-                    "1",
-                    "--python",
-                    str(TOOLS / "eacp_live_link.py"),
-                    "--python",
-                    str(TOOLS / "live_link_saves.py"),
-                    "--",
-                    str(folder),
-                    str(blend),
-                    str(args.saves),
-                    str(args.gap),
-                ],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-            )
-            open_streams.add("blender")
-            threading.Thread(
-                target=pump, args=(blender_process.stdout, "blender", lines), daemon=True
-            ).start()
+                continue
 
-        if match := VIEWER_UPDATE.search(line):
-            updates.append((match.group(2), float(match.group(3))))
-        elif match := BLENDER_SAVE.search(line):
-            saves[int(match.group(1))] = float(match.group(2))
-        elif match := BLENDER_EXPORTED.search(line):
-            exports[int(match.group(1))] = float(match.group(2))
+            print(f"[{tag}] {line}")
 
-    for process in (viewer, blender_process):
-        if process and process.poll() is None:
-            process.kill()
+            if tag == "viewer" and VIEWER_READY in line:
+                allow_next_save(blender_process)
+
+            if match := VIEWER_UPDATE.search(line):
+                updates.append((match.group(2), float(match.group(3))))
+
+                if args.gap <= 0.0 and len(updates) < args.saves:
+                    allow_next_save(blender_process)
+            elif match := BLENDER_SAVE.search(line):
+                saves[int(match.group(1))] = float(match.group(2))
+            elif match := BLENDER_EXPORTED.search(line):
+                exports[int(match.group(1))] = float(match.group(2))
+    finally:
+        for process in (viewer, blender_process):
+            if process.poll() is None:
+                process.kill()
 
     viewer_code = viewer.wait()
-    blender_code = blender_process.wait() if blender_process else -1
+    blender_code = blender_process.wait()
     return report(args, saves, exports, updates, viewer_code, blender_code)
+
+
+def allow_next_save(blender_process) -> None:
+    try:
+        blender_process.stdin.write("next\n")
+        blender_process.stdin.flush()
+    except (OSError, ValueError):
+        print("measure_live_link: Blender stopped listening before saving again")
+
+
+def stop_saving(blender_process) -> None:
+    try:
+        blender_process.stdin.close()
+    except OSError:
+        pass
 
 
 def report(args, saves, exports, updates, viewer_code, blender_code) -> int:

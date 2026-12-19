@@ -159,8 +159,37 @@ auto tGallery = test("FallbackModels/extensionGalleryHasAColumnPerExtension") = 
     check(gallery.nodes.size() == 3 * galleryColumnCount);
     check(gallery.materials.size() == gallery.nodes.size());
     check(extensionName(galleryColumn(0)) == "KHR_materials_emissive_strength");
-    check(galleryColumn(99) == GalleryColumn::Volume);
+    check(galleryColumn(99) == GalleryColumn::Flakes);
     check(gallery.materials[galleryColumnCount + 1].unlit);
+};
+
+auto tSweep = test("FallbackModels/extensionSweepLaysOneColumnAlongX") = []
+{
+    auto sweep = makeExtensionSweep(GalleryColumn::Sheen, {.steps = 4});
+
+    check(sweep.nodes.size() == 4);
+    check(sweep.materials.size() == 4);
+    check(!sweep.materials[0].sheen
+          || sweep.materials[0].sheen->colourFactor.x == 0.f);
+    check(sweep.materials[3].sheen.has_value());
+    check(sweep.nodes[0].local.translation.x < sweep.nodes[3].local.translation.x);
+    check(sweep.nodes[0].local.translation.y == sweep.nodes[3].local.translation.y);
+
+    auto columns = Array<GalleryColumn, 6> {GalleryColumn::Sheen,
+                                            GalleryColumn::Anisotropy,
+                                            GalleryColumn::Iridescence,
+                                            GalleryColumn::Dispersion,
+                                            GalleryColumn::DiffuseTransmission,
+                                            GalleryColumn::Flakes};
+
+    for (auto column: columns)
+    {
+        auto top = galleryMaterial(column, 1.f, 0.4f);
+        auto layered = top.sheen || top.anisotropy || top.iridescence
+                       || top.dispersion > 0.f || top.diffuseTransmission
+                       || top.flakes;
+        check(layered, std::string(extensionName(column)));
+    }
 };
 
 auto tCentredOffset = test("FallbackModels/centredOffsetCentresTheSteps") = []

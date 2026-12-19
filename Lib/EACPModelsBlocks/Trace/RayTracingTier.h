@@ -1,0 +1,81 @@
+#pragma once
+
+#include "TraceTypes.h"
+
+// How much tracing a device is given: the resolution rays are traced at, how
+// many go out per pixel, how far reflections reach down the roughness range
+// and how hard the denoiser works. A game takes the tier chosen for its
+// platform (chooseRayTracingTier) or picks a profile itself.
+namespace EACPModels::Blocks
+{
+struct RayTracingTier
+{
+    // The trace grid's size per axis, as a share of the image's: 0.5 traces a
+    // quarter of the pixels.
+    float resolutionScale = 1.f;
+
+    // Surfaces a reflection ray bounces off; reflections are traced one
+    // bounce deep, so only 1 is drawn.
+    int bounces = 1;
+
+    int reflectionRaysPerPixel = 1;
+    int shadowRaysPerPixel = 1;
+    int occlusionRaysPerPixel = 2;
+
+    // Surfaces rougher than this reflect only the environment.
+    float reflectionRoughnessCutoff = 0.6f;
+
+    // The denoiser's a-trous passes.
+    int denoiserIterations = 3;
+
+    bool operator==(const RayTracingTier&) const = default;
+};
+
+enum class RayTracingProfile
+{
+    // Every pixel traced, as desktops and hardware ray queries afford.
+    Full,
+    // The web's: a quarter of the pixels, one ray of each kind, a narrower
+    // roughness range and a lighter denoiser.
+    Reduced
+};
+
+RayTracingTier makeRayTracingTier(RayTracingProfile profile);
+
+// Reduced on the web, Full elsewhere.
+RayTracingProfile chooseRayTracingProfile(bool onTheWeb);
+
+// Whether this build runs in a browser.
+bool isWebPlatform();
+
+// The tier for this platform: makeRayTracingTier(chooseRayTracingProfile(
+// isWebPlatform())).
+RayTracingTier chooseRayTracingTier();
+
+// The trace grid for a width x height image: each side scaled, at least 1.
+struct TraceGridSize
+{
+    int width = 0;
+    int height = 0;
+
+    int pixels() const { return width * height; }
+    bool operator==(const TraceGridSize&) const = default;
+};
+
+TraceGridSize traceGridSize(int width, int height, const RayTracingTier& tier);
+
+// The most one storage binding may hold on every backend: WebGPU's default
+// maxStorageBufferBindingSize and the least maxStorageBufferRange Vulkan
+// allows.
+inline constexpr std::int64_t maxTraceBindingBytes = std::int64_t {128} << 20;
+
+// The largest buffer the traced lighting binds, per trace pixel, for a tier:
+// the rays, the shadow rays one lane per traced light.
+std::int64_t largestTraceBytesPerPixel(const RayTracingTier& tier);
+
+// The grid, shrunk evenly on both sides where needed, so that the largest
+// buffer stays within maxBytes.
+TraceGridSize fitTraceGrid(const TraceGridSize& grid,
+                           const RayTracingTier& tier,
+                           std::int64_t maxBytes = maxTraceBindingBytes);
+} // namespace EACPModels::Blocks

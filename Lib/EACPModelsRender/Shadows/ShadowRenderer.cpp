@@ -1,5 +1,6 @@
 #include "ShadowRenderer.h"
 
+#include "../BindingPacking.h"
 #include "../Deformation.h"
 #include "../Shaders/PbrShader.h"
 #include "../Shaders/ShadowCasterShader.h"
@@ -93,12 +94,6 @@ Vector<Blocks::ShadowCascadeFit> cascadeFitsOf(const Vector<ShadowCascade>& casc
     }
 
     return fits;
-}
-
-void setColumn(Array<float, 16>& matrix, int column, const Vec4& value)
-{
-    for (int row = 0; row < 4; ++row)
-        matrix[column * 4 + row] = value[row];
 }
 
 void putRecord(Vector<float>& data, unsigned record, const Vec4& value)
@@ -497,6 +492,13 @@ void ShadowRenderer::writeRecords(const ShadowSettings& settings,
                   R::spotMatrices + 4u * static_cast<unsigned>(layer),
                   spot.viewProjection);
         spotFactors[layer] = spot.texelWorldSizePerDistance;
+
+        const auto* light =
+            lightWithSlot(lights, frameDrawn.slots, ShadowKind::Spot, layer);
+        auto size = light != nullptr ? light->size : 0.f;
+        putRecord(data,
+                  R::spotSoftShadows + static_cast<unsigned>(layer),
+                  {spot.range.nearPlane, spot.range.farPlane, size, 0.f});
     }
 
     putRecord(data, R::spotTexelFactors, spotFactors);
@@ -525,6 +527,17 @@ void ShadowRenderer::writeRecords(const ShadowSettings& settings,
 
     auto bytes = static_cast<std::int64_t>(data.size()) * sizeof(float);
     records = recordBuffers->write(data.data(), bytes);
+}
+
+Blocks::CascadedShadowMap* ShadowRenderer::drawnCascades()
+{
+    return hasMaps() && !frameDrawn.cascades.empty() ? &cascadeMaps : nullptr;
+}
+
+Blocks::SpotShadowMaps* ShadowRenderer::drawnSpots()
+{
+    return hasMaps() && !frameDrawn.spotViewProjections.empty() ? &spotMaps
+                                                                : nullptr;
 }
 
 void ShadowRenderer::bind(PbrShader& shader, const GpuModel& model)

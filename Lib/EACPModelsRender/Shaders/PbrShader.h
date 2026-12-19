@@ -6,8 +6,10 @@
 #include "../Shadows/ShadowLayout.h"
 #include "../Transmission/SceneColourSampling.h"
 #include "InstanceTransform.h"
+#include "LayeredShading.h"
 #include "ShaderFeatures.h"
 
+#include <EACPModelsBlocks/Shading/Parallax.h>
 #include <EACPModelsBlocks/Shading/Shading.h>
 #include <EACPModelsBlocks/Shadows/CascadedShadowReceiver.h>
 #include <EACPModelsBlocks/Shadows/LocalShadowReceivers.h>
@@ -32,10 +34,12 @@ inline GPU::Float componentOf(const GPU::Float4& value, int index)
     }
 }
 
-// One punctual light as PbrShader reads it. kind is 0 directional, 1 point,
-// 2 spot; direction is the way the light travels; colour is linear and
-// intensity in glTF units (lux, or candela for point and spot); range 0 is
-// unlimited; the spot cone is saturate(cos * spotScale + spotOffset)^2.
+// One light as PbrShader reads it. kind is 0 directional, 1 point, 2 spot,
+// 3 rect; direction is the way the light travels; colour is linear and
+// intensity in glTF units (lux, or candela for point, spot and rect); range
+// 0 is unlimited; the spot cone is saturate(cos * spotScale + spotOffset)^2.
+// A rect light's halfWidth and halfHeight are its half edges in world space
+// (PunctualLight's).
 struct LightRecord
 {
     GPU::Float3 position;
@@ -44,7 +48,9 @@ struct LightRecord
     GPU::Float kind;
     GPU::Float3 colour;
     GPU::Float intensity;
+    GPU::Float3 halfWidth;
     GPU::Float spotScale;
+    GPU::Float3 halfHeight;
     GPU::Float spotOffset;
 
     EACP_SHADER_STRUCT(LightRecord,
@@ -54,7 +60,9 @@ struct LightRecord
                        kind,
                        colour,
                        intensity,
+                       halfWidth,
                        spotScale,
+                       halfHeight,
                        spotOffset)
 };
 
@@ -167,10 +175,48 @@ struct PbrShader final : Blocks::ComposedProgram
     GPU::Uniform<GPU::InputBuffer> sceneColour;
     GPU::Uniform<GPU::Float4> sceneColourInfo;
 
+    // The layered materials (the hasSheen, hasAnisotropy, hasIridescence,
+    // hasDispersion, hasDiffuseTransmission and hasFlakes variants), their
+    // maps MaterialMap 8 to 13 of materialMaps. materialLayers: [0] the sheen
+    // colour factor in xyz and its roughness in w, [1] (iridescence factor,
+    // its ior, thickness minimum, thickness maximum), [2] the diffuse
+    // transmission colour in xyz and its factor in w, [3] (anisotropy
+    // strength, its rotation, dispersion, height scale in metres, which the
+    // hasParallax variant reads). flakeParameters: [0] the
+    // flakes' colour in xyz and coverage in w, [1] (roughness, density per
+    // uv unit, unused, unused).
+    GPU::Uniform<GPU::Float4x4> materialMapUvs4;
+    GPU::Uniform<GPU::Float4x4> materialMapUvs5;
+    GPU::Uniform<GPU::Float4x4> materialMapUvs6;
+    GPU::Uniform<GPU::Float4x4> materialLayers;
+    GPU::Uniform<GPU::Float2x4> flakeParameters;
+
+    // The LTC tables rect lights are shaded with and the sheen albedo
+    // (EACPModels::shadingTableRecords), a storage buffer for want of a
+    // texture slot, filtered by hand.
+    GPU::Uniform<GPU::InputBuffer> shadingTables;
+
+    // Ray-traced lighting (the hasTracedLighting variant): the records
+    // Blocks::TracedLighting composed this frame, a storage buffer as no
+    // texture slot is left, three per trace pixel (TraceResolve.h), read
+    // under the fragment with a depth-aware bilinear filter. tracedGrid: the
+    // trace grid's width and height, then one over the target's width and
+    // height. tracedLights: the light each of the three visibility channels
+    // holds, -1 for none. tracedView: the view direction in xyz, which the
+    // fragment's depth is measured along.
+    GPU::Uniform<GPU::InputBuffer> traced;
+    GPU::Uniform<GPU::Float4> tracedGrid;
+    GPU::Uniform<GPU::Float4> tracedLights;
+    GPU::Uniform<GPU::Float4> tracedView;
+
+    // MaterialMap 14 (height) in its first two columns, the rest unused.
+    GPU::Uniform<GPU::Float4x4> materialMapUvs7;
+
     // EACP_SHADER's list stops at 27 members, so the reflection is written
     // out as lists, the shadow members after the rest, then the material
-    // extensions and the scene colour, so every slot the others had stays
-    // where it was.
+    // extensions and the scene colour, then the layered materials, then the
+    // traced lighting, then the height map's matrix, so every slot the others
+    // had stays where it was.
     void reflectMembers(eacp::GPU::ShaderVisitor& visitor) override
     {
         reflectSurfaceMembers(visitor);
@@ -184,6 +230,15 @@ struct PbrShader final : Blocks::ComposedProgram
                         materialMapUvs2,
                         materialMapUvs3)
         EACP_GPU_FIELDS(visitor, sceneColour, sceneColourInfo)
+        EACP_GPU_FIELDS(visitor,
+                        materialMapUvs4,
+                        materialMapUvs5,
+                        materialMapUvs6,
+                        materialLayers,
+                        flakeParameters,
+                        shadingTables)
+        EACP_GPU_FIELDS(visitor, traced, tracedGrid, tracedLights, tracedView)
+        EACP_GPU_FIELDS(visitor, materialMapUvs7)
     }
 
     void reflectSurfaceMembers(eacp::GPU::ShaderVisitor& visitor) {
@@ -246,7 +301,10 @@ struct PbrShader final : Blocks::ComposedProgram
         using eacp::GPU::abs;
         using eacp::GPU::Bool;
         using eacp::GPU::clamp;
+        using eacp::GPU::cos;
         using eacp::GPU::cross;
+        using eacp::GPU::dfdx;
+        using eacp::GPU::dfdy;
         using eacp::GPU::dot;
         using eacp::GPU::exp2;
         using eacp::GPU::Float;
@@ -255,6 +313,8 @@ struct PbrShader final : Blocks::ComposedProgram
         using eacp::GPU::float3;
         using eacp::GPU::Float4;
         using eacp::GPU::float4;
+        using eacp::GPU::floor;
+        using eacp::GPU::fwidth;
         using eacp::GPU::length;
         using eacp::GPU::max;
         using eacp::GPU::min;
@@ -265,8 +325,10 @@ struct PbrShader final : Blocks::ComposedProgram
         using eacp::GPU::rsqrt;
         using eacp::GPU::sample;
         using eacp::GPU::sampleCompareLevel;
+        using eacp::GPU::sampleGrad;
         using eacp::GPU::sampleLevel;
         using eacp::GPU::select;
+        using eacp::GPU::sin;
         using eacp::GPU::sqrt;
         using eacp::GPU::toInt;
         using eacp::GPU::toUInt;
@@ -291,6 +353,17 @@ struct PbrShader final : Blocks::ComposedProgram
         auto hasClearcoat = overrideConstant<Bool>("hasClearcoat", false);
         auto hasTransmission = overrideConstant<Bool>("hasTransmission", false);
         auto hasVolume = overrideConstant<Bool>("hasVolume", false);
+        auto hasSheen = overrideConstant<Bool>("hasSheen", false);
+        auto hasAnisotropy = overrideConstant<Bool>("hasAnisotropy", false);
+        auto hasIridescence = overrideConstant<Bool>("hasIridescence", false);
+        auto hasDispersion = overrideConstant<Bool>("hasDispersion", false);
+        auto hasDiffuseTransmission =
+            overrideConstant<Bool>("hasDiffuseTransmission", false);
+        auto hasFlakes = overrideConstant<Bool>("hasFlakes", false);
+        auto hasParallax = overrideConstant<Bool>("hasParallax", false);
+        auto multiscatterSpecular =
+            overrideConstant<Bool>("multiscatterSpecular", false);
+        auto hasTracedLighting = overrideConstant<Bool>("hasTracedLighting", false);
 
         auto restPosition = vertexInput(&GpuVertex::position);
         auto restNormal = vertexInput(&GpuVertex::normal);
@@ -373,9 +446,90 @@ struct PbrShader final : Blocks::ComposedProgram
         auto fragModelScale = varying(float3(worldAxisLength(1.f, 0.f, 0.f),
                                              worldAxisLength(0.f, 1.f, 0.f),
                                              worldAxisLength(0.f, 0.f, 1.f)));
-        auto fragUv0 = varying(uv0, surface);
-        auto fragUv1 = varying(uv1, surface);
+        auto interpolatedUv0 = varying(uv0, surface);
+        auto interpolatedUv1 = varying(uv1, surface);
         auto fragColour = varying(colour, surface);
+
+        auto upAxis = float3(constant(0.f), 1.f, 0.f);
+        auto faceSign = select(frontFacing(), constant(1.f), constant(-1.f));
+        auto geometricNormal = select(dot(fragNormal, fragNormal) > 1e-12f,
+                                      normalize(fragNormal),
+                                      upAxis)
+                               * faceSign;
+        auto surfaceTangent = fragTangent * faceSign;
+        auto surfaceBitangent = fragBitangent * faceSign;
+        auto tangentFrameUsable =
+            dot(surfaceTangent, surfaceTangent) > 1e-12f
+            && dot(surfaceBitangent, surfaceBitangent) > 1e-12f;
+        auto v = normalize(cameraPosition - fragPosition);
+
+        auto mapUvMatrices =
+            Array<const GPU::Uniform<GPU::Float4x4>*, materialMapUvMatrices> {
+                &materialMapUvs0,
+                &materialMapUvs1,
+                &materialMapUvs2,
+                &materialMapUvs3,
+                &materialMapUvs4,
+                &materialMapUvs5,
+                &materialMapUvs6,
+                &materialMapUvs7};
+        auto mapColumn = [&](MaterialMap map, int column)
+        {
+            auto index = indexOf(map);
+            return (*mapUvMatrices[index / 2])[(index % 2) * 2 + column];
+        };
+        auto mapLayer = [&](MaterialMap map) { return mapColumn(map, 1).w(); };
+        auto hasMap = [&](MaterialMap map) { return mapLayer(map) > -0.5f; };
+        auto transformUv = [&](const GPU::Float4& row0,
+                               const GPU::Float4& row1,
+                               const GPU::Float2& uv)
+        {
+            auto homogeneous = float3(uv, 1.f);
+            return float2(dot(row0.xyz(), homogeneous),
+                          dot(row1.xyz(), homogeneous));
+        };
+
+        auto heightRow0 = mapColumn(MaterialMap::height, 0);
+        auto heightRow1 = mapColumn(MaterialMap::height, 1);
+        auto heightOnUv1 = heightRow0.w() > 0.5f;
+        auto heightChannelUv = select(heightOnUv1, interpolatedUv1, interpolatedUv0);
+        auto heightUv = transformUv(heightRow0, heightRow1, heightChannelUv);
+        auto heightUvX = dfdx(heightUv);
+        auto heightUvY = dfdy(heightUv);
+        auto heightLayer =
+            toInt(floor(max(mapLayer(MaterialMap::height), 0.f) + 0.5f));
+        auto heightScale = materialLayers[3].w();
+        auto worldHeightScale =
+            heightScale * dot(fragModelScale, float3(constant(1.f), 1.f, 1.f) / 3.f);
+        auto parallaxGradients = Blocks::Shading::surfaceUvGradients(
+            fragPosition, heightChannelUv, geometricNormal);
+
+        auto parallaxOffset = var(float2(constant(0.f), 0.f));
+        ifThen(hasParallax && tangentFrameUsable && hasMap(MaterialMap::height)
+                   && heightScale > 0.f,
+               [&]
+               {
+                   auto depthAt = [&](const GPU::Float2& offset)
+                   {
+                       auto uv = transformUv(
+                           heightRow0, heightRow1, heightChannelUv + offset);
+                       auto height = sampleGrad(
+                           materialMaps, uv, heightLayer, heightUvX, heightUvY);
+                       return 1.f - height.x();
+                   };
+                   auto raySpan = Blocks::Shading::parallaxRaySpan(
+                       parallaxGradients, v, geometricNormal, worldHeightScale);
+                   auto layers =
+                       Blocks::Shading::parallaxLayerCount(dot(v, geometricNormal));
+                   parallaxOffset = Blocks::Shading::parallaxOcclusionOffset(
+                       *this, depthAt, raySpan, layers);
+               });
+
+        auto noOffset = float2(constant(0.f), 0.f);
+        auto fragUv0 =
+            interpolatedUv0 + select(heightOnUv1, noOffset, parallaxOffset.get());
+        auto fragUv1 =
+            interpolatedUv1 + select(heightOnUv1, parallaxOffset.get(), noOffset);
 
         auto baseColourFactor = materialParameters[0];
         auto scalarFactors = materialParameters[1];
@@ -403,10 +557,8 @@ struct PbrShader final : Blocks::ComposedProgram
 
         auto uvFor = [&](const GPU::Float4& row0, const GPU::Float4& row1)
         {
-            auto uv = select(row0.w() > 0.5f, fragUv1, fragUv0);
-            auto homogeneous = float3(uv, 1.f);
-            return float2(dot(row0.xyz(), homogeneous),
-                          dot(row1.xyz(), homogeneous));
+            return transformUv(
+                row0, row1, select(row0.w() > 0.5f, fragUv1, fragUv0));
         };
 
         auto white = float4(constant(1.f), 1.f, 1.f, 1.f);
@@ -435,7 +587,78 @@ struct PbrShader final : Blocks::ComposedProgram
             select(hasOcclusionMap,
                    sample(occlusionTexture, occlusionSampler, occlusionUv),
                    white);
-        auto occlusion = 1.f + occlusionStrength * (occlusionSample.x() - 1.f);
+        auto materialOcclusion =
+            1.f + occlusionStrength * (occlusionSample.x() - 1.f);
+
+        // The traced lighting under this fragment: the reflected radiance
+        // and its weight, and the three lights' visibility and the
+        // occlusion, each a bilinear blend of the four trace pixels around
+        // it weighted toward those at its own depth.
+        auto tracedReflection = var(float4(constant(0.f), 0.f, 0.f, 0.f));
+        auto tracedVisibility = var(float4(constant(1.f), 1.f, 1.f, 1.f));
+
+        ifThen(
+            hasTracedLighting,
+            [&]
+            {
+                auto gridSize = tracedGrid.xy();
+                auto screenUv = fragmentCoordinate().xy() * tracedGrid.zw();
+                auto texel = screenUv * gridSize - 0.5f;
+                auto origin = floor(texel);
+                auto blend = texel - origin;
+                auto depth =
+                    max(dot(fragPosition - cameraPosition, tracedView.xyz()), 1e-3f);
+
+                auto reflectionSum = var(float4(constant(0.f), 0.f, 0.f, 0.f));
+                auto visibilitySum = var(float4(constant(0.f), 0.f, 0.f, 0.f));
+                auto weightSum = var(constant(0.f));
+                auto plainReflection = var(float4(constant(0.f), 0.f, 0.f, 0.f));
+                auto plainVisibility = var(float4(constant(0.f), 0.f, 0.f, 0.f));
+
+                for (int corner = 0; corner < 4; ++corner)
+                {
+                    auto dx = static_cast<float>(corner % 2);
+                    auto dy = static_cast<float>(corner / 2);
+                    auto x = clamp(origin.x() + dx, 0.f, gridSize.x() - 1.f);
+                    auto y = clamp(origin.y() + dy, 0.f, gridSize.y() - 1.f);
+                    auto record = toUInt(y * gridSize.x() + x) * 3u;
+                    auto reflected = traced.read4(record);
+                    auto visible = traced.read4(record + 1u);
+                    auto tapDepth = traced.read4(record + 2u).x();
+                    auto across = corner % 2 == 0 ? 1.f - blend.x() : blend.x();
+                    auto down = corner / 2 == 0 ? 1.f - blend.y() : blend.y();
+                    auto bilinear = across * down;
+                    auto sameSurface = exp(-abs(tapDepth - depth) / (depth * 0.05f))
+                                       * select(tapDepth >= 0.f, 1.f, 0.f);
+                    auto weight = bilinear * sameSurface;
+                    reflectionSum = reflectionSum.get() + reflected * weight;
+                    visibilitySum = visibilitySum.get() + visible * weight;
+                    weightSum = weightSum.get() + weight;
+                    plainReflection = plainReflection.get() + reflected * bilinear;
+                    plainVisibility = plainVisibility.get() + visible * bilinear;
+                }
+
+                auto kept = weightSum.get() > 1e-4f;
+                auto scale = 1.f / max(weightSum.get(), 1e-4f);
+                tracedReflection =
+                    select(kept, reflectionSum.get() * scale, plainReflection.get());
+                tracedVisibility =
+                    select(kept, visibilitySum.get() * scale, plainVisibility.get());
+            });
+
+        auto tracedVisibilityOf = [&](const GPU::UInt& light)
+        {
+            auto index = GPU::toFloat(light);
+            auto visible = tracedVisibility.get();
+            return select(
+                index == tracedLights.x(),
+                visible.x(),
+                select(index == tracedLights.y(),
+                       visible.y(),
+                       select(index == tracedLights.z(), visible.z(), 1.f)));
+        };
+
+        auto occlusion = materialOcclusion * tracedVisibility.get().w();
 
         auto emissiveTexCoords = uvFor(emissiveUv[0], emissiveUv[1]);
         auto emissiveSample =
@@ -444,21 +667,9 @@ struct PbrShader final : Blocks::ComposedProgram
                    white);
         auto emissive = emissiveFactor * emissiveSample.xyz();
 
-        auto upAxis = float3(constant(0.f), 1.f, 0.f);
-        auto faceSign = select(frontFacing(), constant(1.f), constant(-1.f));
-        auto geometricNormal = select(dot(fragNormal, fragNormal) > 1e-12f,
-                                      normalize(fragNormal),
-                                      upAxis)
-                               * faceSign;
-        auto surfaceTangent = fragTangent * faceSign;
-        auto surfaceBitangent = fragBitangent * faceSign;
-        auto tangentFrameUsable =
-            dot(surfaceTangent, surfaceTangent) > 1e-12f
-            && dot(surfaceBitangent, surfaceBitangent) > 1e-12f;
-
         auto normalUv = uvFor(uvRow0s[2], uvRow1s[2]);
-        auto encodedNormal =
-            sample(normalTexture, normalSampler, normalUv).xyz() * 2.f - 1.f;
+        auto encodedNormal = Blocks::Shading::decodeTangentNormal(
+            sample(normalTexture, normalSampler, normalUv));
         auto tangentNormal =
             float3(encodedNormal.xy() * normalScale, encodedNormal.z());
         auto mappedNormal =
@@ -477,19 +688,9 @@ struct PbrShader final : Blocks::ComposedProgram
         };
         auto roughness = antialiased(materialRoughness, n);
 
-        auto v = normalize(cameraPosition - fragPosition);
         auto nDotV = clamp(dot(n, v), 1e-4f, 1.f);
 
         const auto& extensionFactors = materialExtensions;
-        auto mapUvMatrices = Array<const GPU::Uniform<GPU::Float4x4>*, 4> {
-            &materialMapUvs0, &materialMapUvs1, &materialMapUvs2, &materialMapUvs3};
-        auto mapColumn = [&](MaterialMap map, int column)
-        {
-            auto index = indexOf(map);
-            return (*mapUvMatrices[index / 2])[(index % 2) * 2 + column];
-        };
-        auto mapLayer = [&](MaterialMap map) { return mapColumn(map, 1).w(); };
-        auto hasMap = [&](MaterialMap map) { return mapLayer(map) > -0.5f; };
         auto mapSample = [&](MaterialMap map)
         {
             auto uv = uvFor(mapColumn(map, 0), mapColumn(map, 1));
@@ -561,8 +762,8 @@ struct PbrShader final : Blocks::ComposedProgram
             extensionFactors[1].z() * mapSample(MaterialMap::clearcoatRoughness).y(),
             0.03f,
             1.f);
-        auto encodedCoatNormal =
-            mapSample(MaterialMap::clearcoatNormal).xyz() * 2.f - 1.f;
+        auto encodedCoatNormal = Blocks::Shading::decodeTangentNormal(
+            mapSample(MaterialMap::clearcoatNormal));
         auto coatTangentNormal = float3(
             encodedCoatNormal.xy() * extensionFactors[1].w(), encodedCoatNormal.z());
         auto mappedCoatNormal =
@@ -606,6 +807,147 @@ struct PbrShader final : Blocks::ComposedProgram
                           radiance * transmittance,
                           radiance);
         };
+
+        // The BRDF table's scale and bias, from the LUT with a specular cube
+        // and from an analytic fit of it without.
+        auto brdfTable = [&](const Float& cosine, const Float& surfaceRoughness)
+        {
+            auto table =
+                sampleLevel(brdfLut, float2(cosine, surfaceRoughness), 0.f).xy();
+
+            auto fitLow = float4(constant(-1.f), -0.0275f, -0.572f, 0.022f);
+            auto fitHigh = float4(constant(1.f), 0.0425f, 1.04f, -0.04f);
+            auto fit = fitLow * surfaceRoughness + fitHigh;
+            auto fitBias =
+                min(fit.x() * fit.x(), exp2(-9.28f * cosine)) * fit.x() + fit.y();
+            auto fitTable = float2(constant(-1.04f), 1.04f) * fitBias + fit.zw();
+
+            return select(hasSpecularIbl, table, fitTable);
+        };
+
+        // Multiple scattering between the microfacets (the multiscatterSpecular
+        // variant): the light single scattering loses, 1 - (scale + bias) of
+        // the table, returned in the tint of f0 (Fdez-Aguera's compensation,
+        // as Filament applies it).
+        auto viewTable = brdfTable(nDotV, roughness);
+        auto singleScatter = max(viewTable.x() + viewTable.y(), 1e-3f);
+        auto energyCompensation = select(
+            multiscatterSpecular, one + f0 * (1.f / singleScatter - 1.f), one);
+
+        // A frame in the tangent plane, made up around the normal where the
+        // mesh has no tangents.
+        auto sideAxis = float3(constant(1.f), 0.f, 0.f);
+        auto fallbackTangent =
+            normalize(cross(select(abs(n.y()) < 0.999f, upAxis, sideAxis), n));
+        auto frameTangent =
+            select(tangentFrameUsable, normalize(surfaceTangent), fallbackTangent);
+        auto frameBitangent = select(tangentFrameUsable,
+                                     normalize(surfaceBitangent),
+                                     cross(n, fallbackTangent));
+
+        const auto& layers = materialLayers;
+
+        // KHR_materials_anisotropy: the direction from the map's red and
+        // green (the tangent without one), rotated, made perpendicular to
+        // the shading normal; its alphas along and across it; and the normal
+        // bent towards the stretch that the environment is read along.
+        auto anisotropyMap = mapSample(MaterialMap::anisotropy);
+        auto mappedDirection = anisotropyMap.xy() * 2.f - 1.f;
+        auto direction2 = select(hasMap(MaterialMap::anisotropy),
+                                 mappedDirection,
+                                 float2(constant(1.f), 0.f));
+        auto anisotropy = clamp(layers[3].x() * anisotropyMap.z(), 0.f, 1.f);
+        auto cosRotation = cos(layers[3].y());
+        auto sinRotation = sin(layers[3].y());
+        auto rotated =
+            float2(cosRotation * direction2.x() - sinRotation * direction2.y(),
+                   sinRotation * direction2.x() + cosRotation * direction2.y());
+        auto inPlane = frameTangent * rotated.x() + frameBitangent * rotated.y();
+        auto alongRaw = inPlane - n * dot(n, inPlane);
+        auto anisotropyAlong = select(
+            dot(alongRaw, alongRaw) > 1e-10f, normalize(alongRaw), frameTangent);
+        auto anisotropyAcross = cross(n, anisotropyAlong);
+        auto alongAlpha =
+            max(alphaRoughness + (1.f - alphaRoughness) * anisotropy * anisotropy,
+                1e-3f);
+        auto acrossAlpha = max(alphaRoughness, 1e-3f);
+        auto stretchedTangent = cross(anisotropyAcross, v);
+        auto stretchedNormal = cross(stretchedTangent, anisotropyAcross);
+        auto bend = 1.f - anisotropy * (1.f - roughness);
+        auto bendWeight = bend * bend * bend * bend;
+        auto bentNormal =
+            normalize(stretchedNormal + (n - stretchedNormal) * bendWeight);
+        auto specularNormal = select(hasAnisotropy, bentNormal, n);
+        auto tDotV = dot(anisotropyAlong, v);
+        auto bDotV = dot(anisotropyAcross, v);
+
+        // KHR_materials_iridescence: the thin film's reflectance at the view
+        // angle, mixed over the Fresnel term by the factor.
+        auto iridescence = layers[1].x() * mapSample(MaterialMap::iridescence).x();
+        auto filmThinnest = layers[1].z();
+        auto filmThickest = layers[1].w();
+        auto filmThickness =
+            select(hasMap(MaterialMap::iridescenceThickness),
+                   filmThinnest
+                       + (filmThickest - filmThinnest)
+                             * mapSample(MaterialMap::iridescenceThickness).y(),
+                   filmThickest);
+        auto filmFresnel = LayeredShading::thinFilmFresnel(
+            *this, layers[1].y(), nDotV, filmThickness, f0);
+        auto withFilm = [&](const Float3& fresnel)
+        {
+            return select(hasIridescence,
+                          fresnel + (filmFresnel - fresnel) * iridescence,
+                          fresnel);
+        };
+
+        // KHR_materials_sheen: the layer's colour and roughness, and the
+        // share of light it takes from the base beneath (albedo scaling).
+        auto sheenColour = layers[0].xyz()
+                           * srgbToLinear(mapSample(MaterialMap::sheenColour).xyz());
+        auto sheenRoughness = clamp(
+            layers[0].w() * mapSample(MaterialMap::sheenRoughness).w(), 0.03f, 1.f);
+        auto sheenAlbedo =
+            LayeredShading::shadingTableAt(
+                shadingTables, ShadingTables::magnitudes, sheenRoughness, nDotV)
+                .z();
+        auto sheenStrength =
+            max(sheenColour.x(), max(sheenColour.y(), sheenColour.z()));
+        auto sheenScale = 1.f - sheenStrength * sheenAlbedo;
+
+        // KHR_materials_diffuse_transmission: the share of the diffuse base
+        // lit from behind instead, through the tinted far side.
+        auto diffuseThrough =
+            layers[2].w() * mapSample(MaterialMap::diffuseTransmission).w();
+        auto diffuseThroughColour =
+            layers[2].xyz()
+            * srgbToLinear(mapSample(MaterialMap::diffuseTransmissionColour).xyz())
+            * (1.f - metallic);
+        auto backNormal = n * -1.f;
+
+        // Metallic flakes: one per cell of a grid flakeDensity cells to the
+        // uv unit, present in coverage of them, each tilted at random by up
+        // to the flake roughness and mirror-like. Where the cells shrink
+        // under a pixel the glints give way to their average, a lobe as
+        // rough as the tilt over the whole coverage.
+        auto flakeColour = flakeParameters[0].xyz();
+        auto flakeCoverage = flakeParameters[0].w();
+        auto flakeTilt = max(flakeParameters[1].x(), 0.02f);
+        auto flakeUv = fragUv0 * flakeParameters[1].y();
+        auto flakeRandom = LayeredShading::cellHash(floor(flakeUv));
+        auto flakeFootprint = length(fwidth(flakeUv));
+        auto flakesAveraged = clamp(flakeFootprint - 0.5f, 0.f, 1.f);
+        auto tilt = (flakeRandom.xy() * 2.f - 1.f) * flakeTilt;
+        auto flakeNormal =
+            normalize(n + frameTangent * tilt.x() + frameBitangent * tilt.y());
+        auto flakePresent =
+            select(flakeRandom.z() < flakeCoverage, constant(1.f), constant(0.f));
+        auto flakeWeight =
+            flakePresent + (flakeCoverage - flakePresent) * flakesAveraged;
+        auto glintAlphaSquared = constant(0.0005f);
+        auto flakeAlphaSquared = max(flakeTilt * flakeTilt, 0.0005f);
+        auto flakeRoughness = sqrt(flakeTilt);
+        auto flakeNDotV = clamp(dot(flakeNormal, v), 1e-4f, 1.f);
 
         auto shadowRecord = [&](const GPU::UInt& index)
         { return shadowData.read4(index); };
@@ -654,6 +996,8 @@ struct PbrShader final : Blocks::ComposedProgram
                 *this, lookup, pbrShadowFilter, fragPosition, geometricNormal);
         };
 
+        // A spot light with a size (its spotSoftShadows record's z) reads a
+        // soft shadow, one without the fixed filter.
         auto spotShadow =
             [&](const Float& layerIndex, const Float3& origin, const Float3& axis)
         {
@@ -676,8 +1020,30 @@ struct PbrShader final : Blocks::ComposedProgram
                 .filterRadius = header.w(),
                 .normalOffsetTexels = header.y(),
             };
-            return Blocks::sampleSpotShadow(
-                *this, lookup, pbrShadowFilter, fragPosition, geometricNormal);
+            auto softness = shadowRecord(
+                unsignedInteger(ShadowRecords::spotSoftShadows) + layer);
+            auto visibility = var(constant(1.f));
+
+            ifThen(
+                softness.z() > 0.f,
+                [&]
+                {
+                    auto soft = Blocks::SpotSoftShadow {.lightSize = softness.z(),
+                                                        .nearPlane = softness.x(),
+                                                        .farPlane = softness.y()};
+                    visibility = Blocks::sampleSoftSpotShadow(
+                        *this, lookup, soft, fragPosition, geometricNormal);
+                },
+                [&]
+                {
+                    visibility = Blocks::sampleSpotShadow(*this,
+                                                          lookup,
+                                                          pbrShadowFilter,
+                                                          fragPosition,
+                                                          geometricNormal);
+                });
+
+            return visibility.get();
         };
 
         auto pointShadow = [&](const Float3& origin)
@@ -717,11 +1083,87 @@ struct PbrShader final : Blocks::ComposedProgram
         auto directDiffuse = var(float3(constant(0.f), 0.f, 0.f));
         auto directTransmission = var(float3(constant(0.f), 0.f, 0.f));
         auto directClearcoat = var(float3(constant(0.f), 0.f, 0.f));
+        auto directSheen = var(float3(constant(0.f), 0.f, 0.f));
+        auto directFlakes = var(float3(constant(0.f), 0.f, 0.f));
         auto lightIndex = var(0u);
 
-        auto shadeLight = [&]
+        // A rect light through its LTC fits: the diffuse base as a clamped
+        // cosine's integral over the rectangle, each specular lobe as its
+        // fitted cosine's, the light's radiance its candela over its area.
+        // Unshadowed, isotropic (an anisotropic lobe is read as its
+        // roughness), and lighting no transmission through the surface.
+        auto shadeRectLight = [&](const auto& light)
         {
-            auto light = lights[lightIndex.get()];
+            const auto& centre = light.position;
+            const auto& w = light.halfWidth;
+            const auto& h = light.halfHeight;
+            auto corners = Array<Float3, 4> {
+                centre - w - h, centre - w + h, centre + w + h, centre + w - h};
+            auto area = max(length(w) * length(h) * 4.f, 1e-6f);
+            auto radiance = light.colour * (light.intensity / area)
+                            * tracedVisibilityOf(lightIndex.get());
+
+            auto integralFor = [&](const Float3& normal, const Float4& inverse)
+            {
+                return LayeredShading::ltcPolygonIntegral(
+                    *this, normal, v, fragPosition, corners, inverse);
+            };
+            auto lobe = [&](const Float& lobeRoughness,
+                            const Float& cosine,
+                            const Float3& normal,
+                            const Float3& normalF0,
+                            const Float3& grazingF90)
+            {
+                auto fit =
+                    LayeredShading::shadingTableAt(shadingTables,
+                                                   ShadingTables::inverseMatrices,
+                                                   lobeRoughness,
+                                                   cosine);
+                auto magnitude = LayeredShading::shadingTableAt(
+                    shadingTables, ShadingTables::magnitudes, lobeRoughness, cosine);
+                auto reflectance = normalF0 * magnitude.x()
+                                   + (grazingF90 - normalF0) * magnitude.y();
+                return reflectance * integralFor(normal, fit);
+            };
+
+            auto identity = float4(constant(1.f), 0.f, 0.f, 1.f);
+            auto diffuseIntegral = integralFor(n, identity);
+            auto diffuseLight = radiance * diffuseColour * diffuseIntegral;
+            auto specularLight = radiance * energyCompensation
+                                 * lobe(roughness, nDotV, n, withFilm(f0), f90);
+            direct += diffuseLight + specularLight;
+
+            ifThen(hasTransmission, [&] { directDiffuse += diffuseLight; });
+
+            ifThen(hasClearcoat,
+                   [&]
+                   {
+                       directClearcoat += radiance
+                                          * lobe(clearcoatRoughness,
+                                                 coatNDotV,
+                                                 coatNormal,
+                                                 coatF0,
+                                                 one);
+                   });
+
+            ifThen(hasSheen,
+                   [&]
+                   {
+                       directSheen +=
+                           radiance * sheenColour * (sheenAlbedo * diffuseIntegral);
+                   });
+
+            ifThen(hasFlakes,
+                   [&]
+                   {
+                       directFlakes +=
+                           radiance * flakeWeight
+                           * lobe(flakeRoughness, nDotV, n, flakeColour, one);
+                   });
+        };
+
+        auto shadePunctualLight = [&](const auto& light)
+        {
             auto isDirectional = light.kind < 0.5f;
             auto toLight = select(
                 isDirectional, -light.direction, light.position - fragPosition);
@@ -746,15 +1188,33 @@ struct PbrShader final : Blocks::ComposedProgram
             auto nDotH = clamp(dot(n, h), 0.f, 1.f);
             auto vDotH = clamp(dot(v, h), 0.f, 1.f);
 
-            auto fresnel = fresnelSchlick(f0, f90, vDotH);
-            auto visibility = smithVisibility(nDotL, nDotV, alphaSquared);
-            auto distribution = ggxDistribution(nDotH, alphaSquared);
+            auto fresnel = withFilm(fresnelSchlick(f0, f90, vDotH));
+            auto specularLobe = var(smithVisibility(nDotL, nDotV, alphaSquared)
+                                    * ggxDistribution(nDotH, alphaSquared));
+
+            ifThen(hasAnisotropy,
+                   [&]
+                   {
+                       auto tDotL = dot(anisotropyAlong, l);
+                       auto bDotL = dot(anisotropyAcross, l);
+                       auto tDotH = dot(anisotropyAlong, h);
+                       auto bDotH = dot(anisotropyAcross, h);
+                       specularLobe =
+                           LayeredShading::anisotropicVisibility(nDotL,
+                                                                 nDotV,
+                                                                 tDotV,
+                                                                 bDotV,
+                                                                 tDotL,
+                                                                 bDotL,
+                                                                 alongAlpha,
+                                                                 acrossAlpha)
+                           * LayeredShading::anisotropicDistribution(
+                               nDotH, tDotH, bDotH, alongAlpha, acrossAlpha);
+                   });
 
             auto diffuse = (1.f - fresnel) * diffuseColour * (1.f / pi);
-            auto specular = fresnel * (visibility * distribution);
+            auto specular = fresnel * specularLobe.get() * energyCompensation;
             auto radiance = light.colour * (light.intensity * attenuation);
-
-            auto reflectedLight = var(radiance * nDotL * (diffuse + specular));
             auto shadowing = var(constant(1.f));
 
             ifThen(hasShadows,
@@ -762,10 +1222,71 @@ struct PbrShader final : Blocks::ComposedProgram
                    {
                        shadowing = lightVisibility(
                            lightIndex.get(), light.position, light.direction);
-                       reflectedLight = reflectedLight.get() * shadowing.get();
                    });
 
-            direct += reflectedLight.get();
+            // A traced shadow replaces the map's.
+            ifThen(hasTracedLighting,
+                   [&]
+                   {
+                       auto index = GPU::toFloat(lightIndex.get());
+                       auto isTraced = index == tracedLights.x()
+                                       || index == tracedLights.y()
+                                       || index == tracedLights.z();
+                       shadowing = select(isTraced,
+                                          tracedVisibilityOf(lightIndex.get()),
+                                          shadowing.get());
+                   });
+
+            auto arriving = radiance * (nDotL * shadowing.get());
+            auto diffuseLight = var(arriving * diffuse);
+
+            // Light from behind reaches a diffusely transmitting surface
+            // through its far side; one behind it is not shadowed, as the
+            // surface's own shadow would hide it.
+            ifThen(hasDiffuseTransmission,
+                   [&]
+                   {
+                       auto behindCosine = clamp(dot(backNormal, l), 0.f, 1.f);
+                       auto lightInFront = dot(geometricNormal, l) > 0.f;
+                       auto through =
+                           select(lightInFront, shadowing.get(), constant(1.f));
+                       auto transmitted = radiance * (behindCosine * through)
+                                          * (1.f - fresnel) * diffuseThroughColour
+                                          * (1.f / pi);
+                       diffuseLight =
+                           diffuseLight.get()
+                           + (transmitted - diffuseLight.get()) * diffuseThrough;
+                   });
+
+            direct += diffuseLight.get() + arriving * specular;
+
+            ifThen(
+                hasSheen,
+                [&]
+                {
+                    directSheen +=
+                        arriving * sheenColour
+                        * (LayeredShading::charlieDistribution(nDotH, sheenRoughness)
+                           * LayeredShading::sheenVisibility(nDotL, nDotV));
+                });
+
+            ifThen(hasFlakes,
+                   [&]
+                   {
+                       auto flakeNDotH = clamp(dot(flakeNormal, h), 0.f, 1.f);
+                       auto flakeNDotL = clamp(dot(flakeNormal, l), 0.f, 1.f);
+                       auto glint =
+                           smithVisibility(flakeNDotL, flakeNDotV, glintAlphaSquared)
+                           * ggxDistribution(flakeNDotH, glintAlphaSquared)
+                           * flakePresent * flakeNDotL / max(nDotL, 1e-4f);
+                       auto averaged =
+                           smithVisibility(nDotL, nDotV, flakeAlphaSquared)
+                           * ggxDistribution(nDotH, flakeAlphaSquared)
+                           * flakeCoverage;
+                       directFlakes +=
+                           arriving * fresnelSchlick(flakeColour, one, vDotH)
+                           * (glint + (averaged - glint) * flakesAveraged);
+                   });
 
             ifThen(hasClearcoat,
                    [&]
@@ -812,7 +1333,15 @@ struct PbrShader final : Blocks::ComposedProgram
                        directTransmission +=
                            attenuated(radiance * btdf) * throughShadowing;
                    });
+        };
 
+        auto shadeLight = [&]
+        {
+            auto light = lights[lightIndex.get()];
+            ifThen(
+                light.kind > 2.5f,
+                [&] { shadeRectLight(light); },
+                [&] { shadePunctualLight(light); });
             lightIndex += 1u;
         };
 
@@ -821,30 +1350,26 @@ struct PbrShader final : Blocks::ComposedProgram
         auto ambientRadiance = [&](const Float3& d)
         { return max(evaluateIrradianceSH(irradianceSh, d), 0.f); };
 
-        // The BRDF table's scale and bias, from the LUT with a specular cube
-        // and from an analytic fit of it without.
-        auto brdfTable = [&](const Float& cosine, const Float& surfaceRoughness)
-        {
-            auto table =
-                sampleLevel(brdfLut, float2(cosine, surfaceRoughness), 0.f).xy();
-
-            auto fitLow = float4(constant(-1.f), -0.0275f, -0.572f, 0.022f);
-            auto fitHigh = float4(constant(1.f), 0.0425f, 1.04f, -0.04f);
-            auto fit = fitLow * surfaceRoughness + fitHigh;
-            auto fitBias =
-                min(fit.x() * fit.x(), exp2(-9.28f * cosine)) * fit.x() + fit.y();
-            auto fitTable = float2(constant(-1.04f), 1.04f) * fitBias + fit.zw();
-
-            return select(hasSpecularIbl, table, fitTable);
-        };
-
         auto environmentSpecular = [&](const Float3& normal,
                                        const Float& cosine,
                                        const Float& surfaceRoughness,
                                        const Float3& normalF0,
-                                       const Float3& grazingF90)
+                                       const Float3& grazingF90,
+                                       bool withTraced = false)
         {
             auto reflected = reflect(-v, normal);
+
+            // The base layer's reflection blends toward the traced one where
+            // it was traced (weight 0 everywhere else).
+            auto tracedOver = [&](const Float3& incoming)
+            {
+                if (!withTraced)
+                    return incoming;
+
+                auto tracedLight = tracedReflection.get();
+                return mix(
+                    incoming, tracedLight.xyz(), clamp(tracedLight.w(), 0.f, 1.f));
+            };
 
             auto smoothness = 1.f - surfaceRoughness;
             auto fresnelRoughness =
@@ -853,22 +1378,30 @@ struct PbrShader final : Blocks::ComposedProgram
                       * schlickWeight(cosine);
             auto table = brdfTable(cosine, surfaceRoughness);
             auto prefilterLevel = surfaceRoughness * specularMaxLevel;
-            auto prefiltered =
+            auto prefiltered = tracedOver(
                 sampleLevel(specularEnvironment, reflected, prefilterLevel).xyz()
-                * environmentIntensity;
+                * environmentIntensity);
             auto iblSpecular =
                 prefiltered
                 * (fresnelRoughness * table.x() + grazingF90 * table.y());
 
-            auto shSpecular = ambientRadiance(reflected)
+            auto shSpecular = tracedOver(ambientRadiance(reflected))
                               * (normalF0 * table.x() + grazingF90 * table.y());
 
             return select(hasSpecularIbl, iblSpecular, shSpecular);
         };
 
-        auto ambientSpecular = environmentSpecular(n, nDotV, roughness, f0, f90);
+        auto ambientSpecular =
+            environmentSpecular(
+                specularNormal, nDotV, roughness, withFilm(f0), f90, true)
+            * energyCompensation;
         auto ambientDiffuse = ambientRadiance(n) * diffuseColour;
-        auto ambient = (ambientDiffuse + ambientSpecular) * occlusion;
+        auto ambientFromBehind = ambientRadiance(backNormal) * diffuseThroughColour;
+        auto ambientDiffuseLight = select(
+            hasDiffuseTransmission,
+            ambientDiffuse + (ambientFromBehind - ambientDiffuse) * diffuseThrough,
+            ambientDiffuse);
+        auto ambient = (ambientDiffuseLight + ambientSpecular) * occlusion;
 
         auto lit = direct.get() + ambient + emissive;
 
@@ -880,30 +1413,52 @@ struct PbrShader final : Blocks::ComposedProgram
         // a scene copy (drawScene into a caller's pass) it is the
         // environment's light in the direction the ray leaves.
         auto throughLevel = transmissionRoughness * specularMaxLevel;
-        auto environmentThrough = select(
-            hasSpecularIbl,
-            sampleLevel(specularEnvironment, throughDirection, throughLevel).xyz()
-                * environmentIntensity,
-            ambientRadiance(throughDirection));
-        auto lightThrough = var(environmentThrough);
+        auto throughAlong = [&](const Float3& direction, const Float3& ray)
+        {
+            auto environmentThrough = select(
+                hasSpecularIbl,
+                sampleLevel(specularEnvironment, direction, throughLevel).xyz()
+                    * environmentIntensity,
+                ambientRadiance(direction));
+            auto seen = var(environmentThrough);
 
-        ifThen(hasTransmission && sceneColourInfo.x() > 0.5f,
+            ifThen(
+                hasTransmission && sceneColourInfo.x() > 0.5f,
+                [&]
+                {
+                    auto exitClip = viewProjection * float4(fragPosition + ray, 1.f);
+                    auto exitNdc = exitClip.xy() / max(exitClip.w(), 1e-6f);
+                    auto exitUv =
+                        float2(exitNdc.x() * 0.5f + 0.5f, 0.5f - exitNdc.y() * 0.5f);
+                    auto level =
+                        sceneColourInfo.z() + (transmissionRoughness - 1.f) * 10.f;
+                    auto stored = SceneColourSampling::trilinear(
+                        sceneColour, exitUv, level, sceneColourInfo.y());
+                    seen =
+                        Blocks::Shading::expandAfterResolve(stored, resolveWeight);
+                });
+
+            return seen.get();
+        };
+        auto lightThrough = var(throughAlong(throughDirection, volumeRay));
+
+        // KHR_materials_dispersion: red and blue refract through iors spread
+        // either side of the material's (glTF-Sample-Renderer's spread of
+        // (ior - 1) * 0.025 * dispersion), each read along its own ray.
+        ifThen(hasDispersion,
                [&]
                {
-                   auto exitClip =
-                       viewProjection * float4(fragPosition + volumeRay, 1.f);
-                   auto exitNdc = exitClip.xy() / max(exitClip.w(), 1e-6f);
-                   auto exitUv =
-                       float2(exitNdc.x() * 0.5f + 0.5f, 0.5f - exitNdc.y() * 0.5f);
-                   auto level =
-                       sceneColourInfo.z() + (transmissionRoughness - 1.f) * 10.f;
-                   auto stored = SceneColourSampling::trilinear(
-                       sceneColour, exitUv, level, sceneColourInfo.y());
-                   lightThrough =
-                       Blocks::Shading::expandAfterResolve(stored, resolveWeight);
+                   auto spread = (ior - 1.f) * 0.025f * layers[3].z();
+                   auto channelThrough = [&](const Float& channelIor)
+                   {
+                       auto bent = normalize(refract(-v, n, 1.f / channelIor));
+                       return throughAlong(bent, bent * thickness * fragModelScale);
+                   };
+                   auto red = channelThrough(ior - spread);
+                   auto blue = channelThrough(ior + spread);
+                   lightThrough = float3(red.x(), lightThrough.get().y(), blue.z());
                });
 
-        auto viewTable = brdfTable(nDotV, roughness);
         auto reflectedShare = f0 * viewTable.x() + f90 * viewTable.y();
         auto ambientTransmission =
             (1.f - reflectedShare) * attenuated(lightThrough.get()) * diffuseColour;
@@ -914,14 +1469,32 @@ struct PbrShader final : Blocks::ComposedProgram
         auto withTransmission =
             select(hasTransmission, lit + transmitted * transmissionFactor, lit);
 
+        // The sheen over the base, the base scaled by what the sheen
+        // reflects; the sheen's ambient as its albedo of the irradiance.
+        auto sheenAmbient =
+            sheenColour * (sheenAlbedo * occlusion) * ambientRadiance(n);
+        auto sheened =
+            select(hasSheen,
+                   withTransmission * sheenScale + directSheen.get() + sheenAmbient,
+                   withTransmission);
+
+        // The flakes cover their share of what is beneath.
+        auto flakeAmbient =
+            environmentSpecular(n, nDotV, flakeRoughness, flakeColour, one)
+            * (flakeWeight * occlusion);
+        auto flaked =
+            select(hasFlakes,
+                   sheened * (1.f - flakeWeight) + directFlakes.get() + flakeAmbient,
+                   sheened);
+
         auto coatFresnel = fresnelSchlick(coatF0, one, coatNDotV);
         auto coatAmbient =
             environmentSpecular(
                 coatNormal, coatNDotV, clearcoatRoughness, coatF0, one)
             * occlusion;
-        auto coated = withTransmission * (1.f - clearcoatFactor * coatFresnel)
+        auto coated = flaked * (1.f - clearcoatFactor * coatFresnel)
                       + (directClearcoat.get() + coatAmbient) * clearcoatFactor;
-        auto shaded = select(hasClearcoat, coated, withTransmission);
+        auto shaded = select(hasClearcoat, coated, flaked);
 
         auto linear = select(isUnlit, baseRgb, shaded);
         auto displayed = Blocks::Shading::gammaEncode(clamp(linear, 0.f, 1.f), 2.2f);
