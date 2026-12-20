@@ -1,3 +1,5 @@
+#include "LargeShaderDevice.h"
+
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
 
@@ -587,7 +589,7 @@ auto tUpscalingConverges =
 auto tUpscalingEverything =
     test("Upscaling/drawsWithTracingShaftsAndDepthOfField") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto material = flatMaterial();
