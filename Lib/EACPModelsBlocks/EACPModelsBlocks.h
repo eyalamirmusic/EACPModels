@@ -45,6 +45,7 @@
 #include "Temporal/TemporalAntialiasing.h"
 #include "Temporal/TemporalJitter.h"
 #include "Temporal/TemporalResolveProgram.h"
+#include "Temporal/TemporalUpscaling.h"
 #include "Textures/ImageTextures.h"
 #include "Textures/TextureArrays.h"
 #include "Trace/Trace.h"

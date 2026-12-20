@@ -25,8 +25,10 @@ class GBufferTargets final
 {
 public:
     // Makes the targets, or keeps them when they are already this size. False
-    // when the size is empty or a target could not be made.
-    bool prepare(int width, int height);
+    // when the size is empty or a target could not be made. With
+    // sampleableDepth the depth outlives the pass, for later passes and
+    // TemporalUpscaling to read through getSurface().
+    bool prepare(int width, int height, bool sampleableDepth = false);
 
     // Drops the targets.
     void release();
@@ -44,7 +46,9 @@ public:
     // topology are the caller's.
     static GPU::RenderPipelineDescriptor makePipeline();
 
-    // Null until prepared.
+    bool hasSampleableDepth() const;
+
+    // Null until prepared. It carries the depth.
     const GPU::Texture* getSurface() const;
     const GPU::Texture* getMotion() const;
 

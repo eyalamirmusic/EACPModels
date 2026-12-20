@@ -1,5 +1,6 @@
 eacp_add_app(Vault
         Main.cpp
+        FrameBench.cpp
         HeadlessCheck.cpp
         VaultExhibits.cpp
         VaultLook.cpp

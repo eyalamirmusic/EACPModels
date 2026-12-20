@@ -858,3 +858,86 @@ auto tParallaxMarch = test("BlocksParallax/marchFindsTheField") = []
     auto sloped = Shading::parallaxOcclusionOffset(slope, span, 8.f);
     check(nearlyEqual(sloped.x, 0.4f, 1e-4f), "a planar field is met exactly");
 };
+
+auto tUpscaleInputSize = test("BlocksUpscaling/theInputSizeFollowsTheScale") = []
+{
+    auto output = UpscaleSize {1920, 1080};
+    check(getUpscaleInputSize(output, 0.5f) == UpscaleSize {960, 540});
+    check(getUpscaleInputSize(output, 1.f) == output);
+    check(getUpscaleInputSize(output, 2.f) == output, "clamped to 1");
+    check(getUpscaleInputSize(output, 0.1f) == UpscaleSize {480, 270},
+          "clamped to a quarter");
+    check(getUpscaleInputSize(output, std::nanf("")) == output);
+    check(getUpscaleInputSize({1001, 3}, 0.5f) == UpscaleSize {501, 2}, "rounded");
+    check(getUpscaleInputSize({2, 1}, 0.25f) == UpscaleSize {1, 1}, "at least 1");
+    check(getUpscaleInputSize({0, 1080}, 0.5f) == UpscaleSize {});
+};
+
+auto tUpscaleBudget = test("BlocksUpscaling/aPixelBudgetPicksTheScale") = []
+{
+    check(getRenderScaleForPixelBudget(1920, 1080, 4.0e6) == 1.f, "fits");
+    check(getRenderScaleForPixelBudget(0, 0, 4.0e6) == 1.f);
+
+    auto scale = getRenderScaleForPixelBudget(3456, 2234, 4.0e6);
+    auto input = getUpscaleInputSize({3456, 2234}, scale);
+    auto pixels = static_cast<double>(input.width) * input.height;
+    check(scale < 1.f && scale > 0.25f);
+    check(std::abs(pixels - 4.0e6) < 0.01 * 4.0e6, "about the budget");
+
+    check(getRenderScaleForPixelBudget(4000, 4000, 1.0) == minimumRenderScale);
+    check(getRenderScaleForPixelBudget(4000, 4000, -5.0) == minimumRenderScale);
+};
+
+auto tUpscaleDefaultBudget =
+    test("BlocksUpscaling/theDefaultBudgetIsAbout1440p") = []
+{
+    check(getRenderScaleForPixelBudget(2560, 1440) == 1.f, "at the budget");
+    check(getRenderScaleForPixelBudget(2560, 1600) < 1.f, "over it");
+
+    auto fiveK = getRenderScaleForPixelBudget(5120, 2880);
+    check(std::abs(fiveK - 0.5f) < 0.001f, "5K at half");
+};
+
+auto tUpscaleJitter = test("BlocksUpscaling/theJitterFollowsTheScalesSequence") = []
+{
+    auto settings = UpscalingSettings {};
+    settings.enabled = true;
+
+    auto upscaling = TemporalUpscaling {};
+    auto input = UpscaleSize {960, 540};
+    auto output = UpscaleSize {1920, 1080};
+    auto phases = GPU::temporalJitterPhaseCount(960, 1920);
+    check(phases == 32);
+
+    auto first = upscaling.beginFrame(input, output, settings);
+    check(upscaling.getPhaseCount() == phases);
+    check(upscaling.getFrameIndex() == 0);
+    check(first == GPU::temporalJitter(0, phases));
+
+    for (int frame = 1; frame < phases + 3; ++frame)
+    {
+        auto jitter = upscaling.beginFrame(input, output, settings);
+        check(jitter == GPU::temporalJitter(frame, phases));
+        check(std::abs(jitter.x) < 0.5f && std::abs(jitter.y) < 0.5f);
+    }
+
+    check(upscaling.getJitter() == GPU::temporalJitter(phases + 2, phases));
+
+    auto clip = getJitterInClipSpace(first, input.width, input.height);
+    auto eacpClip = GPU::temporalJitterInClipSpace(first, input.width, input.height);
+    check(clip == eacpClip, "the blocks' projection jitter is eacp's");
+
+    upscaling.beginFrame({1280, 720}, output, settings);
+    check(upscaling.getFrameIndex() == 0, "a new size starts again");
+    check(upscaling.getPhaseCount() == GPU::temporalJitterPhaseCount(1280, 1920));
+
+    upscaling.beginFrame({1280, 720}, output, settings);
+    upscaling.resetHistory();
+    check(upscaling.getFrameIndex() == 0);
+
+    settings.enabled = false;
+    check(upscaling.beginFrame(input, output, settings) == Vec2 {});
+    check(upscaling.getInputSize() == UpscaleSize {});
+    check(upscaling.getResult() == nullptr);
+    check(!upscaling.isNative());
+};

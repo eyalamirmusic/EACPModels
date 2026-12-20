@@ -249,6 +249,33 @@ Graphics::Image settledFrame(VaultView& view, float time)
 
     return image;
 }
+
+// The same moment drawn at half of each side and rebuilt by the upscaler:
+// a picture as bright as the full-scale one, at the output's size.
+bool checkHalfScale(VaultView& view,
+                    float time,
+                    const std::optional<FilePath>& saveDirectory)
+{
+    view.setFixedRenderScale(0.5f);
+    auto image = settledFrame(view, time);
+    view.setFixedRenderScale(std::nullopt);
+
+    const auto& upscaling = view.renderer.temporalUpscaling();
+    auto input = upscaling.getInputSize();
+    auto exposure = measureExposure(image);
+    saveFrame(image, saveDirectory, "half-scale");
+
+    Console::print(Strings::format("  half scale: {}x{} upscaled by the {} "
+                                   "upscaler, mean {:.3f}",
+                                   input.width,
+                                   input.height,
+                                   upscaling.isNative() ? "native" : "fallback",
+                                   exposure.mean));
+
+    return image.isValid() && upscaling.getResult() != nullptr
+           && input == Blocks::UpscaleSize {checkWidth / 2, (checkHeight + 1) / 2}
+           && exposure.mean > 0.03f && exposure.mean < 0.6f;
+}
 } // namespace
 
 int runCheck(const std::optional<FilePath>& file,
@@ -379,6 +406,8 @@ int runCheck(const std::optional<FilePath>& file,
     expect(view.renderer.depthOfField().getResult() != nullptr,
            "the fly-through focused on an exhibit");
     expect(checkPrecompiled(view), "programs loaded as the build compiled them");
+    expect(checkHalfScale(view, duration * 0.5f, saveDirectory),
+           "drawn at half scale and upscaled");
 
     Console::print(Strings::format("Vault --check: {}", passed ? "PASS" : "FAIL"));
     return passed ? 0 : 1;

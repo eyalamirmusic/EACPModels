@@ -33,6 +33,7 @@ target_sources(eacp-models-blocks PRIVATE
         Temporal/TemporalAntialiasing.cpp
         Temporal/TemporalJitter.cpp
         Temporal/TemporalResolveProgram.cpp
+        Temporal/TemporalUpscaling.cpp
         Textures/ImageTextures.cpp
         Textures/TextureArrays.cpp
         Trace/CameraRays.cpp

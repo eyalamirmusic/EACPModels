@@ -6,7 +6,8 @@ namespace EACPModels::Blocks
 {
 namespace
 {
-GPU::Texture makeTarget(int width, int height, bool withDepth)
+GPU::Texture
+    makeTarget(int width, int height, bool withDepth, bool sampleableDepth = false)
 {
     auto descriptor = GPU::TextureDescriptor {};
     descriptor.width = width;
@@ -14,11 +15,12 @@ GPU::Texture makeTarget(int width, int height, bool withDepth)
     descriptor.format = gBufferFormat;
     descriptor.renderTarget = true;
     descriptor.depth = withDepth;
+    descriptor.sampleableDepth = sampleableDepth;
     return GPU::Device::shared().makeTexture(descriptor, nullptr);
 }
 } // namespace
 
-bool GBufferTargets::prepare(int width, int height)
+bool GBufferTargets::prepare(int width, int height, bool sampleableDepth)
 {
     if (width <= 0 || height <= 0)
     {
@@ -26,10 +28,11 @@ bool GBufferTargets::prepare(int width, int height)
         return false;
     }
 
-    if (hasSize(surface, width, height) && hasSize(motion, width, height))
+    if (hasSize(surface, width, height) && hasSize(motion, width, height)
+        && surface->hasSampleableDepth() == sampleableDepth)
         return true;
 
-    surface = makeTarget(width, height, true);
+    surface = makeTarget(width, height, true, sampleableDepth);
     motion = makeTarget(width, height, false);
 
     if (!isValid())
@@ -73,6 +76,10 @@ GPU::RenderPass GBufferTargets::beginPass(GPU::Frame& frame,
 
     auto descriptor = GPU::RenderPassDescriptor {};
     descriptor.label = label;
+
+    if (hasSampleableDepth())
+        descriptor.depthAction = GPU::DepthAction::Keep;
+
     return frame.beginMultiTargetPass(
         Span<const GPU::ColorTarget>(targets.data(), targets.size()), descriptor);
 }
@@ -91,6 +98,11 @@ GPU::RenderPipelineDescriptor GBufferTargets::makePipeline()
     motionTarget.format = format;
     descriptor.extraColorTargets.add(motionTarget);
     return descriptor;
+}
+
+bool GBufferTargets::hasSampleableDepth() const
+{
+    return isValid() && surface->hasSampleableDepth();
 }
 
 const GPU::Texture* GBufferTargets::getSurface() const
