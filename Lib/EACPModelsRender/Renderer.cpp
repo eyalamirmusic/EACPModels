@@ -532,7 +532,9 @@ const GPU::Texture& Renderer::expandedScene(GPU::Frame& frame,
     expandShader->resolvedImage = target;
     expandShader->resolveWeight = resolveWeight;
 
-    auto pass = frame.beginPass(*expandedTexture, GPU::RenderPassDescriptor {});
+    auto descriptor = GPU::RenderPassDescriptor {};
+    descriptor.label = "Scene expand";
+    auto pass = frame.beginPass(*expandedTexture, descriptor);
     pass.draw(*expandShader);
     return *expandedTexture;
 }
@@ -641,11 +643,16 @@ void Renderer::render(GPU::Frame& frame,
                       const ModelDeformation& deformation)
 {
     auto size = frame.pixelSize();
-    auto width = pixelExtent(size.x);
-    auto height = pixelExtent(size.y);
+    auto output = Blocks::UpscaleSize {pixelExtent(size.x), pixelExtent(size.y)};
 
-    if (width <= 0 || height <= 0)
+    if (output.width <= 0 || output.height <= 0)
         return;
+
+    auto upscales = options.upscales();
+    auto input =
+        upscales ? Blocks::getUpscaleInputSize(output, options.renderScale) : output;
+    auto width = input.width;
+    auto height = input.height;
 
     environment().bake(frame);
 
@@ -666,7 +673,18 @@ void Renderer::render(GPU::Frame& frame,
         previousFrame.model = &model;
     }
 
-    auto jitter = temporal.beginFrame(width, height, options.temporalAntialiasing);
+    auto antialiasing = options.temporalAntialiasing;
+    antialiasing.enabled = antialiasing.enabled && !upscales;
+    auto upscaling = options.upscaling;
+    upscaling.enabled = upscales;
+    upscaling.colourFormat = hdrFormat;
+
+    auto jitter = temporal.beginFrame(width, height, antialiasing);
+    auto upscaleJitter = upscaler.beginFrame(input, output, upscaling);
+
+    if (upscales)
+        jitter = upscaleJitter;
+
     projectionJitter = Blocks::getJitterInClipSpace(jitter, width, height);
 
     auto casters = options.shadows.enabled ? shadowCasters(model, deformation)
@@ -680,12 +698,14 @@ void Renderer::render(GPU::Frame& frame,
 
     auto aspect = static_cast<float>(width) / static_cast<float>(height);
     auto drawsGBuffer = options.gBuffer || options.temporalAntialiasing.enabled
-                        || options.anyRayTracing() || options.lightShafts.enabled
+                        || upscales || options.anyRayTracing()
+                        || options.lightShafts.enabled
                         || options.depthOfField.enabled;
 
     if (drawsGBuffer)
     {
-        drawGBuffer(frame, model, camera, options, deformation, width, height);
+        drawGBuffer(
+            frame, model, camera, options, deformation, width, height, upscales);
     }
     else
     {
@@ -718,6 +738,7 @@ void Renderer::render(GPU::Frame& frame,
 
     auto scenePass = GPU::RenderPassDescriptor {};
     scenePass.clearColor = clear;
+    scenePass.label = "Scene";
 
     if (!hasTransmissiveDraws(model, options.unlit))
     {
@@ -731,6 +752,7 @@ void Renderer::render(GPU::Frame& frame,
         auto behindPass = GPU::RenderPassDescriptor {};
         behindPass.clear = false;
         behindPass.depthAction = GPU::DepthAction::Resume;
+        behindPass.label = "Scene behind glass";
 
         auto layers = 1;
 
@@ -752,9 +774,13 @@ void Renderer::render(GPU::Frame& frame,
         scene = &lightShaftsOver(frame, *scene, model, camera, options, aspect);
 
     if (const auto* motion = gBufferTargets.getMotion();
-        motion != nullptr
-        && temporal.resolve(frame, *scene, *motion, options.temporalAntialiasing))
+        motion != nullptr && temporal.resolve(frame, *scene, *motion, antialiasing))
         scene = temporal.getResult();
+
+    if (const auto* motion = gBufferTargets.getMotion();
+        upscales && motion != nullptr && gBufferTargets.getSurface() != nullptr
+        && upscaler.upscale(frame, *scene, *gBufferTargets.getSurface(), *motion))
+        scene = upscaler.getResult();
 
     if (const auto* motion = gBufferTargets.getMotion();
         motion != nullptr && options.depthOfField.enabled
@@ -778,7 +804,9 @@ void Renderer::render(GPU::Frame& frame,
         bloomChain.setComposite(tonemap.bloom, options.bloom.intensity);
 
     {
-        auto pass = frame.beginPass();
+        auto tonemapPass = GPU::RenderPassDescriptor {};
+        tonemapPass.label = "Tonemap";
+        auto pass = frame.beginPass(tonemapPass);
         pass.draw(tonemap);
     }
 
@@ -808,9 +836,10 @@ void Renderer::drawGBuffer(GPU::Frame& frame,
                            const RenderOptions& options,
                            const ModelDeformation& deformation,
                            int width,
-                           int height)
+                           int height,
+                           bool sampleableDepth)
 {
-    if (!gBufferTargets.prepare(width, height))
+    if (!gBufferTargets.prepare(width, height, sampleableDepth))
     {
         previousFrame.valid = false;
         return;
@@ -946,6 +975,11 @@ const Blocks::TemporalAntialiasing& Renderer::temporalAntialiasing() const
     return temporal;
 }
 
+const Blocks::TemporalUpscaling& Renderer::temporalUpscaling() const
+{
+    return upscaler;
+}
+
 const Blocks::AutoExposure& Renderer::autoExposure() const
 {
     return exposureChain;
@@ -1027,6 +1061,7 @@ const Blocks::DepthOfField& Renderer::depthOfField() const
 void Renderer::resetTemporalHistory()
 {
     temporal.resetHistory();
+    upscaler.resetHistory();
     exposureChain.resetHistory();
     traced.resetHistory();
     previousFrame.valid = false;

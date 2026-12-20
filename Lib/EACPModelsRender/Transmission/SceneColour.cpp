@@ -162,7 +162,7 @@ bool SceneColourPyramid::build(GPU::Frame& frame, const GPU::Texture& target)
     const auto& levels = currentLayout.levels;
     auto unsignedOf = [](int value) { return static_cast<std::uint32_t>(value); };
 
-    auto pass = frame.beginCompute();
+    auto pass = frame.beginCompute("Scene colour");
 
     auto& base = *baseKernel;
     base.source = target;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "FrameBench.h"
 #include "VaultExhibits.h"
 #include "VaultLook.h"
 
@@ -19,12 +20,16 @@ namespace VaultDemo
 // G bloom, A temporal antialiasing, E auto-exposure, C colour grading,
 // T the ray-traced reflections, shadows and occlusion, H the light shafts'
 // haze, D depth of field (the fly-through's only, focused on the exhibit in
-// the middle of the picture), = and - change the exposure compensation.
+// the middle of the picture), = and - change the exposure compensation, U
+// cycles the render scale: automatic (Full quality draws about
+// Blocks::defaultRenderPixelBudget pixels and upscales the rest), 1, 0.75
+// and 0.5.
 struct VaultView final : TouchNavigable<GPU::GPUView>
 {
     // Opens file, or the vault the app carries when none is given.
     explicit VaultView(const std::optional<FilePath>& file = {},
-                       VaultQuality qualityToUse = qualityForThisDevice());
+                       VaultQuality qualityToUse = qualityForThisDevice(),
+                       const BenchSettings& benchSettings = {});
 
     // False, with loadError() saying why, when the import failed.
     bool loadScene(ImportResult result, const std::string& name);
@@ -51,6 +56,10 @@ struct VaultView final : TouchNavigable<GPU::GPUView>
 
     std::string statusLine() const;
 
+    // Draws at this share of each side, upscaled; none picks it from the
+    // output's pixels.
+    void setFixedRenderScale(std::optional<float> scale);
+
     void update(Threads::FrameTime time) override;
     void render(GPU::Frame& frame) override;
 
@@ -73,7 +82,20 @@ private:
     void updateTitle();
     void setRayTracing(bool on);
     void focusOn(const SceneCamera& shown);
+    void applyBenchSettings(const BenchSettings& settings);
+    void updateScene(Threads::FrameTime time);
+    void renderScene(GPU::Frame& frame);
+    void enterFullScreen();
+    void chooseRenderScale(Graphics::Point pixelSize);
+    void cycleRenderScale();
+    std::string describeRenderScale() const;
+    BenchFrame drawnFrame(Graphics::Point pixelSize) const;
+    void reportDrawnFrame(const BenchFrame& drawn);
 
+    FrameBench bench;
+    bool wantsFullScreen = false;
+    std::optional<float> fixedRenderScale;
+    BenchFrame reportedFrame;
     std::string error;
     std::string shownTitle;
     bool wantsDepthOfField = true;

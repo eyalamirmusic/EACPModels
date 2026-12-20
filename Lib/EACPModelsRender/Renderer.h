@@ -19,6 +19,7 @@
 #include <EACPModelsBlocks/Grading/ColourGrading.h>
 #include <EACPModelsBlocks/Focus/DepthOfField.h>
 #include <EACPModelsBlocks/Temporal/TemporalAntialiasing.h>
+#include <EACPModelsBlocks/Temporal/TemporalUpscaling.h>
 #include <EACPModelsBlocks/Trace/TracedLighting.h>
 #include <EACPModelsBlocks/Volumetrics/LightShafts.h>
 #include <eacp/GPU/GPU.h>
@@ -111,6 +112,26 @@ struct RenderOptions
     // using it is best drawn with sampleCount 1. It needs frames drawn one
     // after another: a cut calls Renderer::resetTemporalHistory().
     Blocks::TemporalSettings temporalAntialiasing;
+
+    // The share of each output side the scene is drawn at (clamped by
+    // Blocks::clampRenderScale). Below 1 the G-buffer, tracing, scene and
+    // light shafts are drawn at the smaller input size through a jittered
+    // projection and rebuilt at the output's by the blocks' temporal
+    // upscaling (the platform's upscaler where there is one) in place of
+    // temporal antialiasing; depth of field, exposure, bloom and the
+    // tonemap then run at the output size.
+    float renderScale = 1.f;
+
+    // The upscaler's settings; upscaling.enabled turns it on at a render
+    // scale of 1 too, as antialiasing. Its colour format is the HDR
+    // target's, whatever is set here.
+    Blocks::UpscalingSettings upscaling;
+
+    bool upscales() const
+    {
+        return upscaling.enabled
+               || Blocks::clampRenderScale(renderScale) < Blocks::maximumRenderScale;
+    }
 
     // Draws the thin G-buffer prepass (Renderer::gBuffer()) even without
     // temporal antialiasing, which turns it on by itself.
@@ -285,6 +306,10 @@ struct Renderer
     // it is off.
     const Blocks::TemporalAntialiasing& temporalAntialiasing() const;
 
+    // The temporal upscaling the last render() ran; no result while
+    // RenderOptions::upscales() is false.
+    const Blocks::TemporalUpscaling& temporalUpscaling() const;
+
     // The auto-exposure the last render() measured; no result while it is off.
     const Blocks::AutoExposure& autoExposure() const;
 
@@ -409,7 +434,8 @@ private:
                      const RenderOptions& options,
                      const ModelDeformation& deformation,
                      int width,
-                     int height);
+                     int height,
+                     bool sampleableDepth);
 
     void rememberFrame(const GpuModel& model,
                        const SceneCamera& camera,
@@ -479,6 +505,7 @@ private:
     Vector<GBufferEntry> gBufferPipelines;
     Blocks::GBufferTargets gBufferTargets;
     Blocks::TemporalAntialiasing temporal;
+    Blocks::TemporalUpscaling upscaler;
     Blocks::AutoExposure exposureChain;
     PreviousFrame previousFrame;
 

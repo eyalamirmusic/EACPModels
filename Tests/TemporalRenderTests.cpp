@@ -7,6 +7,7 @@
 #include <eacp/GPU/Codegen/PackedScalars.h>
 #include <eacp/GPU/GPU.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <string>
@@ -47,8 +48,8 @@ struct TemporalView final : GPUView
 
     Image renderFrame()
     {
-        auto size = static_cast<float>(viewSize);
-        setBounds({0.f, 0.f, size, size});
+        auto side = static_cast<float>(size);
+        setBounds({0.f, 0.f, side, side});
         return renderToImage(1.f);
     }
 
@@ -66,6 +67,7 @@ struct TemporalView final : GPUView
     OrbitCamera camera;
     RenderOptions options;
     Renderer renderer;
+    int size = viewSize;
 };
 
 RenderOptions flatOptions()
@@ -439,4 +441,193 @@ auto tGradingOnScreen = test("Grading/theTonemapGradesAsTheReferenceDoes") = []
               expected.x,
               expected.y,
               expected.z));
+};
+
+namespace UpscalingRenderTests
+{
+namespace
+{
+enum class UpscalePath
+{
+    fallback,
+    native
+};
+
+// Forces eacp's fallback upscaler, or lifts it, while it lives.
+struct ForcedUpscalePath final
+{
+    explicit ForcedUpscalePath(UpscalePath path)
+        : wasForced(Device::shared().isUpscalerFallbackForced())
+    {
+        Device::shared().setUpscalerFallback(path == UpscalePath::fallback);
+    }
+
+    ~ForcedUpscalePath() { Device::shared().setUpscalerFallback(wasForced); }
+
+    bool wasForced;
+};
+
+bool canUpscale(UpscalePath path)
+{
+    return Device::shared().isValid()
+           && (path == UpscalePath::fallback
+               || Device::shared().supportsNativeUpscaling());
+}
+
+std::string nameOf(UpscalePath path)
+{
+    return path == UpscalePath::fallback ? "Fallback" : "Native";
+}
+
+RenderOptions atHalfScale(RenderOptions options)
+{
+    options.renderScale = 0.5f;
+    return options;
+}
+
+float meanBrightnessError(const Image& a, const Image& b)
+{
+    auto total = 0.f;
+
+    for (int y = 0; y < a.height(); ++y)
+        for (int x = 0; x < a.width(); ++x)
+            total += std::abs(brightnessOf(a.at(x, y)) - brightnessOf(b.at(x, y)));
+
+    return total / static_cast<float>(std::max(a.width() * a.height(), 1));
+}
+
+float bilinearBrightness(const Image& image, float x, float y)
+{
+    auto at = [&](int px, int py)
+    {
+        return brightnessOf(image.at(std::clamp(px, 0, image.width() - 1),
+                                     std::clamp(py, 0, image.height() - 1)));
+    };
+
+    auto left = static_cast<int>(std::floor(x));
+    auto top = static_cast<int>(std::floor(y));
+    auto fx = x - static_cast<float>(left);
+    auto fy = y - static_cast<float>(top);
+    auto upper = at(left, top) * (1.f - fx) + at(left + 1, top) * fx;
+    auto lower = at(left, top + 1) * (1.f - fx) + at(left + 1, top + 1) * fx;
+    return upper * (1.f - fy) + lower * fy;
+}
+
+// The mean error against reference of small stretched to its size bilinearly.
+float stretchedError(const Image& small, const Image& reference)
+{
+    auto scale =
+        static_cast<float>(small.width()) / static_cast<float>(reference.width());
+    auto total = 0.f;
+
+    for (int y = 0; y < reference.height(); ++y)
+        for (int x = 0; x < reference.width(); ++x)
+        {
+            auto sx = (static_cast<float>(x) + 0.5f) * scale - 0.5f;
+            auto sy = (static_cast<float>(y) + 0.5f) * scale - 0.5f;
+            total += std::abs(bilinearBrightness(small, sx, sy)
+                              - brightnessOf(reference.at(x, y)));
+        }
+
+    return total
+           / static_cast<float>(std::max(reference.width() * reference.height(), 1));
+}
+} // namespace
+} // namespace UpscalingRenderTests
+
+using namespace UpscalingRenderTests;
+
+auto tUpscalingConverges =
+    test("Upscaling/halfScaleConvergesToTheFullResolutionImage") = []
+{
+    auto model = quadModel(flatMaterial(), 0.3f);
+
+    for (auto path: {UpscalePath::fallback, UpscalePath::native})
+    {
+        if (!canUpscale(path))
+            continue;
+
+        auto forced = ForcedUpscalePath {path};
+        auto referenceView = TemporalView {model, withTemporal(flatOptions())};
+        auto reference = referenceView.renderFrames(24);
+        auto upscaledView = TemporalView {model, atHalfScale(flatOptions())};
+        auto upscaled = upscaledView.renderFrames(24);
+        auto halfView = TemporalView {model, flatOptions()};
+        halfView.size = viewSize / 2;
+        auto half = halfView.renderFrame();
+
+        check(reference.isValid() && upscaled.isValid() && half.isValid());
+        if (!reference.isValid() || !upscaled.isValid() || !half.isValid())
+            return;
+
+        saveForInspection(upscaled, "UpscaledHalfScale" + nameOf(path));
+
+        check(upscaled.width() == reference.width()
+                  && upscaled.height() == reference.height(),
+              "the upscaled image is the output's size");
+
+        const auto& upscaling = upscaledView.renderer.temporalUpscaling();
+        check(upscaling.getResult() != nullptr);
+        check(upscaling.getInputSize()
+              == Blocks::UpscaleSize {viewSize / 2, viewSize / 2});
+        check(upscaling.isNative() == (path == UpscalePath::native));
+        check(upscaledView.renderer.temporalAntialiasing().getResult() == nullptr,
+              "upscaling takes temporal antialiasing's place");
+
+        auto error = meanBrightnessError(upscaled, reference);
+        auto stretched = stretchedError(half, reference);
+        check(error < 0.01f && error < stretched,
+              eacp::Strings::format("{}: mean error {:.4f}, stretched {:.4f}",
+                                    nameOf(path),
+                                    error,
+                                    stretched));
+    }
+};
+
+auto tUpscalingEverything =
+    test("Upscaling/drawsWithTracingShaftsAndDepthOfField") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto material = flatMaterial();
+    material.unlit = false;
+
+    auto options = atHalfScale(flatOptions());
+    options.environmentIntensity = 1.f;
+    options.shadows.enabled = true;
+    options.rtReflections = true;
+    options.rtShadows = true;
+    options.rtAo = true;
+    options.lightShafts.enabled = true;
+    options.depthOfField.enabled = true;
+    options.bloom.enabled = true;
+
+    auto view = TemporalView {quadModel(material, 0.2f), options};
+    auto image = view.renderFrames(6);
+
+    check(image.isValid());
+    if (!image.isValid())
+        return;
+
+    saveForInspection(image, "UpscaledEverythingOn");
+
+    check(image.width() == viewSize);
+    check(view.renderer.temporalUpscaling().getResult() != nullptr);
+    check(view.renderer.depthOfField().getResult() != nullptr);
+
+    const auto* motion = view.renderer.gBuffer().getMotion();
+    check(motion != nullptr && motion->width() == viewSize / 2,
+          "the G-buffer is drawn at the input size");
+
+    auto centre = brightnessOf(centreOf(image));
+    check(std::isfinite(centre) && centre > 0.02f,
+          eacp::Strings::format("centre brightness {:.3f}", centre));
+
+    view.options = withTemporal(view.options);
+    view.options.renderScale = 1.f;
+    view.renderFrames(2);
+    check(view.renderer.temporalUpscaling().getResult() == nullptr,
+          "full scale drops the upscaler");
+    check(view.renderer.temporalAntialiasing().getResult() != nullptr);
 };

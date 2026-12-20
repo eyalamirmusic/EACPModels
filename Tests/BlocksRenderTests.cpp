@@ -3,9 +3,14 @@
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/Format.h>
+#include <eacp/Core/Utils/Logging.h>
+#include <eacp/GPU/Codegen/PackedScalars.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <functional>
+#include <numbers>
 #include <string_view>
 
 using namespace nano;
@@ -926,4 +931,384 @@ auto tBloomDisabled = test("BlocksBloom/disabledDrawsNothing") = []
     check(image.isValid());
     check(!view.bloom.hasResult());
     check(view.bloom.getNumLevels() == 0, "no targets kept while off");
+};
+
+namespace BlocksUpscalingTests
+{
+namespace
+{
+constexpr auto inputSide = 64;
+constexpr auto outputSide = 128;
+constexpr auto convergenceFrames = 16;
+
+struct Rgb final
+{
+    float r = 0.f;
+    float g = 0.f;
+    float b = 0.f;
+};
+
+using Pattern = std::function<Rgb(float u, float v)>;
+
+Pattern constantPattern(const Rgb& value)
+{
+    return [value](float, float) { return value; };
+}
+
+Rgb smoothPattern(float u, float v)
+{
+    constexpr auto turn = 2.f * std::numbers::pi_v<float>;
+
+    return {0.5f + 0.4f * std::sin(turn * 6.f * u) * std::cos(turn * 5.f * v),
+            0.5f + 0.4f * std::cos(turn * 7.f * u + 1.f),
+            0.5f + 0.4f * std::sin(turn * (4.f * u + 6.f * v))};
+}
+
+Pattern movedPattern(float shiftU)
+{
+    return [shiftU](float u, float v) { return smoothPattern(u - shiftU, v); };
+}
+
+float absDifference(const Rgb& a, const Rgb& b)
+{
+    return (std::abs(a.r - b.r) + std::abs(a.g - b.g) + std::abs(a.b - b.b)) / 3.f;
+}
+
+float meanError(const Vector<Rgb>& image, const Pattern& pattern, int border)
+{
+    auto sum = 0.f;
+    auto count = 0;
+
+    for (int y = border; y < outputSide - border; ++y)
+        for (int x = border; x < outputSide - border; ++x)
+        {
+            auto u = (static_cast<float>(x) + 0.5f) / outputSide;
+            auto v = (static_cast<float>(y) + 0.5f) / outputSide;
+            sum += absDifference(image[y * outputSide + x], pattern(u, v));
+            ++count;
+        }
+
+    return sum / static_cast<float>(count);
+}
+
+float largestError(const Vector<Rgb>& image, const Rgb& expected)
+{
+    auto largest = 0.f;
+
+    for (auto& pixel: image)
+        largest = std::max(largest, absDifference(pixel, expected));
+
+    return largest;
+}
+
+enum class Path
+{
+    fallback,
+    native
+};
+
+// Forces eacp's fallback, or lifts it, for upscalers made while it lives.
+struct ChosenPath final
+{
+    explicit ChosenPath(Path path)
+        : wasForced(Device::shared().isUpscalerFallbackForced())
+    {
+        Device::shared().setUpscalerFallback(path == Path::fallback);
+    }
+
+    ~ChosenPath() { Device::shared().setUpscalerFallback(wasForced); }
+
+    bool wasForced;
+};
+
+bool canRun(Path path)
+{
+    return Device::shared().isValid()
+           && (path == Path::fallback || Device::shared().supportsNativeUpscaling());
+}
+
+struct FrameView final : GPU::GPUView
+{
+    void render(GPU::Frame& frame) override { draw(frame); }
+
+    std::function<void(GPU::Frame&)> draw = [](GPU::Frame&) {};
+};
+
+GPU::Texture makeInput(GPU::TextureFormat format)
+{
+    auto descriptor = GPU::TextureDescriptor {};
+    descriptor.width = inputSide;
+    descriptor.height = inputSide;
+    descriptor.format = format;
+    auto zeros = Vector<float> {};
+    zeros.resize(inputSide * inputSide * 4);
+    return Device::shared().makeTexture(descriptor, zeros.data());
+}
+
+GPU::Texture makeDepthTarget()
+{
+    auto descriptor = GPU::TextureDescriptor {};
+    descriptor.width = inputSide;
+    descriptor.height = inputSide;
+    descriptor.format = GPU::TextureFormat::RGBA8Unorm;
+    descriptor.renderTarget = true;
+    descriptor.sampleableDepth = true;
+    return Device::shared().makeTexture(descriptor, nullptr);
+}
+
+// The block fed frames as a game would: the jitter from beginFrame, a
+// G-buffer-style motion target (getMotionInUv's convention), a kept depth.
+struct Harness final
+{
+    explicit Harness(Path pathToUse)
+        : path(pathToUse)
+    {
+        settings.enabled = true;
+        settings.colourFormat = GPU::TextureFormat::RGBA32Float;
+        view.setBounds({0.f, 0.f, 4.f, 4.f});
+    }
+
+    bool isValid() const
+    {
+        return colour.isValid() && motion.isValid() && depth.isValid();
+    }
+
+    // gBufferMotion: every pixel's motion as a G-buffer holds it, in uv from
+    // last frame's position to this one's.
+    bool step(const Pattern& pattern, Vec2 gBufferMotion = {})
+    {
+        auto jitter = upscaling.beginFrame(
+            {inputSide, inputSide}, {outputSide, outputSide}, settings);
+        fillColour(pattern, jitter);
+        fillMotion(gBufferMotion);
+
+        auto upscaled = false;
+        view.draw = [&](GPU::Frame& frame)
+        {
+            auto keepDepth = GPU::RenderPassDescriptor {};
+            keepDepth.depthAction = GPU::DepthAction::Keep;
+            {
+                auto pass = frame.beginPass(depth, keepDepth);
+            }
+
+            upscaled = upscaling.upscale(frame, colour, depth, motion);
+        };
+
+        view.renderToImage(1.f);
+        return upscaled;
+    }
+
+    bool steps(int count, const Pattern& pattern)
+    {
+        auto all = true;
+
+        for (int i = 0; i < count; ++i)
+            all = step(pattern) && all;
+
+        return all;
+    }
+
+    Vector<Rgb> readOutput() const
+    {
+        auto image = Vector<Rgb> {};
+        auto* result = upscaling.getResult();
+
+        if (result == nullptr)
+            return image;
+
+        auto halves = Vector<std::uint16_t> {};
+        halves.resize(outputSide * outputSide * 4);
+        result->read(halves.data());
+
+        for (int i = 0; i < outputSide * outputSide; ++i)
+            image.add({GPU::halfToFloat(halves[i * 4]),
+                       GPU::halfToFloat(halves[i * 4 + 1]),
+                       GPU::halfToFloat(halves[i * 4 + 2])});
+
+        return image;
+    }
+
+    ChosenPath path;
+    Blocks::UpscalingSettings settings;
+    Blocks::TemporalUpscaling upscaling;
+    GPU::Texture colour = makeInput(GPU::TextureFormat::RGBA32Float);
+    GPU::Texture motion = makeInput(GPU::TextureFormat::RGBA32Float);
+    GPU::Texture depth = makeDepthTarget();
+    FrameView view;
+
+private:
+    void fillColour(const Pattern& pattern, Vec2 jitter)
+    {
+        auto texels = Vector<float> {};
+
+        for (int y = 0; y < inputSide; ++y)
+            for (int x = 0; x < inputSide; ++x)
+            {
+                auto u = (static_cast<float>(x) + 0.5f - jitter.x) / inputSide;
+                auto v = (static_cast<float>(y) + 0.5f - jitter.y) / inputSide;
+                auto value = pattern(u, v);
+                texels.add(value.r);
+                texels.add(value.g);
+                texels.add(value.b);
+                texels.add(1.f);
+            }
+
+        colour.update(texels.data());
+    }
+
+    void fillMotion(Vec2 gBufferMotion)
+    {
+        auto texels = Vector<float> {};
+
+        for (int i = 0; i < inputSide * inputSide; ++i)
+        {
+            texels.add(gBufferMotion.x);
+            texels.add(gBufferMotion.y);
+            texels.add(1.f);
+            texels.add(1.f);
+        }
+
+        motion.update(texels.data());
+    }
+};
+
+void saveOutput(const Vector<Rgb>& output, std::string_view name)
+{
+    auto image = Image {outputSide, outputSide};
+
+    for (int y = 0; y < outputSide; ++y)
+        for (int x = 0; x < outputSide; ++x)
+        {
+            auto& pixel = output[y * outputSide + x];
+            image.set(x, y, Color {pixel.r, pixel.g, pixel.b, 1.f});
+        }
+
+    saveForInspection(image, name);
+}
+
+void keepsAConstant(Path path)
+{
+    if (!canRun(path))
+        return;
+
+    auto harness = Harness {path};
+    check(harness.isValid());
+
+    auto value = Rgb {0.2f, 0.5f, 0.8f};
+    auto pattern = constantPattern(value);
+    auto tolerance = path == Path::fallback ? 0.005f : 0.02f;
+
+    check(harness.step(pattern));
+    check(harness.upscaling.isNative() == (path == Path::native));
+    auto first = harness.readOutput();
+    check(first.size() == outputSide * outputSide, "the output's size");
+    check(largestError(first, value) < tolerance);
+
+    check(harness.steps(7, pattern));
+    check(largestError(harness.readOutput(), value) < tolerance);
+}
+
+void convergesOnAStaticPattern(Path path, std::string_view goldenName)
+{
+    if (!canRun(path))
+        return;
+
+    auto harness = Harness {path};
+    check(harness.isValid());
+
+    auto pattern = Pattern {smoothPattern};
+    check(harness.step(pattern));
+    auto firstError = meanError(harness.readOutput(), pattern, 2);
+
+    check(harness.steps(convergenceFrames - 1, pattern));
+    auto converged = harness.readOutput();
+    auto convergedError = meanError(converged, pattern, 2);
+    saveOutput(converged, goldenName);
+
+    eacp::LOG("Blocks upscaling, static: first ",
+              firstError,
+              ", converged ",
+              convergedError);
+    check(convergedError < 0.75f * firstError);
+}
+
+// The G-buffer's motion is turned round for eacp: following it tracks a
+// moving pattern far better than ignoring it or reading it backwards.
+void followsTheGBuffersMotion(Path path)
+{
+    if (!canRun(path))
+        return;
+
+    auto pixel = 1.f / static_cast<float>(inputSide);
+
+    auto run = [&](Vec2 gBufferMotion)
+    {
+        auto harness = Harness {path};
+        check(harness.isValid());
+
+        for (int frame = 0; frame < convergenceFrames; ++frame)
+            harness.step(movedPattern(static_cast<float>(frame) * pixel),
+                         gBufferMotion);
+
+        auto last = movedPattern(static_cast<float>(convergenceFrames - 1) * pixel);
+        return meanError(harness.readOutput(), last, 4);
+    };
+
+    auto followed = run({pixel, 0.f});
+    auto reversed = run({-pixel, 0.f});
+    auto ignored = run({});
+
+    eacp::LOG("Blocks upscaling, moving: followed ",
+              followed,
+              ", reversed ",
+              reversed,
+              ", ignored ",
+              ignored);
+    check(followed < 0.5f * ignored);
+    check(followed < 0.75f * reversed);
+}
+} // namespace
+} // namespace BlocksUpscalingTests
+
+using namespace BlocksUpscalingTests;
+
+auto tUpscaleFallbackConstant =
+    test("BlocksUpscaling/fallbackKeepsAConstantAtTheOutputSize") = []
+{ keepsAConstant(Path::fallback); };
+
+auto tUpscaleNativeConstant =
+    test("BlocksUpscaling/nativeKeepsAConstantAtTheOutputSize") = []
+{ keepsAConstant(Path::native); };
+
+auto tUpscaleFallbackConverges =
+    test("BlocksUpscaling/fallbackConvergesOnAStaticPattern") = []
+{ convergesOnAStaticPattern(Path::fallback, "UpscaleFallback"); };
+
+auto tUpscaleNativeConverges =
+    test("BlocksUpscaling/nativeConvergesOnAStaticPattern") = []
+{ convergesOnAStaticPattern(Path::native, "UpscaleNative"); };
+
+auto tUpscaleFallbackMotion = test("BlocksUpscaling/fallbackFollowsTheMotion") = []
+{ followsTheGBuffersMotion(Path::fallback); };
+
+auto tUpscaleNativeMotion = test("BlocksUpscaling/nativeFollowsTheMotion") = []
+{ followsTheGBuffersMotion(Path::native); };
+
+auto tUpscaleMissingDepth =
+    test("BlocksUpscaling/aDepthThatCannotBeSampledIsRefused") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto descriptor = GPU::TextureDescriptor {};
+    descriptor.width = inputSide;
+    descriptor.height = inputSide;
+    descriptor.format = GPU::TextureFormat::RGBA8Unorm;
+    descriptor.renderTarget = true;
+    descriptor.depth = true;
+
+    auto harness = Harness {Path::fallback};
+    harness.depth = Device::shared().makeTexture(descriptor, nullptr);
+    check(!harness.step(constantPattern({0.5f, 0.5f, 0.5f})));
+    check(harness.upscaling.getResult() == nullptr);
 };
