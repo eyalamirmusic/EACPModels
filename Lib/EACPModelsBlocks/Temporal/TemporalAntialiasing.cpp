@@ -214,18 +214,18 @@ bool TemporalAntialiasing::sharpen(GPU::Frame& frame,
     if (!sharpened->isValid())
         return false;
 
-    auto& program = *sharpenProgram;
-    program.image = resolved;
-    program.texelSize = Vec4 {1.f / static_cast<float>(width),
+    auto& sharpen = *sharpenProgram;
+    sharpen.image = resolved;
+    sharpen.texelSize = Vec4 {1.f / static_cast<float>(width),
                               1.f / static_cast<float>(height),
                               static_cast<float>(width),
                               static_cast<float>(height)};
-    program.parameters = Vec4 {std::clamp(sharpness, 0.f, 1.f), 0.f, 0.f, 0.f};
+    sharpen.parameters = Vec4 {std::clamp(sharpness, 0.f, 1.f), 0.f, 0.f, 0.f};
 
     auto descriptor = GPU::RenderPassDescriptor {};
     descriptor.label = "Temporal sharpen";
     auto pass = frame.beginPass(*sharpened, descriptor);
-    pass.draw(program);
+    pass.draw(sharpen);
     return true;
 }
 } // namespace EACPModels::Blocks
