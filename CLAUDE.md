@@ -117,11 +117,10 @@ which fetch eacp themselves share one copy.
   renderer share them. Receiver sources join the shader tool's `SOURCES`.
   `EACPModelsBlocksTests` (`Tests/BlocksTests.cpp`, CPU;
   `Tests/BlocksRenderTests.cpp`, GPU, skipped without a device) writes PNGs
-  to `<build>/Tests/GoldenOutput/Blocks/`, and `BlocksScene --check` renders
-  headlessly, failing unless the blocks' programs and its own loaded
-  precompiled (every listed variant) where the build has that target's
-  `<target>-shaders` tool (`EACP_MODELS_BLOCKS_PRECOMPILED`,
-  `BLOCKS_SCENE_PRECOMPILED`).
+  to `<build>/Tests/GoldenOutput/Blocks/`; where the build has
+  `eacp-models-blocks-shaders` (`EACP_MODELS_BLOCKS_PRECOMPILED`) it also
+  checks the blocks' programs load precompiled. Tests cover the libraries
+  only; the apps are demos and are not tested.
 - `eacp-models-render` links `eacp-models-blocks` and builds on it
   (the blocks are added first, and are built whether or not
   `EACP_MODELS_BUILD_RENDER` is on): its instance buffers hold

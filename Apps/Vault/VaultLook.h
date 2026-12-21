@@ -5,28 +5,16 @@
 
 #include <eacp/GPU/GPU.h>
 
-#include <string_view>
-
 namespace VaultDemo
 {
 using namespace eacp;
 using namespace EACPModels;
 using namespace EACPModels::Render;
 
-// How much the vault asks of the device. Full is the desktop's; Reduced is
-// the web's, a phone's and a software rasterizer's: the same scene, lights
+// How much the vault asks of the device: at Reduced, the same scene, lights
 // and materials, with smaller shadow maps, a shorter bloom chain and no
 // per-sample shading.
-enum class VaultQuality
-{
-    Full,
-    Reduced
-};
-
-std::string_view qualityName(VaultQuality quality);
-
-// The tier for this platform and GPU::Device::shared().
-VaultQuality qualityForThisDevice();
+using VaultQuality = DeviceQuality;
 
 // Everything the renderer has that the vault uses, for the tier: temporal
 // antialiasing, auto-exposure with an exposure compensation and colour

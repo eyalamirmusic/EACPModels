@@ -1,7 +1,6 @@
 eacp_add_app(Vault
         Main.cpp
         FrameBench.cpp
-        HeadlessCheck.cpp
         VaultExhibits.cpp
         VaultLook.cpp
         VaultView.cpp
@@ -23,16 +22,6 @@ blender_export_assets(Vault
         OUTPUT_DIR "${EACP_MODELS_ASSET_DIRECTORY}"
         ENCODERS basisu
         EMBED)
-
-# --check fails unless every program it draws with, and the trace kernels,
-# loaded precompiled, for each shader set this build compiles ahead of time.
-if (TARGET eacp-models-render-shaders)
-    target_compile_definitions(Vault PRIVATE EACP_MODELS_RENDER_PRECOMPILED=1)
-endif ()
-
-if (TARGET eacp-models-blocks-shaders)
-    target_compile_definitions(Vault PRIVATE EACP_MODELS_BLOCKS_PRECOMPILED=1)
-endif ()
 
 eacp_set_gui_subsystem(Vault)
 set_default_target_setting(Vault)

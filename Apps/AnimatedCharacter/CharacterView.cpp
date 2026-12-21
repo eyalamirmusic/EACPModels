@@ -139,18 +139,6 @@ void CharacterView::crossfadeToClip(int clip)
     updateTitle();
 }
 
-void CharacterView::showPoseAt(int clip, float seconds)
-{
-    if (clip >= 0 && clip < clipCount())
-    {
-        player().play(clip);
-        player().pause();
-        player().setTime(seconds);
-    }
-
-    character.refreshPose();
-}
-
 void CharacterView::frameCamera()
 {
     camera.frame(character.framingBounds());

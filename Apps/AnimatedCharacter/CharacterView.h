@@ -34,7 +34,6 @@ struct CharacterView final : TouchNavigable<GPU::GPUView>
 
     void playClip(int clip);
     void crossfadeToClip(int clip);
-    void showPoseAt(int clip, float seconds);
     void frameCamera();
 
     const Model& model() const;

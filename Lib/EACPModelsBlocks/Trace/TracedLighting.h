@@ -113,7 +113,8 @@ public:
     const TraceDenoiser& shadowDenoiser() const;
     const TraceDenoiser& occlusionDenoiser() const;
 
-    // Forgets the denoisers' histories, for a cut.
+    // Forgets the denoisers' histories and restarts the rays' noise sequence,
+    // for a cut, so the frames after one repeat as the jitter's do.
     void resetHistory();
 
     int frameIndex() const { return frameCount; }

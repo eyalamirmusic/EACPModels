@@ -104,4 +104,8 @@ private:
     Vector<std::pair<std::string, TimingSeries>> passes;
     Vector<double> startupRenders;
 };
+
+// Prints the time importing the vault takes and the time a frame of the
+// fly-through takes, read back.
+int runBenchmark(const std::optional<FilePath>& file);
 } // namespace VaultDemo

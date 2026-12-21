@@ -1,6 +1,5 @@
 eacp_add_app(LitScene
         Main.cpp
-        HeadlessCheck.cpp
         LitSceneView.cpp
         BUNDLE_ID com.eacpmodels.litscene
         DISPLAY_NAME "Lit Scene"

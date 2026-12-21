@@ -34,8 +34,6 @@ struct LitSceneView final : TouchNavigable<GPU::GPUView>
     void openFilePicker();
 
     bool hasFlyThrough() const;
-    float flyThroughDuration() const;
-    void showFlyThroughAt(float seconds);
 
     // What the view draws with: the file's camera while flying through, the
     // orbit camera otherwise.

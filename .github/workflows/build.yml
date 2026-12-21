@@ -3,8 +3,8 @@ name: Build
 # Mirrors eacp's .github/workflows/build.yml (same lanes, runners, actions,
 # ccache and unity build setup), adapted to this repository: eacp is fetched
 # by CPM from its develop branch, the WebView module is off (CMake/Findeacp.cmake),
-# and the suites are EACPModelsTests, EACPModelsRenderTests,
-# EACPModelsBlocksTests and the demos' headless --check entries.
+# and the suites are EACPModelsTests, EACPModelsRenderTests and
+# EACPModelsBlocksTests. The demos are built, not tested.
 
 on:
   push:
@@ -43,9 +43,7 @@ jobs:
             cache-key: linux-clang
             cmake-flags: '-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++'
           # The one Linux lane with a Vulkan device: Mesa's lavapipe. The two
-          # lanes above have no ICD, so the render suite self-skips there and
-          # the demos' --check entries, which fail without a device, are left
-          # out of their test step.
+          # lanes above have no ICD, so the render suite self-skips there.
           - name: Linux Clang Vulkan
             os: ubuntu-latest
             cache-key: linux-clang
@@ -241,14 +239,10 @@ jobs:
           Get-ItemProperty -Path $key | Format-List DumpFolder, DumpType, DumpCount
 
       # Every ctest step gives a test without a TIMEOUT of its own 300 s, so a
-      # hung suite fails the lane in minutes. The Linux lanes without a device
-      # leave out the demos' --check entries, which fail rather than skip
-      # without one. Viewer.liveLinkBlender skips (77) on every lane: no
-      # runner has Blender.
+      # hung suite fails the lane in minutes.
       - name: Test
         run: >
           ctest --test-dir build --output-on-failure -j 4 --timeout 300
-          ${{ runner.os == 'Linux' && !matrix.vulkan && '-E "^(Viewer|MaterialShowcase|AnimatedCharacter|LitScene|BlocksScene|ClockworkWorkshop|Vault)\."' || '' }}
 
       # -DEACP_MODELS_BUILD_RENDER=OFF, as a game drawing with the blocks
       # alone configures it: everything that links the PBR renderer must stand
@@ -541,10 +535,10 @@ jobs:
 
   # The web target: Emscripten's wasm32. EACPModelsTests runs under node,
   # one ctest entry per group; the render suite stands down there (node has no
-  # WebGPU device). The demos' <app>Headless smokes, the Viewer<sample>
-  # entries and the WebGolden.<scene> comparisons run in headless Chrome on
-  # its SwiftShader WebGPU adapter. Debug, as eacp's web lane: an optimised
-  # web build prints none of Emscripten's ASSERTIONS the app entries fail on.
+  # WebGPU device). The WebGolden.<scene> comparisons and the trace kernels'
+  # pages run in headless Chrome on its SwiftShader WebGPU adapter. Debug, as
+  # eacp's web lane: an optimised web build prints none of Emscripten's
+  # ASSERTIONS the page entries fail on.
   build-web:
     name: Web Emscripten
     runs-on: ubuntu-latest

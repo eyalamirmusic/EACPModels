@@ -4,6 +4,7 @@
 #include "Analysis/ImageAnalysis.h"
 #include "Analysis/ImageComparison.h"
 #include "Deformation.h"
+#include "DeviceQuality.h"
 #include "Environment/EnvironmentLighting.h"
 #include "Environment/ShIrradiance.h"
 #include "Environment/SkyRenderer.h"
