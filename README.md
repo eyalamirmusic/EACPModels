@@ -545,8 +545,8 @@ a small example of all three.
 
 Each app opens models given on the command line, picked with `O` or dropped
 on its window. Drag to orbit, shift-drag or right-drag to pan, scroll or pinch
-to zoom, `R` to frame the model. Each has a `--check` mode that renders known
-frames headlessly and verifies them, with no window.
+to zoom, `R` to frame the model. The apps are demos only: the test suites
+cover the libraries, not the apps.
 
 - **Viewer**: any `.glb`, `.gltf`, `.obj` or `.blend`, with an `.hdr`
   environment. Every model it opens reloads when the file changes, and
@@ -599,15 +599,7 @@ frames headlessly and verifies them, with no window.
   `Space` pause, `F` the
   fly-through or an orbit camera (`FlyThroughCamera`, which LitScene
   shares), `S` shadows, `G` bloom, `A` temporal antialiasing, `T` ray
-  tracing, `=`/`-` exposure. Its `--check` renders
-  four frames spread over the camera's path, each settled over three
-  frames when ray traced (two with only temporal antialiasing), with and
-  without bloom, and
-  fails on a load error, a black or blown-out frame, a frame that was not
-  ray traced where tracing is on, a still scene, a
-  seam, or bloom that darkens any pixel, hazes the frame or its dark
-  regions, or haloes the brightest pixels in fewer than half the frames.
-  `--bench` prints the time an off-screen frame takes, read back.
+  tracing, `=`/`-` exposure. `--bench` prints the time an off-screen frame takes, read back.
 - **Vault**: the flagship, a 36 s cinematic loop through a collector's
   vault at night, `Assets/Vault.glb`, which `Assets/src/Vault.py`
   generates and the app embeds on every platform. Five exhibits each show
@@ -644,25 +636,12 @@ frames headlessly and verifies them, with no window.
   the fly-through), `1`–`6` an exhibit close up, `R` the whole vault, `S`
   shadows, `G` bloom, `A` temporal antialiasing, `E` auto-exposure, `C`
   colour grading, `T` ray tracing, `H` the haze, `D` depth of field,
-  `=`/`-` exposure. Its `--check` renders six frames spread over the
-  camera's path, each settled over three frames as the app draws them, and
-  fails on a load error, a missing light or layered material, an image
-  that is not block-compressed, a black, blown-out or unchanging frame, a
-  frame that was not ray traced, hazed and focused, or any program (the
-  renderer's pipelines, the blocks' temporal, exposure, bloom, light-shaft
-  and depth-of-field passes, and the trace kernels) that compiled from
-  source where the build precompiles its shader set. `--bench` prints
+  `=`/`-` exposure. `--bench` prints
   the time importing the vault and an off-screen frame take.
-  `EACPModelsRenderTests` holds a golden image of each exhibit close up
-  (`VaultGolden.*`, one ctest entry each), ray traced.
 - **BlocksScene**: a scene built from `eacp-models-blocks` rather than
   opened from a file: instanced cubes and spheres on a ground, shadowed,
   hazed and under a gradient sky, with the camera turning round it.
-  `--cascades` shadows the whole field with cascaded shadows. Its `--check`
-  renders both kinds and also fails unless every program it drew with (the
-  blocks' casters and sky, and its own surface) loaded precompiled, with
-  every variant its shader set lists, wherever the build precompiles
-  shaders.
+  `--cascades` shadows the whole field with cascaded shadows.
 
 The apps also build for the web (Emscripten and WebGPU), where files come in
 through the browser's chooser and drops on the canvas, and for iOS and
