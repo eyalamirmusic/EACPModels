@@ -23,7 +23,8 @@ ImportResult importWorkshop();
 // clip loops: everything in it moves on that clip, and the candles flicker.
 // Space pauses, F switches between the fly-through and an orbit camera (a
 // drag also switches to orbiting), R reframes the orbit camera, S turns
-// shadows on and off, G bloom, = and - change exposure.
+// shadows on and off, G bloom, A temporal antialiasing, T ray-traced
+// reflections, shadows and occlusion, = and - change exposure.
 struct WorkshopView final : TouchNavigable<GPU::GPUView>
 {
     // Opens file, or the workshop the app carries when none is given.
@@ -46,6 +47,11 @@ struct WorkshopView final : TouchNavigable<GPU::GPUView>
     SceneCamera currentCamera() const;
 
     std::string statusLine() const;
+
+    // Starts temporal antialiasing's and the traced lighting's history
+    // afresh, as after a jump in time or a camera switch.
+    void cut();
+    void setRayTracing(bool on);
 
     void update(Threads::FrameTime time) override;
     void render(GPU::Frame& frame) override;

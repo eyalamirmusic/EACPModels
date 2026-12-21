@@ -589,12 +589,18 @@ frames headlessly and verifies them, with no window.
   (`makeNightEnvironment`). Bloom is on (`RenderOptions::bloom`, added above
   a threshold of 8), so the candle flames, the lamp bulb and the orrery's
   sun, whose emission is strong enough to carry it, glow warmly while the
-  lamp-lit desk and the dark corners stay clean. `Space` pause, `F` the
+  lamp-lit desk and the dark corners stay clean. Ray-traced reflections
+  (the brass and the glass), shadows and ambient
+  occlusion reaching 0.35 m are on, denoised by temporal antialiasing, at
+  the tier `qualityForThisDevice` picks (`enableRayTracedLighting`).
+  `Space` pause, `F` the
   fly-through or an orbit camera (`FlyThroughCamera`, which LitScene
-  shares), `S` shadows, `G` bloom, `A` temporal antialiasing, `=`/`-`
-  exposure. Its `--check` renders
-  four frames spread over the camera's path, with and without bloom, and
-  fails on a load error, a black or blown-out frame, a still scene, a
+  shares), `S` shadows, `G` bloom, `A` temporal antialiasing, `T` ray
+  tracing, `=`/`-` exposure. Its `--check` renders
+  four frames spread over the camera's path, each settled over three
+  frames, with and without bloom, and
+  fails on a load error, a black or blown-out frame, a frame that was not
+  ray traced, a still scene, a
   seam, or bloom that darkens any pixel, hazes the frame or its dark
   regions, or haloes the brightest pixels in fewer than half the frames.
   `--bench` prints the time an off-screen frame takes, read back.
@@ -625,7 +631,8 @@ frames headlessly and verifies them, with no window.
   occlusion, light shafts in a faint haze under the sculpture's spot, and a
   gentle depth of field (50 mm at f/4) that the fly-through focuses on the
   exhibit in the middle of the picture, pulling focus as the camera turns;
-  the orbit camera keeps everything sharp. `VaultLook.h` picks a quality
+  the orbit camera keeps everything sharp. The renderer's
+  `qualityForThisDevice` (`DeviceQuality.h`) picks a quality
   tier per platform (full on desktops; reduced, with smaller shadow maps,
   a shorter bloom chain and the `Reduced` ray tracing tier, on the web,
   phones and software rasterizers). `Space` pause, `F` the fly-through or

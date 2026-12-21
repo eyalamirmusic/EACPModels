@@ -59,21 +59,10 @@ float candleFlicker(float loopFraction, int candle)
     return amount;
 }
 
-// A CPU rasterizer: SwiftShader (headless Chrome's WebGPU, and Vulkan's),
-// Mesa's llvmpipe / lavapipe and D3D12's WARP. Shading every sample of the
-// workshop's 4x target there quadruples the cost of its many lights and
-// shadow lookups, so a first frame takes tens of seconds.
-bool isSoftwareRasterizer(const GPU::Device& device)
-{
-    auto name = Strings::toLower(device.name());
-
-    for (auto software:
-         {"swiftshader", "llvmpipe", "lavapipe", "basic render driver"})
-        if (Strings::contains(name, software))
-            return true;
-
-    return false;
-}
+// Ray-traced occlusion reaching about a hand's span: the gaps between gears,
+// under the desk's clutter and into the room's corners, without the 7 m room
+// greying itself over.
+constexpr auto workshopAoRadius = 0.35f;
 
 Vec3 towardsMoon(const Vector<PunctualLight>& lights)
 {
@@ -97,12 +86,14 @@ WorkshopView::WorkshopView(const std::optional<FilePath>& file)
     setGrabsFocusOnMouseDown(true);
 
     options.shadows.enabled = true;
-    options.sampleShading = !isSoftwareRasterizer(GPU::Device::shared());
+    options.sampleCount = 1;
     options.exposure = workshopExposure;
     options.tonemapper = workshopTonemapper;
     options.showSky = true;
     options.environmentIntensity = workshopEnvironmentIntensity;
     options.bloom = workshopBloom();
+    options.temporalAntialiasing.enabled = true;
+    enableRayTracedLighting(options, qualityForThisDevice(), workshopAoRadius);
 
     auto loaded = file ? loadScene(importModel(*file), file->fileName())
                        : loadScene(importWorkshop(), "Workshop.glb");
@@ -206,7 +197,18 @@ void WorkshopView::showLoopAt(float seconds)
     player.pause();
     workshop.refreshPose();
     flickerCandles();
+    cut();
     repaint();
+}
+
+void WorkshopView::cut()
+{
+    renderer.resetTemporalHistory();
+}
+
+void WorkshopView::setRayTracing(bool on)
+{
+    setRayTracedLighting(options, on);
 }
 
 void WorkshopView::flickerCandles()
@@ -235,8 +237,9 @@ std::string WorkshopView::statusLine() const
 {
     auto cameraName = camera.isFollowing() ? "fly-through" : "orbit";
     auto playing = workshop.hasAnimations() && workshop.getPlayer().isPlaying();
-    return Strings::format("Clockwork Workshop - {} camera - {:.1f} / {:.0f} s{}",
+    return Strings::format("Clockwork Workshop - {} camera{} - {:.1f} / {:.0f} s{}",
                            cameraName,
+                           options.anyRayTracing() ? " - ray traced" : "",
                            loopTime(),
                            loopDuration(),
                            playing ? "" : " (paused)");
@@ -257,6 +260,9 @@ void WorkshopView::updateTitle()
 
 void WorkshopView::useOrbitCamera()
 {
+    if (camera.isFollowing())
+        cut();
+
     camera.takeOver(workshop.getModel(), workshop.nodeWorlds());
 }
 
@@ -285,6 +291,7 @@ void WorkshopView::mouseDown(const Graphics::MouseEvent& event)
     {
         camera.stopFollowing();
         camera.orbit.frame(workshop.getGpuModel().bounds);
+        cut();
         repaint();
     }
 }
@@ -321,12 +328,18 @@ void WorkshopView::keyDown(const Graphics::KeyEvent& event)
     if (event.keyCode == Space && workshop.hasAnimations())
         workshop.getPlayer().togglePlaying();
     else if (event.keyCode == F)
+    {
         camera.toggle(workshop.getModel(), workshop.nodeWorlds());
+        cut();
+    }
     else if (event.keyCode == R)
     {
         camera.stopFollowing();
         camera.orbit.frame(workshop.getGpuModel().bounds);
+        cut();
     }
+    else if (event.keyCode == T)
+        setRayTracing(!options.anyRayTracing());
     else if (event.keyCode == S)
         options.shadows.enabled = !options.shadows.enabled;
     else if (event.keyCode == G)

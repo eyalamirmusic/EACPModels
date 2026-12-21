@@ -18,6 +18,7 @@ constexpr auto skippedExitCode = 77;
 constexpr auto checkWidth = 480;
 constexpr auto checkHeight = 270;
 constexpr auto checkpoints = 4;
+constexpr auto settleFrames = 3;
 constexpr auto changeTolerance = 0.06f;
 constexpr auto darkenThreshold = 0.03f;
 constexpr auto blownOutBrightness = 0.97f;
@@ -245,6 +246,25 @@ BloomEffect measureBloom(const Graphics::Image& without, const Graphics::Image& 
     effect.meanRise = static_cast<float>(total) / count;
     return effect;
 }
+
+// The frame as the app shows it: the history started afresh, then drawn
+// until temporal antialiasing and the traced lighting's denoisers settle.
+Graphics::Image settledFrame(WorkshopView& view)
+{
+    view.cut();
+    auto image = Graphics::Image {};
+
+    for (int frame = 0; frame < settleFrames; ++frame)
+        image = view.renderToImage(1.f);
+
+    return image;
+}
+
+Graphics::Image settledFrame(WorkshopView& view, float time)
+{
+    view.showLoopAt(time);
+    return settledFrame(view);
+}
 } // namespace
 
 int runCheck(const std::optional<FilePath>& file,
@@ -335,8 +355,7 @@ int runCheck(const std::optional<FilePath>& file,
     for (int step = 0; step < checkpoints; ++step)
     {
         auto time = checkpointTime(duration, step);
-        view.showLoopAt(time);
-        auto image = view.renderToImage(1.f);
+        auto image = settledFrame(view, time);
         auto exposure = measureExposure(image);
         auto spread = image.isValid() ? brightnessSpread(image) : 0.f;
         auto moved =
@@ -353,8 +372,12 @@ int runCheck(const std::optional<FilePath>& file,
                                moved * 100.f));
         previous = image;
 
+        if (view.options.anyRayTracing())
+            expect(view.renderer.tracedLighting().result() != nullptr,
+                   "  reflections, shadows and occlusion were ray traced");
+
         view.options.bloom.enabled = false;
-        auto withoutBloom = view.renderToImage(1.f);
+        auto withoutBloom = settledFrame(view);
         view.options.bloom.enabled = true;
         saveFrame(
             withoutBloom, saveDirectory, Strings::format("t{:04.1f}-nobloom", time));
@@ -377,10 +400,8 @@ int runCheck(const std::optional<FilePath>& file,
                            framesWithHalo,
                            checkpoints));
 
-    view.showLoopAt(0.f);
-    auto first = view.renderToImage(1.f);
-    view.showLoopAt(duration - 0.001f);
-    auto last = view.renderToImage(1.f);
+    auto first = settledFrame(view, 0.f);
+    auto last = settledFrame(view, duration - 0.001f);
     auto seam = changedFraction(first, last, changeTolerance);
     expect(seam < 0.01f,
            Strings::format("the loop's end matches its start: {:.2f}% differ",
@@ -389,9 +410,9 @@ int runCheck(const std::optional<FilePath>& file,
     auto stillTime = duration / checkpoints;
     view.showLoopAt(stillTime);
     view.camera.takeOver(view.workshop.getModel(), view.workshop.nodeWorlds());
-    auto before = view.renderToImage(1.f);
+    auto before = settledFrame(view);
     view.showLoopAt(stillTime + 1.f);
-    auto after = view.renderToImage(1.f);
+    auto after = settledFrame(view);
     auto drewShadowMaps = view.renderer.shadowFrame().hasMaps();
     auto animated = changedFraction(before, after, changeTolerance);
     saveFrame(after, saveDirectory, "still-camera");
@@ -399,10 +420,16 @@ int runCheck(const std::optional<FilePath>& file,
            Strings::format("under a still camera {:.2f}% of the frame moves in 1 s",
                            animated * 100.f));
 
+    view.options.temporalAntialiasing.enabled = false;
+    auto shadowed = settledFrame(view);
+    auto tracedShadows = view.options.rtShadows;
     view.options.shadows.enabled = false;
-    auto unshadowed = view.renderToImage(1.f);
+    view.options.rtShadows = false;
+    auto unshadowed = settledFrame(view);
     view.options.shadows.enabled = true;
-    auto change = brightnessChange(unshadowed, after, darkenThreshold);
+    view.options.rtShadows = tracedShadows;
+    view.options.temporalAntialiasing.enabled = true;
+    auto change = brightnessChange(unshadowed, shadowed, darkenThreshold);
     saveFrame(unshadowed, saveDirectory, "still-camera-noshadows");
     expect(drewShadowMaps && change.darkened > 0.01f
                && change.largestBrightening < 0.05f,
