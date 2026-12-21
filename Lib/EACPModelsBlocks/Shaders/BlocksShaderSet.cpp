@@ -1,4 +1,5 @@
 #include "../Bloom/BloomComposite.h"
+#include "../Blur/MotionBlurPrograms.h"
 #include "../Exposure/ExposurePrograms.h"
 #include "../Focus/DepthOfFieldPrograms.h"
 #include "../Program/BlockVariants.h"
@@ -43,7 +44,7 @@ EACP_SHADER_SET()
     visit<CameraRayKernel, RayQueryClosestHitKernel, RayQueryAnyHitKernel>();
     visit<TemporalAccumulationKernel, AtrousKernel, SignalToTextureKernel>();
     visit<TraceCompositeKernel>();
-    visit<GBufferSurfaceKernel, HitSurfaceKernel>();
+    visit<GBufferSurfaceKernel, GBufferOverlaySurfaceKernel, HitSurfaceKernel>();
     visit<OcclusionRayKernel, ShadowRayKernel, ReflectionRayKernel>();
     visit<ReflectionShadingKernel>();
     visit<VisibilityResolveKernel,
@@ -51,4 +52,5 @@ EACP_SHADER_SET()
           TracedLightingComposeKernel>();
     visit<LightShaftMarchProgram, LightShaftCompositeProgram>();
     visit<DepthOfFieldProgram>();
+    visit<MotionBlurTileProgram, MotionBlurProgram>();
 }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <EACPModelsBlocks/Shading/RainOnGlass.h>
+
 #include "../Deformation.h"
 #include "../GpuModel.h"
 #include "PbrShader.h"
@@ -55,25 +57,35 @@ struct GBufferShader final : Blocks::ComposedProgram
     GPU::Uniform<GPU::Float2x4> heightUv;
     GPU::Uniform<GPU::Float3> cameraPosition;
 
-    EACP_SHADER(baseColourSampler,
-                metallicRoughnessSampler,
-                baseColourTexture,
-                metallicRoughnessTexture,
-                jointMatrices,
-                previousJointMatrices,
-                morphDeltas,
-                morphWeights,
-                modelMatrix,
-                previousModelMatrix,
-                normalMatrix,
-                viewProjection,
-                currentViewProjection,
-                previousViewProjection,
-                parameters,
-                roughnessUv,
-                heightMaps,
-                heightUv,
-                cameraPosition)
+    // RenderOptions::rainOnGlass on transmissive draws, bending the normal
+    // written as PbrShader bends the one it shades with; off elsewhere.
+    Blocks::RainOnGlassUniforms rain;
+
+    void reflectMembers(eacp::GPU::ShaderVisitor& visitor) override
+    {
+        EACP_GPU_FIELDS(visitor,
+                        baseColourSampler,
+                        metallicRoughnessSampler,
+                        baseColourTexture,
+                        metallicRoughnessTexture,
+                        jointMatrices,
+                        previousJointMatrices,
+                        morphDeltas,
+                        morphWeights,
+                        modelMatrix,
+                        previousModelMatrix)
+        EACP_GPU_FIELDS(visitor,
+                        normalMatrix,
+                        viewProjection,
+                        currentViewProjection,
+                        previousViewProjection,
+                        parameters,
+                        roughnessUv,
+                        heightMaps,
+                        heightUv,
+                        cameraPosition)
+        rain.visit(visitor);
+    }
 
     GBufferShader()
     {
@@ -191,6 +203,10 @@ struct GBufferShader final : Blocks::ComposedProgram
         auto fragUv1 = varying(uv1);
         auto fragColour = varying(colour);
         auto fragPosition = varying(world.xyz());
+        auto fragOrigin =
+            varying((modelMatrix
+                     * float4(instance.point(float3(constant(0.f), 0.f, 0.f)), 1.f))
+                        .xyz());
         auto worldAxisLength = [&](float x, float y, float z)
         {
             auto axis = instance.direction(float3(constant(x), y, z));
@@ -282,9 +298,16 @@ struct GBufferShader final : Blocks::ComposedProgram
         auto facingNormal =
             select(dot(fragNormal, fragNormal) > 1e-12f, fragNormal, upAxis)
             * faceSign;
+        auto writtenNormal = var(facingNormal);
+        ifThen(rain.active(),
+               [&]
+               {
+                   writtenNormal =
+                       rain.bend(normalize(facingNormal), fragPosition, fragOrigin);
+               });
 
         auto texels = Blocks::makeGBufferTexels(
-            facingNormal, roughness, currentClip, previousClip);
+            writtenNormal.get(), roughness, currentClip, previousClip);
         Blocks::writeGBufferTexels(*this, texels);
     }
 };

@@ -941,3 +941,220 @@ auto tUpscaleJitter = test("BlocksUpscaling/theJitterFollowsTheScalesSequence") 
     check(upscaling.getResult() == nullptr);
     check(!upscaling.isNative());
 };
+
+auto tBlurStreak = test("MotionBlur/theStreakIsTheShutteredMotionInPixels") = []
+{
+    auto size = Vec2 {200.f, 100.f};
+    auto streak = motionBlurStreak({0.05f, -0.1f}, size, 0.5f, 100.f);
+    check(nearlyEqual(streak.x, 5.f, 1e-4f) && nearlyEqual(streak.y, -5.f, 1e-4f));
+
+    auto still = motionBlurStreak({}, size, 0.5f, 100.f);
+    check(still == Vec2 {});
+
+    auto clamped = motionBlurStreak({0.5f, 0.f}, size, 1.f, 32.f);
+    check(nearlyEqual(clamped.x, 32.f, 1e-4f), "no longer than the longest");
+    check(nearlyEqual(clamped.y, 0.f));
+
+    auto diagonal = motionBlurStreak({1.f, 1.f}, {100.f, 100.f}, 1.f, 10.f);
+    check(nearlyEqual(diagonal.x, diagonal.y), "clamping keeps the direction");
+    check(nearlyEqual(
+        std::sqrt(diagonal.x * diagonal.x + diagonal.y * diagonal.y), 10.f, 1e-4f));
+};
+
+auto tBlurTiles = test("MotionBlur/tilesCoverTheLongestStreak") = []
+{
+    auto settings = MotionBlurSettings {};
+    check(!settings.enabled, "off by default");
+    check(motionBlurTileSize(settings) == 16);
+    check(motionBlurTileCount(100, 16) == 7);
+    check(motionBlurTileCount(96, 16) == 6);
+    check(motionBlurTileCount(0, 16) == 1);
+
+    settings.maxLengthPixels = 500.f;
+    check(motionBlurTileSize(settings) == motionBlurMaxTileSize);
+    settings.maxLengthPixels = 0.f;
+    check(motionBlurTileSize(settings) == 2);
+
+    settings.samples = 0;
+    check(motionBlurSampleCount(settings) == 1);
+    settings.samples = 1000;
+    check(motionBlurSampleCount(settings) == motionBlurMaxSamples);
+};
+
+auto tBlurDepth = test("MotionBlur/theNearerTapWins") = []
+{
+    check(nearlyEqual(motionBlurNearer(1.f, 2.f, 0.05f), 1.f));
+    check(nearlyEqual(motionBlurNearer(2.f, 1.f, 0.05f), 0.f));
+    check(nearlyEqual(motionBlurNearer(3.f, 3.f, 0.05f), 0.5f));
+
+    check(nearlyEqual(motionBlurCone(0.f, 10.f), 1.f));
+    check(nearlyEqual(motionBlurCone(5.f, 10.f), 0.5f));
+    check(nearlyEqual(motionBlurCone(12.f, 10.f), 0.f));
+    check(nearlyEqual(motionBlurCylinder(5.f, 10.f), 1.f));
+    check(nearlyEqual(motionBlurCylinder(12.f, 10.f), 0.f));
+
+    auto softness = 0.05f;
+    auto stillBehindMovingFront =
+        motionBlurTapWeight(2.f, 10.f, 0.f, 2.f, 8.f, softness);
+    check(stillBehindMovingFront > 0.4f,
+          "a moving foreground covers the background");
+
+    auto pastTheStreak = motionBlurTapWeight(5.f, 10.f, 0.f, 2.f, 8.f, softness);
+    check(nearlyEqual(pastTheStreak, 0.f), "a streak reaches half its length");
+
+    auto stillFrontMovingBehind =
+        motionBlurTapWeight(4.f, 2.f, 0.f, 10.f, 8.f, softness);
+    check(nearlyEqual(stillFrontMovingBehind, 0.f),
+          "a moving background stays behind a still foreground");
+
+    auto bothStill = motionBlurTapWeight(4.f, 5.f, 0.f, 5.f, 0.f, softness);
+    check(nearlyEqual(bothStill, 0.f), "nothing still smears");
+
+    auto together = motionBlurTapWeight(2.f, 5.f, 8.f, 5.f, 8.f, softness);
+    check(together > 2.f, "a surface moving together blurs into itself");
+};
+
+namespace HazeTests
+{
+namespace
+{
+Haze testHaze()
+{
+    auto haze = Haze {};
+    haze.start = 5.f;
+    haze.density = 0.04f;
+    haze.heightFalloff = 0.1f;
+    haze.baseHeight = 1.f;
+    return haze;
+}
+
+float marchedDepth(const Haze& haze, const Vec3& eye, const Vec3& world)
+{
+    constexpr auto steps = 20000;
+    auto distance = length(world - eye);
+    auto direction = (world - eye) / distance;
+    auto step = (distance - haze.start) / static_cast<float>(steps);
+    auto depth = 0.f;
+
+    for (int i = 0; i < steps; ++i)
+    {
+        auto along = haze.start + (static_cast<float>(i) + 0.5f) * step;
+        auto height = std::max((eye + direction * along).y - haze.baseHeight, 0.f);
+        depth += haze.density * std::exp(-haze.heightFalloff * height) * step;
+    }
+
+    return depth;
+}
+} // namespace
+} // namespace HazeTests
+
+auto tHazeStart = test("BlocksHaze/nothingWithinTheStart") = []
+{
+    auto haze = HazeTests::testHaze();
+    check(hazeAmount(haze, {0.f, 2.f, 0.f}, {0.f, 2.f, -4.f}) == 0.f);
+    check(hazeAmount(haze, {0.f, 2.f, 0.f}, {0.f, 2.f, -6.f}) > 0.f);
+};
+
+auto tHazeFlat = test("BlocksHaze/withoutFalloffItIsBeerLambert") = []
+{
+    auto haze = HazeTests::testHaze();
+    haze.heightFalloff = 0.f;
+
+    auto amount = hazeAmount(haze, {0.f, 3.f, 0.f}, {0.f, 40.f, -60.f});
+    auto distance = length(Vec3 {0.f, 37.f, -60.f});
+    auto expected = 1.f - std::exp(-haze.density * (distance - haze.start));
+    check(nearlyEqual(amount, expected, 1e-4f));
+};
+
+auto tHazeIntegral = test("BlocksHaze/heightFalloffIsIntegratedAlongTheRay") = []
+{
+    auto haze = HazeTests::testHaze();
+
+    for (auto world: {Vec3 {0.f, 30.f, -80.f},
+                      Vec3 {10.f, 0.f, -50.f},
+                      Vec3 {0.f, 2.f, -120.f},
+                      Vec3 {-20.f, -3.f, -15.f}})
+    {
+        auto eye = Vec3 {0.f, 4.f, 0.f};
+        auto depth = hazeOpticalDepth(haze, eye, world);
+        auto marched = HazeTests::marchedDepth(haze, eye, world);
+        check(std::abs(depth - marched) < 1e-3f * std::max(marched, 1.f));
+    }
+};
+
+auto tHazeLow = test("BlocksHaze/belowTheBaseItIsAtFullDensity") = []
+{
+    auto haze = HazeTests::testHaze();
+    auto amount = hazeAmount(haze, {0.f, -4.f, 0.f}, {0.f, -4.f, -30.f});
+    auto expected = 1.f - std::exp(-haze.density * (30.f - haze.start));
+    check(nearlyEqual(amount, expected, 1e-4f));
+};
+
+auto tHazeSky = test("BlocksHaze/theSkyFadesAtTheHorizonMoreThanOverhead") = []
+{
+    auto haze = HazeTests::testHaze();
+    auto eye = Vec3 {0.f, 1.f, 0.f};
+
+    auto horizon = hazeAmountToward(haze, eye, {1.f, 0.f, 0.f});
+    auto zenith = hazeAmountToward(haze, eye, {0.f, 1.f, 0.f});
+    auto aloft = haze.density * std::exp(-haze.heightFalloff * haze.start)
+                 / haze.heightFalloff;
+
+    check(horizon > 0.99f, "the horizon is all haze");
+    check(nearlyEqual(zenith, 1.f - std::exp(-aloft), 1e-4f),
+          "overhead the whole thinning column");
+    check(zenith < horizon);
+};
+
+auto tHazeSun = test("BlocksHaze/itBrightensTowardTheSun") = []
+{
+    auto haze = Haze {};
+    haze.towardSun = {0.f, 1.f, 1.f};
+    haze.sunColour = {0.5f, 0.3f, 0.1f};
+
+    auto sunward = normalize(haze.towardSun);
+    check(nearlyEqual(
+        hazeColourToward(haze, sunward), haze.colour + haze.sunColour, 1e-5f));
+    check(nearlyEqual(hazeColourToward(haze, -sunward), haze.colour, 1e-5f));
+
+    auto eye = Vec3 {};
+    auto close = applyHaze(haze, {1.f, 0.f, 0.f}, eye, {0.f, 0.f, -1.f});
+    check(nearlyEqual(close, Vec3 {1.f, 0.f, 0.f}, 1e-6f), "inside the start");
+};
+
+auto tRainOff = test("RainOnGlass/offLeavesGlassFlat") = []
+{
+    auto rain = RainOnGlass {};
+    auto off = rainOnGlassValues(rain, 2.f, true);
+    check(off.parameters.x == 0.f && off.shape.w == 0.f, "disabled by default");
+
+    rain.enabled = true;
+    auto elsewhere = rainOnGlassValues(rain, 2.f, false);
+    check(elsewhere.parameters.x == 0.f && elsewhere.shape.w == 0.f,
+          "nothing on surfaces it does not apply to");
+
+    rain.coverage = 0.f;
+    check(rainOnGlassValues(rain, 2.f, true).shape.w == 0.f, "no coverage, no tilt");
+};
+
+auto tRainOn = test("RainOnGlass/packsSizeSpeedTimeAndDown") = []
+{
+    auto rain = RainOnGlass {};
+    rain.enabled = true;
+    rain.coverage = 1.5f;
+    rain.dropletSize = 0.02f;
+    rain.runSpeed = 0.1f;
+    rain.tilt = 0.5f;
+    rain.down = {0.f, -2.f, 0.f};
+
+    auto values = rainOnGlassValues(rain, 3.f, true);
+    check(values.parameters.x == 1.f, "coverage clamped to 1");
+    check(std::abs(values.parameters.y - 50.f) < 1e-3f, "cells per unit");
+    check(std::abs(values.parameters.z - 5.f) < 1e-4f, "cells per second");
+    check(values.parameters.w == 3.f, "the time");
+    check(nearlyEqual(Vec3 {values.shape.x, values.shape.y, values.shape.z},
+                      Vec3 {0.f, -1.f, 0.f},
+                      1e-6f),
+          "down normalised");
+    check(values.shape.w == 0.5f);
+};

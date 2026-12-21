@@ -27,6 +27,13 @@
 //   // bind *traced.result(), sized traced.gridSize(), to the scene's shader
 //
 // Shadows go to the lights shadowLights() names, one channel each.
+//
+// A renderer that draws see-through surfaces (glass) over the opaque ones
+// keeps two G-buffers: the opaque surfaces alone (render) and the front-most
+// surfaces (renderOverlay, given the opaque motion target too). The overlay
+// traces only where the front surface lies nearer than the opaque one, so what
+// is seen through the glass keeps lighting of its own, and its records read as
+// render's do.
 namespace EACPModels::Blocks
 {
 // The instance mask bit shadow and occlusion rays look for. An instance whose
@@ -94,10 +101,28 @@ public:
                 const TraceCamera& camera,
                 const TracedLightingSettings& settings);
 
+    // Reflections alone (settings' shadows and occlusion ignored) over the
+    // front surfaces lying nearer than the opaque ones behindMotion holds;
+    // inactive elsewhere. False, leaving no overlay result, as render, or
+    // when settings.reflections is off.
+    bool renderOverlay(GPU::Frame& frame,
+                       const GPU::Texture& frontSurface,
+                       const GPU::Texture& frontMotion,
+                       const GPU::Texture& behindMotion,
+                       const TraceCamera& camera,
+                       const TracedLightingSettings& settings);
+
     // The last render's records (tracedLightingRecordCount per trace pixel),
     // null before one.
     const GPU::Buffer* result() const;
     TraceGridSize gridSize() const;
+
+    // The same for the last renderOverlay: neutral records where it was
+    // inactive.
+    const GPU::Buffer* overlayResult() const;
+    TraceGridSize overlayGridSize() const;
+    const GPU::Buffer* overlaySurfaceRecords() const;
+    const TraceDenoiser& overlayDenoiser() const;
 
     // Which light each shadow channel holds, -1 for none, as setLights chose
     // them (chooseTracedShadowLights).
@@ -117,12 +142,37 @@ public:
     // for a cut, so the frames after one repeat as the jitter's do.
     void resetHistory();
 
-    int frameIndex() const { return frameCount; }
+    int frameIndex() const { return opaque.frameCount; }
 
 private:
     struct Kernels;
 
-    bool prepare(const TraceGridSize& size, const TracedLightingSettings& settings);
+    struct Layer
+    {
+        void reset();
+
+        TraceGridSize grid;
+        std::optional<GPU::Buffer> surfaces;
+        std::optional<GPU::Buffer> reflectionSignal;
+        std::optional<GPU::Buffer> shadowSignal;
+        std::optional<GPU::Buffer> occlusionSignal;
+        std::optional<GPU::Buffer> traced;
+        TraceDenoiser reflectionFilter;
+        TraceDenoiser shadowFilter;
+        TraceDenoiser occlusionFilter;
+        bool hasResult = false;
+        int frameCount = 0;
+    };
+
+    bool canTrace(const TracedLightingSettings& settings) const;
+    bool prepare(Layer& layer,
+                 const GPU::Texture& surfaceImage,
+                 const TracedLightingSettings& settings);
+    void traceLayer(GPU::ComputePass& pass,
+                    Layer& layer,
+                    const GPU::Texture& motionImage,
+                    const TraceCamera& camera,
+                    const TracedLightingSettings& settings);
     GPU::Buffer& sizedBuffer(std::optional<GPU::Buffer>& buffer, std::int64_t bytes);
 
     OwningPointer<Tracer> tracer;
@@ -133,24 +183,15 @@ private:
     Array<int, maxTracedShadowLights> shadowChannels {-1, -1, -1};
     TraceEnvironment environment;
 
-    TraceGridSize grid;
     std::optional<GPU::Buffer> materials;
     std::optional<GPU::Buffer> lights;
-    std::optional<GPU::Buffer> surfaces;
     std::optional<GPU::Buffer> rays;
     std::optional<GPU::Buffer> hits;
     std::optional<GPU::Buffer> visibility;
     std::optional<GPU::Buffer> radiance;
-    std::optional<GPU::Buffer> reflectionSignal;
-    std::optional<GPU::Buffer> shadowSignal;
-    std::optional<GPU::Buffer> occlusionSignal;
-    std::optional<GPU::Buffer> traced;
     std::optional<GPU::Texture> fallbackCube;
 
-    TraceDenoiser reflectionFilter;
-    TraceDenoiser shadowFilter;
-    TraceDenoiser occlusionFilter;
-    bool hasResult = false;
-    int frameCount = 0;
+    Layer opaque;
+    Layer overlay;
 };
 } // namespace EACPModels::Blocks

@@ -2,6 +2,7 @@
 
 #include "IblShaders.h"
 
+#include <EACPModelsBlocks/Shading/SceneUniforms.h>
 #include <EACPModelsBlocks/Shading/Shading.h>
 
 namespace EACPModels::Render
@@ -19,14 +20,22 @@ struct SkyShader final : eacp::GPU::ShaderProgram
     eacp::GPU::Uniform<eacp::GPU::Float> intensity;
     eacp::GPU::Uniform<eacp::GPU::Float> farDepth;
     eacp::GPU::Uniform<eacp::GPU::Float> resolveWeight;
+    EACPModels::Blocks::HazeUniforms haze;
+    eacp::GPU::Uniform<eacp::GPU::Float3> eyePosition;
 
-    EACP_SHADER(environment,
-                environmentSampler,
-                inverseViewProjection,
-                mipLevel,
-                intensity,
-                farDepth,
-                resolveWeight)
+    void reflectMembers(eacp::GPU::ShaderVisitor& visitor) override
+    {
+        EACP_GPU_FIELDS(visitor,
+                        environment,
+                        environmentSampler,
+                        inverseViewProjection,
+                        mipLevel,
+                        intensity,
+                        farDepth,
+                        resolveWeight)
+        haze.visit(visitor);
+        EACP_GPU_FIELDS(visitor, eyePosition)
+    }
 
     SkyShader() { compile(); }
 
@@ -41,9 +50,11 @@ struct SkyShader final : eacp::GPU::ShaderProgram
         auto direction = ray.xyz() / ray.w();
         auto radiance =
             sampleLevel(environment, environmentSampler, direction, mipLevel);
+        auto hazed = haze.applyToward(
+            radiance.xyz() * intensity, eyePosition, normalize(direction));
 
-        auto stored = EACPModels::Blocks::Shading::compressForResolve(
-            radiance.xyz() * intensity, resolveWeight);
+        auto stored =
+            EACPModels::Blocks::Shading::compressForResolve(hazed, resolveWeight);
         setFragment(float4(stored, 1.f));
     }
 };

@@ -186,6 +186,7 @@ if (TARGET eacp-models-render)
                 GoldenImages.cpp
                 GoldenRenderTests.cpp
                 GoldenScenes.cpp
+                HeadLookCameraTests.cpp
                 InstancingRenderTests.cpp
                 KhronosMaterialRenderTests.cpp
                 LibraryRenderHelpers.cpp

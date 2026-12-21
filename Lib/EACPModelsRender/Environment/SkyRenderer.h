@@ -2,6 +2,8 @@
 
 #include "EnvironmentLighting.h"
 
+#include <EACPModelsBlocks/Shading/Haze.h>
+
 namespace EACPModels::Render
 {
 struct SkyShader;
@@ -25,6 +27,10 @@ struct SkyOptions
     // Above 0, the radiance is stored for a luma-weighted resolve, as the
     // scene drawn into the same target is (compressForResolve).
     float resolveWeight = 0.f;
+
+    // The haze over the sky, seen from eye; off unless fog.enabled.
+    Blocks::FogSettings fog;
+    Vec3 eye;
 };
 
 // Draws EnvironmentLighting's environment behind a scene, in linear radiance.

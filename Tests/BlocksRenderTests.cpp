@@ -259,6 +259,49 @@ auto tHaze = test("BlocksRender/hazeTakesOverWithDistance") = []
           "far ground fades toward the haze");
 };
 
+auto tSkyHaze = test("BlocksRender/hazeOverTheSkyIsOffUntilAsked") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto clearView = BlocksSceneView {};
+    auto clear = renderScene(clearView);
+
+    auto hazySettings = SceneSettings {};
+    hazySettings.hazeOverSky = true;
+    auto hazyView = BlocksSceneView {hazySettings};
+    auto hazy = renderScene(hazyView);
+    saveForInspection(hazy, "SkyHaze");
+
+    const auto& haze = clearView.getHaze().colour;
+    auto hazeOnScreen = Color {std::pow(haze.x, 1.f / 2.2f),
+                               std::pow(haze.y, 1.f / 2.2f),
+                               std::pow(haze.z, 1.f / 2.2f)};
+
+    auto clearDistance = 0.f;
+    auto hazyDistance = 0.f;
+    constexpr auto bandHeight = 8;
+
+    for (int y = 0; y < bandHeight; ++y)
+        for (int x = 0; x < imageWidth; ++x)
+        {
+            clearDistance += distanceBetween(clear.at(x, y), hazeOnScreen);
+            hazyDistance += distanceBetween(hazy.at(x, y), hazeOnScreen);
+        }
+
+    auto pixels = static_cast<float>(bandHeight * imageWidth);
+    check(hazyDistance / pixels + 0.02f < clearDistance / pixels,
+          eacp::Strings::format("the sky fades toward the haze: {:.3f} from {:.3f}",
+                                hazyDistance / pixels,
+                                clearDistance / pixels));
+
+    auto ground = BlocksSceneView::getOpenGroundPoint();
+    check(distanceBetween(colourAt(clear, clearView, ground),
+                          colourAt(hazy, hazyView, ground))
+              == 0.f,
+          "the ground is hazed as it was");
+};
+
 #if defined(EACP_MODELS_BLOCKS_PRECOMPILED)
 auto tPrecompiled = test("BlocksRender/theBlocksOwnProgramsArePrecompiled") = []
 {
@@ -1315,4 +1358,299 @@ auto tUpscaleMissingDepth =
     harness.depth = Device::shared().makeTexture(descriptor, nullptr);
     check(!harness.step(constantPattern({0.5f, 0.5f, 0.5f})));
     check(harness.upscaling.getResult() == nullptr);
+};
+
+namespace BlocksMotionBlurTests
+{
+namespace
+{
+constexpr auto side = 64;
+constexpr auto farDepth = 10.f;
+constexpr auto nearDepth = 2.f;
+constexpr auto dark = 0.1f;
+constexpr auto bright = 0.9f;
+constexpr auto squareShade = 0.3f;
+constexpr auto squareFirst = 24;
+constexpr auto squareEnd = 40;
+
+struct Texel final
+{
+    float value = 0.f;
+    Vec2 motion;
+    float depth = farDepth;
+};
+
+using Field = std::function<Texel(int x, int y)>;
+
+float stripes(int coordinate)
+{
+    return (coordinate / 4) % 2 == 0 ? dark : bright;
+}
+
+Field verticalStripes(Vec2 motion)
+{
+    return [motion](int x, int) { return Texel {stripes(x), motion}; };
+}
+
+Field horizontalStripes(Vec2 motion)
+{
+    return [motion](int, int y) { return Texel {stripes(y), motion}; };
+}
+
+bool insideSquare(int x, int y)
+{
+    return x >= squareFirst && x < squareEnd && y >= squareFirst && y < squareEnd;
+}
+
+Field stillSquareOverMovingStripes(Vec2 motion)
+{
+    return [motion](int x, int y)
+    {
+        if (insideSquare(x, y))
+            return Texel {squareShade, {}, nearDepth};
+
+        return Texel {stripes(x), motion};
+    };
+}
+
+GPU::Texture makeHalfTexture(const Vector<float>& values)
+{
+    auto halves = Vector<std::uint16_t> {};
+
+    for (auto value: values)
+        halves.add(GPU::halfFromFloat(value));
+
+    auto descriptor = GPU::TextureDescriptor {};
+    descriptor.width = side;
+    descriptor.height = side;
+    descriptor.format = GPU::TextureFormat::RGBA16Float;
+    return Device::shared().makeTexture(descriptor, halves.data());
+}
+
+struct FrameView final : GPU::GPUView
+{
+    void render(GPU::Frame& frame) override { draw(frame); }
+
+    std::function<void(GPU::Frame&)> draw = [](GPU::Frame&) {};
+};
+
+struct Blurred final
+{
+    bool rendered = false;
+    Vector<float> values;
+
+    float at(int x, int y) const { return values[y * side + x]; }
+};
+
+Blurred blur(const Field& field, const Blocks::MotionBlurSettings& settings)
+{
+    auto colour = Vector<float> {};
+    auto motion = Vector<float> {};
+
+    for (int y = 0; y < side; ++y)
+        for (int x = 0; x < side; ++x)
+        {
+            auto texel = field(x, y);
+            colour.add(texel.value);
+            colour.add(texel.value);
+            colour.add(texel.value);
+            colour.add(1.f);
+            motion.add(texel.motion.x);
+            motion.add(texel.motion.y);
+            motion.add(texel.depth);
+            motion.add(1.f);
+        }
+
+    auto scene = makeHalfTexture(colour);
+    auto motionTarget = makeHalfTexture(motion);
+    auto motionBlur = Blocks::MotionBlur {};
+    auto result = Blurred {};
+
+    auto view = FrameView {};
+    view.setBounds({0.f, 0.f, 4.f, 4.f});
+    view.draw = [&](GPU::Frame& frame)
+    { result.rendered = motionBlur.render(frame, scene, motionTarget, settings); };
+    view.renderToImage(1.f);
+
+    if (const auto* output = motionBlur.getResult())
+    {
+        auto halves = Vector<std::uint16_t> {};
+        halves.resize(side * side * 4);
+        output->read(halves.data());
+
+        for (int i = 0; i < side * side; ++i)
+            result.values.add(GPU::halfToFloat(halves[i * 4]));
+    }
+
+    return result;
+}
+
+Blocks::MotionBlurSettings enabledSettings()
+{
+    auto settings = Blocks::MotionBlurSettings {};
+    settings.enabled = true;
+    return settings;
+}
+
+float largestChange(const Blurred& blurred, const Field& field)
+{
+    auto largest = 0.f;
+
+    for (int y = 0; y < side; ++y)
+        for (int x = 0; x < side; ++x)
+            largest =
+                std::max(largest, std::abs(blurred.at(x, y) - field(x, y).value));
+
+    return largest;
+}
+
+float rowContrast(const Blurred& blurred, int y, int first, int end)
+{
+    auto lowest = 1.f;
+    auto highest = 0.f;
+
+    for (int x = first; x < end; ++x)
+    {
+        lowest = std::min(lowest, blurred.at(x, y));
+        highest = std::max(highest, blurred.at(x, y));
+    }
+
+    return highest - lowest;
+}
+
+void save(const Blurred& blurred, std::string_view name)
+{
+    auto image = Image {side, side};
+
+    for (int y = 0; y < side; ++y)
+        for (int x = 0; x < side; ++x)
+        {
+            auto value = blurred.at(x, y);
+            image.set(x, y, Color {value, value, value, 1.f});
+        }
+
+    BlocksRenderTests::saveForInspection(image, name);
+}
+
+// A quarter of the image a frame, through a half-open shutter: 8 pixels.
+constexpr auto sideways = Vec2 {0.25f, 0.f};
+} // namespace
+} // namespace BlocksMotionBlurTests
+
+using namespace BlocksMotionBlurTests;
+
+auto tMotionBlurStill = test("BlocksMotionBlur/noMotionLeavesTheImageAlone") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto field = verticalStripes({});
+    auto blurred = blur(field, enabledSettings());
+    check(blurred.rendered);
+    check(blurred.values.size() == side * side, "the result's size");
+    check(largestChange(blurred, field) < 0.002f);
+};
+
+auto tMotionBlurAlong = test("BlocksMotionBlur/blursAlongTheMotionOnly") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto across = blur(verticalStripes(sideways), enabledSettings());
+    check(across.rendered && across.values.size() == side * side);
+    save(across, "MotionBlurAcross");
+
+    auto contrast = rowContrast(across, side / 2, 8, side - 8);
+    eacp::LOG("Blocks motion blur, stripes across the motion: contrast ", contrast);
+    check(contrast < 0.25f * (bright - dark), "stripes across the motion blur");
+
+    auto alongField = horizontalStripes(sideways);
+    auto along = blur(alongField, enabledSettings());
+    check(along.values.size() == side * side);
+    check(largestChange(along, alongField) < 0.01f,
+          "stripes along the motion stay sharp");
+};
+
+auto tMotionBlurOff = test("BlocksMotionBlur/disabledDrawsNothing") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto blurred = blur(verticalStripes(sideways), {});
+    check(!blurred.rendered);
+    check(blurred.values.empty());
+};
+
+auto tMotionBlurDepth = test("BlocksMotionBlur/aStillForegroundStaysSharp") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto field = stillSquareOverMovingStripes(sideways);
+    auto blurred = blur(field, enabledSettings());
+    check(blurred.values.size() == side * side);
+    save(blurred, "MotionBlurStillSquare");
+
+    auto largest = 0.f;
+
+    for (int y = squareFirst; y < squareEnd; ++y)
+        for (int x = squareFirst; x < squareEnd; ++x)
+            largest = std::max(largest, std::abs(blurred.at(x, y) - squareShade));
+
+    check(largest < 0.01f, "the square neither smears nor takes the stripes");
+    check(rowContrast(blurred, 8, 8, side - 8) < 0.25f * (bright - dark),
+          "the stripes behind it blur");
+};
+
+auto tGBufferSnapshot =
+    test("BlocksGBuffer/aLayerSnapshotKeepsBothTargetsAsTheyStood") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto filled = [](float value)
+    {
+        auto values = Vector<float> {};
+        values.resize(side * side * 4, value);
+        return makeHalfTexture(values);
+    };
+
+    auto before = filled(0.25f);
+    auto beforeMotion = filled(0.5f);
+    auto after = filled(0.75f);
+    auto targets = Blocks::GBufferTargets {};
+    check(targets.prepare(side, side));
+    check(targets.getSurfaceSnapshot() == nullptr, "no snapshot before one");
+
+    auto snapshotted = false;
+    auto view = BlocksMotionBlurTests::FrameView {};
+    view.setBounds({0.f, 0.f, 4.f, 4.f});
+    view.draw = [&](GPU::Frame& frame)
+    {
+        frame.copy(before, *targets.getSurface());
+        frame.copy(beforeMotion, *targets.getMotion());
+        snapshotted = targets.snapshotLayer(frame);
+        frame.copy(after, *targets.getSurface());
+        frame.copy(after, *targets.getMotion());
+    };
+    view.renderToImage(1.f);
+    check(snapshotted);
+
+    auto centreValueOf = [](const GPU::Texture* texture)
+    {
+        if (texture == nullptr)
+            return -1.f;
+
+        auto halves = Vector<std::uint16_t> {};
+        halves.resize(side * side * 4);
+        texture->read(halves.data());
+        return GPU::halfToFloat(halves[(side * side / 2 + side / 2) * 4]);
+    };
+
+    check(std::abs(centreValueOf(targets.getSurfaceSnapshot()) - 0.25f) < 1e-3f,
+          "the surface as it stood");
+    check(std::abs(centreValueOf(targets.getMotionSnapshot()) - 0.5f) < 1e-3f,
+          "the motion as it stood");
+    check(std::abs(centreValueOf(targets.getSurface()) - 0.75f) < 1e-3f,
+          "the targets drawn on after it");
 };

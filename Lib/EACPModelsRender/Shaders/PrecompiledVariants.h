@@ -165,6 +165,20 @@ inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
 
         {.specularEnvironment = true, .tracedLighting = true},
         {.specularEnvironment = true, .shadows = true, .tracedLighting = true},
+        {.specularEnvironment = true, .transmission = true, .tracedLighting = true},
+        {.specularEnvironment = true,
+         .shadows = true,
+         .transmission = true,
+         .tracedLighting = true},
+        {.specularEnvironment = true,
+         .transmission = true,
+         .volume = true,
+         .tracedLighting = true},
+        {.specularEnvironment = true,
+         .shadows = true,
+         .transmission = true,
+         .volume = true,
+         .tracedLighting = true},
     };
 
     // The Vault draws each both ways: ray traced, as it starts, and without

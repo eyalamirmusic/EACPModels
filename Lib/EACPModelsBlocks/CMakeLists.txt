@@ -5,6 +5,9 @@ target_sources(eacp-models-blocks PRIVATE
         Bloom/BloomChain.cpp
         Bloom/BloomComposite.cpp
         Bloom/BloomPrograms.cpp
+        Blur/MotionBlur.cpp
+        Blur/MotionBlurMaths.cpp
+        Blur/MotionBlurPrograms.cpp
         Culling/Frustum.cpp
         Culling/ScreenFootprint.cpp
         Exposure/AutoExposure.cpp
@@ -18,7 +21,9 @@ target_sources(eacp-models-blocks PRIVATE
         Mesh/MeshVertices.cpp
         Quality/DeviceLimits.cpp
         Quality/QualityGovernor.cpp
+        Shading/Haze.cpp
         Shading/Parallax.cpp
+        Shading/RainOnGlass.cpp
         Shading/Shading.cpp
         Shadows/CascadedShadowMap.cpp
         Shadows/CascadedShadowReceiver.cpp
@@ -74,8 +79,11 @@ eacp_add_precompiled_shaders(eacp-models-blocks
             Shaders/BlocksShaderSet.cpp
             Bloom/BloomComposite.cpp
             Bloom/BloomPrograms.cpp
+            Blur/MotionBlurMaths.cpp
+            Blur/MotionBlurPrograms.cpp
             Exposure/ExposurePrograms.cpp
             Shading/Parallax.cpp
+            Shading/RainOnGlass.cpp
             Shading/Shading.cpp
             Shadows/CascadedShadowReceiver.cpp
             Shadows/LocalShadowReceivers.cpp

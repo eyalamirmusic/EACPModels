@@ -506,3 +506,89 @@ auto tNestedGlass = test("Transmission/glassSeesGlassBehindIt") = []
     check(nested.draws.transmissiveDraws == 2);
     check(alone.draws.transmissionLayers == 1);
 };
+
+namespace
+{
+Blocks::RainOnGlass heavyRain()
+{
+    auto rain = Blocks::RainOnGlass {};
+    rain.enabled = true;
+    rain.coverage = 1.f;
+    rain.dropletSize = 0.18f;
+    rain.runSpeed = 0.3f;
+    return rain;
+}
+
+Image renderRainyGlass(const std::optional<Blocks::RainOnGlass>& rain,
+                       float timeSeconds,
+                       std::string_view name)
+{
+    auto view = GlassView {glassScene(0.f, true)};
+    view.options.timeSeconds = timeSeconds;
+
+    if (rain)
+        view.options.rainOnGlass = *rain;
+
+    view.setBounds({0.f, 0.f, 128.f, 128.f});
+    auto image = view.renderToImage(1.f);
+
+    if (image.isValid())
+        GoldenImages::saveRender(image, name);
+
+    return image;
+}
+
+int differingPixels(const Image& a, const Image& b)
+{
+    auto count = 0;
+
+    for (int y = 0; y < a.height(); ++y)
+        for (int x = 0; x < a.width(); ++x)
+        {
+            auto p = a.at(x, y);
+            auto q = b.at(x, y);
+            auto difference = std::max(
+                {std::abs(p.r - q.r), std::abs(p.g - q.g), std::abs(p.b - q.b)});
+            count += difference > 2.f / 255.f ? 1 : 0;
+        }
+
+    return count;
+}
+} // namespace
+
+auto tRainOffUnchanged = test("RainOnGlass/offRendersAsBefore") = []
+{
+    if (!hasDevice())
+        return;
+
+    auto plain = renderRainyGlass(std::nullopt, 0.f, "RainPlainGlass");
+    auto timed = renderRainyGlass(std::nullopt, 5.f, "RainPlainGlassLater");
+    auto disabled = heavyRain();
+    disabled.enabled = false;
+    auto off = renderRainyGlass(disabled, 5.f, "RainDisabledGlass");
+    check(plain.isValid() && timed.isValid() && off.isValid());
+    check(differingPixels(plain, timed) == 0, "time alone changes nothing");
+    check(differingPixels(plain, off) == 0, "disabled rain changes nothing");
+};
+
+auto tRainBends = test("RainOnGlass/dropletsBendTheGlass") = []
+{
+    if (!hasDevice())
+        return;
+
+    auto plain = renderRainyGlass(std::nullopt, 0.f, "RainPlainGlass");
+    auto rainy = renderRainyGlass(heavyRain(), 0.f, "RainyGlass");
+    check(plain.isValid() && rainy.isValid());
+    check(differingPixels(plain, rainy) > 200, "droplets change the glass");
+};
+
+auto tRainMoves = test("RainOnGlass/dropletsMoveWithTime") = []
+{
+    if (!hasDevice())
+        return;
+
+    auto early = renderRainyGlass(heavyRain(), 0.f, "RainyGlass");
+    auto later = renderRainyGlass(heavyRain(), 2.f, "RainyGlassLater");
+    check(early.isValid() && later.isValid());
+    check(differingPixels(early, later) > 50, "the rain runs and changes");
+};

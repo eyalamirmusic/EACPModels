@@ -59,12 +59,16 @@ Float distanceFog(const Float3& eye,
 // Thins exponentially with height above y = 0.
 Float heightFalloff(const Float3& world, const Float& falloff);
 
-// distanceFog thinned by heightFalloff: a haze lying in the valleys.
+// Exponential height fog integrated from `start` units out along the ray
+// from eye to world: `density` at baseHeight and below, thinning by
+// exp(-falloff * height above it). The share of the colour it replaces, as
+// Blocks::hazeAmount works out on the CPU.
 Float hazeAmount(const Float3& eye,
                  const Float3& world,
                  const Float& start,
                  const Float& density,
-                 const Float& falloff);
+                 const Float& falloff,
+                 const Float& baseHeight);
 
 // A soft shoulder above `shoulder` that approaches 1 instead of clipping.
 Float3 softShoulder(const Float3& linear, const Float& shoulder);

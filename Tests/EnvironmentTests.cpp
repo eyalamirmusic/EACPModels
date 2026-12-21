@@ -286,6 +286,23 @@ auto tNight = test("SphericalHarmonics/nightEnvironmentIsDimAndBlue") = []
     check(moonward.z > away.z);
 };
 
+auto tOvercast =
+    test("SphericalHarmonics/overcastEnvironmentIsBrightAboveDarkBelow") = []
+{
+    auto towardsSun = Vec3 {-0.45f, 0.82f, 0.35f};
+    auto image = makeOvercastEnvironment(towardsSun, 64);
+    check(image.isValid() && image.width == 128 && image.height == 64);
+
+    auto irradiance = IrradianceSH::fromRadiance(projectEquirect(image));
+    auto above = irradiance.evaluate({0.f, 1.f, 0.f});
+    auto below = irradiance.evaluate({0.f, -1.f, 0.f});
+    auto sunward = irradiance.evaluate(normalize(towardsSun));
+    auto away = irradiance.evaluate(-normalize(towardsSun));
+
+    check(above.x > 0.5f && above.x > below.x * 3.f);
+    check(sunward.x > away.x);
+};
+
 auto tBrdfReference = test("SpecularBrdf/splitSumReference") = []
 {
     // A mirror reflects everything, Fresnel-weighted by Schlick at n . v.

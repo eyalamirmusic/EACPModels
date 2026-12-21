@@ -18,6 +18,12 @@ void GradientSkyProgram::setView(const Vec3& forward,
     lensScale = Vec2 {halfHeight * aspect, halfHeight};
 }
 
+void GradientSkyProgram::setHaze(const FogSettings& fog, const Vec3& eye)
+{
+    haze.set(fog);
+    eyePosition = eye;
+}
+
 void GradientSkyProgram::draw(GPU::RenderPass& pass)
 {
     if (!hasVertices())
@@ -42,8 +48,9 @@ void GradientSkyProgram::define()
     auto along = cameraUp * (screen.y() * lensScale.y());
     auto direction = normalize(cameraForward + across + along);
 
-    auto sky = gradient.colourToward(direction)
-               + sunColour * Shading::sunGlow(direction, normalize(towardSun));
+    auto hazed =
+        haze.applyToward(gradient.colourToward(direction), eyePosition, direction);
+    auto sky = hazed + sunColour * Shading::sunGlow(direction, normalize(towardSun));
 
     setFragment(float4(applyToneCurve(declareToneCurve(*this), sky), 1.f));
 }

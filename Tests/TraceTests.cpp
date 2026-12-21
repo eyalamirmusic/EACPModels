@@ -304,6 +304,14 @@ auto tGrid = test("RayTracingTier/theGridScalesWithTheTier") = []
     check(traceGridSize(1, 1, tier) == TraceGridSize {1, 1});
 };
 
+auto tPhoneGrid = test("RayTracingTier/aReducedPhoneTracesAtHalfItsDrawable") = []
+{
+    auto reduced = makeRayTracingTier(RayTracingProfile::Reduced);
+    auto grid = traceGridSize(3152, 1772, reduced);
+    check(grid == TraceGridSize {1576, 886});
+    check(fitTraceGrid(grid, reduced) == grid);
+};
+
 auto tFittedGrid = test("RayTracingTier/theGridFitsTheSmallestBinding") = []
 {
     auto full = makeRayTracingTier(RayTracingProfile::Full);

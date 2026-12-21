@@ -23,7 +23,7 @@ dependency fetched through CPM, never vendored or edited here.
   namespace `EACPModels::Blocks`: pieces a game builds its own renderer
   from (`Program`, `Mesh`, `Culling`, `Instances`, `Shadows`, `Shading`,
   `Sky`, `Quality`, `Bloom`, `GBuffer`, `Temporal`, `Exposure`, `Grading`,
-  `Trace`, `Volumetrics`, `Focus`).
+  `Trace`, `Volumetrics`, `Focus`, `Blur`).
   `Apps/BlocksScene` assembles them as a game would.
 - `Lib/EACPModelsRender` — the `eacp-models-render` PBR renderer, namespace
   `EACPModels::Render`, included as `<EACPModelsRender/EACPModelsRender.h>`.

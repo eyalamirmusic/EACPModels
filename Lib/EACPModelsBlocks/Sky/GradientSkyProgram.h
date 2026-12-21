@@ -16,19 +16,29 @@ struct SkyCornerVertex final
 // the blocksToneCurve override like the game's own shaders.
 struct GradientSkyProgram final : ComposedProgram
 {
-    GradientSkyProgram() { compile(); }
+    GradientSkyProgram()
+    {
+        compile();
+        haze.set(FogSettings {});
+    }
 
     void reflectMembers(GPU::ShaderVisitor& visitor) override
     {
         gradient.visit(visitor);
+        haze.visit(visitor);
         EACP_GPU_FIELDS(visitor,
                         cameraForward,
                         cameraRight,
                         cameraUp,
                         lensScale,
                         towardSun,
-                        sunColour)
+                        sunColour,
+                        eyePosition)
     }
+
+    // Fades the gradient into the haze seen from eye, the sun's glow staying
+    // in front of it; off until set.
+    void setHaze(const FogSettings& fog, const Vec3& eye);
 
     // The camera's unit basis, its vertical field of view in radians and the
     // view's width over height.
@@ -51,5 +61,7 @@ struct GradientSkyProgram final : ComposedProgram
     GPU::Uniform<GPU::Float3> towardSun;
     // Linear; black for no sun.
     GPU::Uniform<GPU::Float3> sunColour;
+    HazeUniforms haze;
+    GPU::Uniform<GPU::Float3> eyePosition;
 };
 } // namespace EACPModels::Blocks

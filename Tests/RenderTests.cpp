@@ -5,6 +5,7 @@
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Maths/Maths.h>
+#include <eacp/Core/Platform/Platform.h>
 #include <eacp/GPU/GPU.h>
 #include <eacp/TestSupport/Pixels.h>
 
@@ -918,4 +919,38 @@ auto tBrdfLutOrientation = test("Render/BrdfLutReadsRoughnessTopDown") = []
     auto expectedRough = integrateSpecularBrdf(1.f, 1.f, 1024);
     auto roughTotal = (expectedRough.x + expectedRough.y) * radiance.x;
     check(std::abs(rough.x - roughTotal) < 0.06f);
+};
+
+auto tTracingAffordable = test("DeviceQuality/onlyFullQualityAffordsRayTracing") = []
+{
+    check(rayTracingIsAffordable(DeviceQuality::Full));
+    check(!rayTracingIsAffordable(DeviceQuality::Reduced));
+
+    auto expected = qualityForThisDevice() == DeviceQuality::Full;
+    check(rayTracingIsAffordable() == expected);
+
+    if (eacp::Platform::isWeb() || eacp::Platform::isIOS()
+        || eacp::Platform::isAndroid())
+        check(!rayTracingIsAffordable(), "not on the web or a phone");
+};
+
+auto tQualityBudget = test("DeviceQuality/reducedQualityDrawsAboutAMegapixel") = []
+{
+    check(renderPixelBudgetFor(DeviceQuality::Full)
+          == Blocks::defaultRenderPixelBudget);
+    check(renderPixelBudgetFor(DeviceQuality::Reduced) == reducedRenderPixelBudget);
+    check(reducedRenderPixelBudget >= 0.8e6 && reducedRenderPixelBudget <= 1.0e6);
+
+    check(renderScaleFor(DeviceQuality::Reduced, 1280, 720) == 1.f, "fits");
+    check(renderScaleFor(DeviceQuality::Full, 2560, 1440) == 1.f, "fits");
+
+    auto phone = Blocks::UpscaleSize {3840, 2160};
+    auto scale = renderScaleFor(DeviceQuality::Reduced, phone.width, phone.height);
+    auto input = Blocks::getUpscaleInputSize(phone, scale);
+    auto drawn = static_cast<double>(input.width) * input.height;
+    check(scale < 0.5f);
+    check(drawn <= reducedRenderPixelBudget * 1.01);
+    check(drawn >= reducedRenderPixelBudget * 0.95);
+
+    check(renderScaleFor(DeviceQuality::Full, phone.width, phone.height) > scale);
 };

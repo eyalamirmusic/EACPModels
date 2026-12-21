@@ -114,6 +114,25 @@ bool drawsBehindTransmission(const GpuMaterial& material, bool forceUnlit)
            && isTransmissive(material, forceUnlit);
 }
 
+Blocks::FogSettings fogFor(const RenderOptions& options, const GpuModel& model)
+{
+    auto fog = options.fog;
+
+    if (!fog.sunFromLight)
+        return fog;
+
+    for (const auto& light: model.lights)
+    {
+        if (light.type == LightType::Directional)
+        {
+            fog.haze.towardSun = -light.direction;
+            break;
+        }
+    }
+
+    return fog;
+}
+
 // Clear glass a lens focuses through: thin-walled, or a slab thin enough (in
 // the mesh's units) to barely move what is behind it, and smooth enough not
 // to blur it.
@@ -513,6 +532,7 @@ const GPU::Texture& Renderer::hdrTargetFor(const HdrTargetKey& key)
         return *hdrTexture;
 
     hdrKey = key;
+    hdrTexture.reset();
     hdrTexture =
         makeHdrTarget(key.width, key.height, key.sampleCount, key.clearColor);
 
@@ -530,7 +550,10 @@ const GPU::Texture& Renderer::expandedScene(GPU::Frame& frame,
 
     if (!expandedTexture.has_value() || expandedTexture->width() != target.width()
         || expandedTexture->height() != target.height())
+    {
+        expandedTexture.reset();
         expandedTexture = makeExpandedTarget(target.width(), target.height());
+    }
 
     if (!expandedTexture->isValid())
         return target;
@@ -712,12 +735,14 @@ void Renderer::render(GPU::Frame& frame,
                       options.shadows);
 
     auto aspect = static_cast<float>(width) / static_cast<float>(height);
-    auto drawsGBuffer = options.gBuffer || options.temporalAntialiasing.enabled
-                        || upscales || options.anyRayTracing()
-                        || options.lightShafts.enabled
-                        || options.depthOfField.enabled;
+    auto drawsGBuffer =
+        options.gBuffer || options.temporalAntialiasing.enabled || upscales
+        || options.anyRayTracing() || options.lightShafts.enabled
+        || options.depthOfField.enabled || options.motionBlur.enabled;
 
     focusSeesPastGlass = false;
+    tracesBehindGlass = false;
+    overlayTracedThisFrame = false;
 
     if (drawsGBuffer)
     {
@@ -786,6 +811,7 @@ void Renderer::render(GPU::Frame& frame,
     const auto* scene = &expandedScene(frame, target);
     resolveWeight = 0.f;
     tracedThisFrame = false;
+    overlayTracedThisFrame = false;
 
     if (options.lightShafts.enabled)
         scene = &lightShaftsOver(frame, *scene, model, camera, options, aspect);
@@ -804,6 +830,11 @@ void Renderer::render(GPU::Frame& frame,
         motion != nullptr && options.depthOfField.enabled
         && focus.render(frame, *scene, *motion, options.depthOfField))
         scene = focus.getResult();
+
+    if (const auto* motion = gBufferTargets.getMotion();
+        motion != nullptr && options.motionBlur.enabled
+        && shutterBlur.render(frame, *scene, *motion, options.motionBlur))
+        scene = shutterBlur.getResult();
 
     exposureChain.render(frame, *scene, options.autoExposure);
     auto withBloom = bloomChain.render(frame, *scene, options.bloom);
@@ -944,6 +975,9 @@ void Renderer::drawGBuffer(GPU::Frame& frame,
         shader.currentViewProjection = current;
         shader.previousViewProjection = previousViewProjection;
         shader.cameraPosition = camera.eye;
+        shader.rain.set(options.rainOnGlass,
+                        options.timeSeconds,
+                        isTransmissive(material, options.unlit));
 
         bindGBufferMaterial(shader, model, material, primitive);
         bindGBufferJointMatrices(
@@ -964,17 +998,22 @@ void Renderer::drawGBuffer(GPU::Frame& frame,
             drawItem(pass, item);
     };
 
+    auto layered = options.anyRayTracing();
     auto solid = Vector<DrawItem> {};
-    auto thinGlass = Vector<DrawItem> {};
+    auto glass = Vector<DrawItem> {};
+    auto focusesThroughAny = false;
 
     for (const auto& item: lists.opaque)
     {
         auto focusesThrough = options.depthOfField.enabled
                               && isThinClearGlass(*item.material, options.unlit);
-        (focusesThrough ? thinGlass : solid).add(item);
+        auto tracedOver =
+            layered && drawsBehindTransmission(*item.material, options.unlit);
+        focusesThroughAny = focusesThroughAny || focusesThrough;
+        (focusesThrough || tracedOver ? glass : solid).add(item);
     }
 
-    if (thinGlass.empty())
+    if (glass.empty())
     {
         auto pass = gBufferTargets.beginPass(frame);
         drawItems(pass, solid);
@@ -986,10 +1025,13 @@ void Renderer::drawGBuffer(GPU::Frame& frame,
         drawItems(pass, solid);
     }
 
-    focusSeesPastGlass = gBufferTargets.snapshotMotion(frame);
+    auto snapshotted = layered ? gBufferTargets.snapshotLayer(frame)
+                               : gBufferTargets.snapshotMotion(frame);
+    tracesBehindGlass = layered && snapshotted;
+    focusSeesPastGlass = focusesThroughAny && snapshotted;
 
     auto pass = gBufferTargets.resumePass(frame);
-    drawItems(pass, thinGlass);
+    drawItems(pass, glass);
 }
 
 void Renderer::rememberFrame(const GpuModel& model,
@@ -1107,6 +1149,11 @@ const Blocks::DepthOfField& Renderer::depthOfField() const
     return focus;
 }
 
+const Blocks::MotionBlur& Renderer::motionBlur() const
+{
+    return shutterBlur;
+}
+
 void Renderer::resetTemporalHistory()
 {
     temporal.resetHistory();
@@ -1194,7 +1241,17 @@ void Renderer::traceLighting(GPU::Frame& frame,
         Blocks::TraceCamera::fromView(camera.view, camera.verticalFov, aspect);
     auto settings = tracedSettingsFor(options);
 
-    if (!traced.render(frame, gBufferTargets, traceCamera, settings))
+    const auto* behindSurface = gBufferTargets.getSurfaceSnapshot();
+    const auto* behindMotion = gBufferTargets.getMotionSnapshot();
+    auto layered =
+        tracesBehindGlass && behindSurface != nullptr && behindMotion != nullptr;
+
+    auto rendered =
+        layered ? traced.render(
+                      frame, *behindSurface, *behindMotion, traceCamera, settings)
+                : traced.render(frame, gBufferTargets, traceCamera, settings);
+
+    if (!rendered)
         return;
 
     const auto& channels = traced.shadowLights();
@@ -1205,25 +1262,46 @@ void Renderer::traceLighting(GPU::Frame& frame,
     tracedFrameView = {
         traceCamera.forward.x, traceCamera.forward.y, traceCamera.forward.z, 0.f};
     tracedFrameLights = {channel(0), channel(1), channel(2), 0.f};
+
+    overlayTracedThisFrame = layered
+                             && traced.renderOverlay(frame,
+                                                     *gBufferTargets.getSurface(),
+                                                     *gBufferTargets.getMotion(),
+                                                     *behindMotion,
+                                                     traceCamera,
+                                                     settings);
+}
+
+bool Renderer::readsTracedLighting(bool overTracedLayer) const
+{
+    if (overTracedLayer && tracesBehindGlass)
+        return overlayTracedThisFrame;
+
+    return tracedThisFrame;
 }
 
 void Renderer::bindTracedLighting(PbrShader& shader,
                                   int targetWidth,
-                                  int targetHeight)
+                                  int targetHeight,
+                                  bool overTracedLayer)
 {
     auto inverseWidth = 1.f / static_cast<float>(std::max(targetWidth, 1));
     auto inverseHeight = 1.f / static_cast<float>(std::max(targetHeight, 1));
-    const auto* result = tracedThisFrame ? traced.result() : nullptr;
+    auto overlay = overTracedLayer && tracesBehindGlass;
+    const auto* result = !readsTracedLighting(overTracedLayer) ? nullptr
+                         : overlay ? traced.overlayResult()
+                                   : traced.result();
 
     if (result != nullptr)
     {
-        auto grid = traced.gridSize();
+        auto grid = overlay ? traced.overlayGridSize() : traced.gridSize();
         shader.traced = *result;
         shader.tracedGrid = Vec4 {static_cast<float>(grid.width),
                                   static_cast<float>(grid.height),
                                   inverseWidth,
                                   inverseHeight};
-        shader.tracedLights = tracedFrameLights;
+        shader.tracedLights =
+            overlay ? Vec4 {-1.f, -1.f, -1.f, 0.f} : tracedFrameLights;
         shader.tracedView = tracedFrameView;
         return;
     }
@@ -1301,6 +1379,8 @@ const GPU::Texture& Renderer::lightShaftsOver(GPU::Frame& frame,
 
 void Renderer::drawSky(GPU::RenderPass& pass,
                        const Mat4& view,
+                       const Vec3& eye,
+                       const Blocks::FogSettings& fog,
                        const Mat4& projection,
                        GPU::PixelFormat colorFormat,
                        int sampleCount,
@@ -1316,6 +1396,8 @@ void Renderer::drawSky(GPU::RenderPass& pass,
     skyOptions.intensity = options.environmentIntensity;
     skyOptions.blur = options.skyBlur;
     skyOptions.resolveWeight = resolveWeight;
+    skyOptions.fog = fog;
+    skyOptions.eye = eye;
     sky.draw(pass, *environmentLighting, view, projection, skyOptions);
 }
 
@@ -1358,6 +1440,7 @@ int Renderer::drawScenePart(GPU::RenderPass& pass,
     auto projection = jitteredProjection(camera, aspect);
     auto viewProjection = projection * viewMatrix;
     auto cameraPosition = camera.eye;
+    auto fog = fogFor(options, model);
     auto drawsShadows = options.shadows.enabled && shadowMaps.hasMaps();
     auto environmentForDraws = pbrEnvironment(options);
 
@@ -1414,6 +1497,7 @@ int Renderer::drawScenePart(GPU::RenderPass& pass,
             auto mirrored = (item.pose.mirrored != paletteMirrored) != batchMirrored;
 
             auto isBlend = material.alphaMode == AlphaMode::Blend;
+            auto overTracedLayer = drawsBehindTransmission(material, options.unlit);
 
             auto key = PipelineKey {};
             key.colorFormat = colorFormat;
@@ -1436,13 +1520,18 @@ int Renderer::drawScenePart(GPU::RenderPass& pass,
             key.features.instances = item.batch != nullptr;
             key.features.multiscatter =
                 options.multiscatterSpecular && !key.features.unlit;
-            key.features.tracedLighting = tracedThisFrame && !key.features.unlit;
+            key.features.tracedLighting =
+                readsTracedLighting(overTracedLayer) && !key.features.unlit;
 
             auto& shader = shaderFor(key);
             shader.modelMatrix = item.pose.worldMatrix;
             shader.normalMatrix = item.pose.normalMatrix;
             shader.viewProjection = viewProjection;
             shader.cameraPosition = cameraPosition;
+            shader.haze.set(fog);
+            shader.rain.set(options.rainOnGlass,
+                            options.timeSeconds,
+                            isTransmissive(material, options.unlit));
             bindMaterial(shader,
                          model,
                          material,
@@ -1461,7 +1550,8 @@ int Renderer::drawScenePart(GPU::RenderPass& pass,
             bindEnvironment(shader, model, environmentForDraws);
             bindSceneColour(shader, model, scene);
             shadowMaps.bind(shader, model);
-            bindTracedLighting(shader, pass.targetWidth(), pass.targetHeight());
+            bindTracedLighting(
+                shader, pass.targetWidth(), pass.targetHeight(), overTracedLayer);
             setInstanceTransforms(shader, model, item.batch);
 
             pass.bind(shader, *primitive.vertexBuffer);
@@ -1477,7 +1567,14 @@ int Renderer::drawScenePart(GPU::RenderPass& pass,
     if (part != ScenePart::afterCopy)
     {
         drawList(lists.opaque);
-        drawSky(pass, viewMatrix, projection, colorFormat, sampleCount, options);
+        drawSky(pass,
+                viewMatrix,
+                cameraPosition,
+                fog,
+                projection,
+                colorFormat,
+                sampleCount,
+                options);
     }
 
     if (part == ScenePart::everything)
