@@ -1487,19 +1487,29 @@ struct PbrShader final : Blocks::ComposedProgram
 
         // KHR_materials_dispersion: red and blue refract through iors spread
         // either side of the material's (glTF-Sample-Renderer's spread of
-        // (ior - 1) * 0.025 * dispersion), each read along its own ray.
+        // (ior - 1) * 0.025 * dispersion), each read along its own ray. The
+        // two reads share one loop body: written out twice, WARP on ARM64
+        // crashes compiling the DXIL.
         ifThen(hasDispersion,
                [&]
                {
                    auto spread = (ior - 1.f) * 0.025f * layers[3].z();
-                   auto channelThrough = [&](const Float& channelIor)
+                   auto side = var(constant(-1.f));
+                   auto red = var(lightThrough.get());
+                   auto blue = var(lightThrough.get());
+                   auto readChannel = [&]
                    {
+                       auto channelIor = ior + side.get() * spread;
                        auto bent = normalize(refract(-v, n, 1.f / channelIor));
-                       return throughAlong(bent, bent * thickness * fragModelScale);
+                       auto through =
+                           throughAlong(bent, bent * thickness * fragModelScale);
+                       red = select(side.get() < 0.f, through, red.get());
+                       blue = select(side.get() > 0.f, through, blue.get());
+                       side = side.get() + 2.f;
                    };
-                   auto red = channelThrough(ior - spread);
-                   auto blue = channelThrough(ior + spread);
-                   lightThrough = float3(red.x(), lightThrough.get().y(), blue.z());
+                   loop(side.get() < 2.f, readChannel);
+                   lightThrough =
+                       float3(red.get().x(), lightThrough.get().y(), blue.get().z());
                });
 
         auto reflectedShare = f0 * viewTable.x() + f90 * viewTable.y();
