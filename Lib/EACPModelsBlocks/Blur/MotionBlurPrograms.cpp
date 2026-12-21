@@ -57,7 +57,7 @@ void MotionBlurTileProgram::define()
 
 MotionBlurProgram::MotionBlurProgram()
 {
-    sceneImage.sampling = {TextureFilter::Linear, TextureAddressMode::Clamp};
+    sceneImage.sampling = {TextureFilter::Nearest, TextureAddressMode::Clamp};
     motionImage.sampling = {TextureFilter::Nearest, TextureAddressMode::Clamp};
     tileImage.sampling = {TextureFilter::Nearest, TextureAddressMode::Clamp};
     compile();
