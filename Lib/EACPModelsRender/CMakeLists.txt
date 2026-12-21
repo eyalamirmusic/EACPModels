@@ -5,6 +5,7 @@ target_sources(eacp-models-render PRIVATE
         Analysis/ImageAnalysis.cpp
         Analysis/ImageComparison.cpp
         Deformation.cpp
+        DeviceQuality.cpp
         Environment/EnvironmentLighting.cpp
         Environment/SkyRenderer.cpp
         FlyThroughCamera.cpp

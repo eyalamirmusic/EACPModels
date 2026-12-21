@@ -210,9 +210,7 @@ void VaultView::cut()
 
 void VaultView::setRayTracing(bool on)
 {
-    options.rtReflections = on;
-    options.rtShadows = on;
-    options.rtAo = on;
+    setRayTracedLighting(options, on);
 }
 
 // The fly-through pulls focus to the exhibit in the middle of the picture

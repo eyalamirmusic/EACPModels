@@ -1,7 +1,5 @@
 #include "VaultLook.h"
 
-#include <eacp/Core/Platform/Platform.h>
-
 namespace VaultDemo
 {
 namespace
@@ -92,22 +90,6 @@ ShadowSettings vaultShadows(VaultQuality quality)
 }
 } // namespace
 
-std::string_view qualityName(VaultQuality quality)
-{
-    return quality == VaultQuality::Full ? "full" : "reduced";
-}
-
-VaultQuality qualityForThisDevice()
-{
-    if (Platform::isWeb() || Platform::isIOS() || Platform::isAndroid())
-        return VaultQuality::Reduced;
-
-    if (drawsOnSoftwareRasteriser())
-        return VaultQuality::Reduced;
-
-    return VaultQuality::Full;
-}
-
 RenderOptions makeVaultOptions(VaultQuality quality)
 {
     auto options = RenderOptions {};
@@ -129,13 +111,7 @@ RenderOptions makeVaultOptions(VaultQuality quality)
 
 void enableRayTracedEffects(RenderOptions& options, VaultQuality quality)
 {
-    options.rtReflections = true;
-    options.rtShadows = true;
-    options.rtAo = true;
-    options.rtAoRadius = 0.5f;
-    options.rayTracingTier = Blocks::makeRayTracingTier(
-        quality == VaultQuality::Full ? Blocks::RayTracingProfile::Full
-                                      : Blocks::RayTracingProfile::Reduced);
+    enableRayTracedLighting(options, quality, 0.5f);
     options.lightShafts = vaultLightShafts(quality);
     options.depthOfField = vaultDepthOfField();
 }
