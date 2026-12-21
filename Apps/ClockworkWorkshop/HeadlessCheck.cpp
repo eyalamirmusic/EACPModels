@@ -433,6 +433,7 @@ int runCheck(const std::optional<FilePath>& file,
            Strings::format("under a still camera {:.2f}% of the frame moves in 1 s",
                            animated * 100.f));
 
+    auto temporal = view.options.temporalAntialiasing.enabled;
     view.options.temporalAntialiasing.enabled = false;
     auto shadowed = settledFrame(view);
     auto tracedShadows = view.options.rtShadows;
@@ -441,7 +442,7 @@ int runCheck(const std::optional<FilePath>& file,
     auto unshadowed = settledFrame(view);
     view.options.shadows.enabled = true;
     view.options.rtShadows = tracedShadows;
-    view.options.temporalAntialiasing.enabled = true;
+    view.options.temporalAntialiasing.enabled = temporal;
     auto change = brightnessChange(unshadowed, shadowed, darkenThreshold);
     saveFrame(unshadowed, saveDirectory, "still-camera-noshadows");
     expect(drewShadowMaps && change.darkened > 0.01f

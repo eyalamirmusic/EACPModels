@@ -594,7 +594,8 @@ frames headlessly and verifies them, with no window.
   occlusion reaching 0.35 m are on, denoised by temporal antialiasing, at
   the tier `qualityForThisDevice` picks (`enableRayTracedLighting`),
   except on a software rasteriser (`rayTracingIsAffordable`), where they
-  start off and `T` turns them on.
+  start off, the scene multisampled without temporal antialiasing, and `T`
+  turns them on.
   `Space` pause, `F` the
   fly-through or an orbit camera (`FlyThroughCamera`, which LitScene
   shares), `S` shadows, `G` bloom, `A` temporal antialiasing, `T` ray

@@ -51,6 +51,9 @@ struct WorkshopView final : TouchNavigable<GPU::GPUView>
     // Starts temporal antialiasing's and the traced lighting's history
     // afresh, as after a jump in time or a camera switch.
     void cut();
+
+    // Ray traced, the scene is single-sampled and resolved by temporal
+    // antialiasing; without, it is multisampled with no temporal history.
     void setRayTracing(bool on);
 
     void update(Threads::FrameTime time) override;

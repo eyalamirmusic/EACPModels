@@ -86,15 +86,13 @@ WorkshopView::WorkshopView(const std::optional<FilePath>& file)
     setGrabsFocusOnMouseDown(true);
 
     options.shadows.enabled = true;
-    options.sampleCount = 1;
     options.exposure = workshopExposure;
     options.tonemapper = workshopTonemapper;
     options.showSky = true;
     options.environmentIntensity = workshopEnvironmentIntensity;
     options.bloom = workshopBloom();
-    options.temporalAntialiasing.enabled = true;
     enableRayTracedLighting(options, qualityForThisDevice(), workshopAoRadius);
-    setRayTracedLighting(options, rayTracingIsAffordable());
+    setRayTracing(rayTracingIsAffordable());
 
     auto loaded = file ? loadScene(importModel(*file), file->fileName())
                        : loadScene(importWorkshop(), "Workshop.glb");
@@ -210,6 +208,9 @@ void WorkshopView::cut()
 void WorkshopView::setRayTracing(bool on)
 {
     setRayTracedLighting(options, on);
+    options.temporalAntialiasing.enabled = on;
+    options.sampleCount = on ? 1 : RenderOptions {}.sampleCount;
+    options.sampleShading = !on && !drawsOnSoftwareRasteriser();
 }
 
 void WorkshopView::flickerCandles()
