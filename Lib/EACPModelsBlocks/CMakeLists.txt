@@ -33,6 +33,7 @@ target_sources(eacp-models-blocks PRIVATE
         Temporal/TemporalAntialiasing.cpp
         Temporal/TemporalJitter.cpp
         Temporal/TemporalResolveProgram.cpp
+        Temporal/TemporalSharpenProgram.cpp
         Temporal/TemporalUpscaling.cpp
         Textures/ImageTextures.cpp
         Textures/TextureArrays.cpp
@@ -81,6 +82,7 @@ eacp_add_precompiled_shaders(eacp-models-blocks
             Shadows/ShadowReceiver.cpp
             Sky/GradientSkyProgram.cpp
             Temporal/TemporalResolveProgram.cpp
+            Temporal/TemporalSharpenProgram.cpp
             Trace/CameraRays.cpp
             Trace/HitShading.cpp
             Trace/RayQueryTraceKernels.cpp

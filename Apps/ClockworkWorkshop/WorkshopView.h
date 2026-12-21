@@ -60,6 +60,7 @@ struct WorkshopView final : TouchNavigable<GPU::GPUView>
     AnimatedModel workshop;
     std::string sceneName;
     FlyThroughCamera camera;
+    OrbitLimits navigation;
     RenderOptions options;
     Renderer renderer;
 
@@ -68,6 +69,7 @@ private:
     // afresh, as after a jump in time or a camera switch.
     void cut();
     void useNightEnvironment();
+    void reframe();
     void flickerCandles();
     void useOrbitCamera();
     void updateTitle();

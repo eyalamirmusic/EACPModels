@@ -5,6 +5,7 @@
 #include "../Shadows/ShadowCasters.h"
 #include "../Sky/GradientSkyProgram.h"
 #include "../Temporal/TemporalResolveProgram.h"
+#include "../Temporal/TemporalSharpenProgram.h"
 #include "../Trace/CameraRays.h"
 #include "../Trace/HitShading.h"
 #include "../Trace/RayQueryTraceKernels.h"
@@ -37,7 +38,7 @@ EACP_SHADER_SET()
     visit<BloomDownsampleProgram, BloomUpsampleProgram>();
     visitWithOverrides<BloomCompositeProgram>(
         makeBlockVariants({}, listAllToneCurves()));
-    visit<TemporalResolveProgram>();
+    visit<TemporalResolveProgram, TemporalSharpenProgram>();
     visit<LuminanceMeasureProgram, LuminanceReduceProgram, ExposureAdaptProgram>();
     visit<CameraRayKernel, RayQueryClosestHitKernel, RayQueryAnyHitKernel>();
     visit<TemporalAccumulationKernel, AtrousKernel, SignalToTextureKernel>();

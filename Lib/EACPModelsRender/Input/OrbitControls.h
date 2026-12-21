@@ -19,18 +19,29 @@ namespace Graphics = eacp::Graphics;
 bool isReframeClick(const Graphics::MouseEvent& event);
 bool isPanDrag(const Graphics::MouseEvent& event);
 
+// Each gesture is scaled by the limits' sensitivity and, with a room, keeps
+// the camera inside it (OrbitCamera::keepInside).
+
 // Orbits or pans by the drag's delta; viewportHeight is the view's height in
-// the same points, which makes a pan follow the pointer.
+// the same points, which makes a pan follow the pointer at sensitivity 1.
 bool dragOrbitCamera(OrbitCamera& camera,
                      const Graphics::MouseEvent& event,
-                     float viewportHeight);
+                     float viewportHeight,
+                     const OrbitLimits& limits = {});
 
 // What one wheel event multiplies the distance by: a precise (trackpad)
 // delta is in points, a notched wheel's in lines.
-float wheelDollyFactor(const Graphics::MouseEvent& event);
+float wheelDollyFactor(const Graphics::MouseEvent& event, float sensitivity = 1.f);
 
-bool wheelOrbitCamera(OrbitCamera& camera, const Graphics::MouseEvent& event);
-bool magnifyOrbitCamera(OrbitCamera& camera, const Graphics::MouseEvent& event);
+bool wheelOrbitCamera(OrbitCamera& camera,
+                      const Graphics::MouseEvent& event,
+                      const OrbitLimits& limits = {});
+bool magnifyOrbitCamera(OrbitCamera& camera,
+                        const Graphics::MouseEvent& event,
+                        const OrbitLimits& limits = {});
+
+// Keeps the camera inside the limits' room, when they have one.
+void keepWithinLimits(OrbitCamera& camera, const OrbitLimits& limits);
 
 // 0 for the 1 key through 8 for the 9 key, -1 for any other key: picking a
 // clip, a light or a scene by number.

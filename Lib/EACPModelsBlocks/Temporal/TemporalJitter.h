@@ -22,6 +22,11 @@ struct TemporalSettings final
 
     // Jitter positions before the sequence repeats (at least 1).
     int jitterSampleCount = 8;
+
+    // Contrast-adaptive sharpening of the result (TemporalSharpenProgram),
+    // which wins back the detail the history's blend softens: 0 draws no
+    // pass and gives the resolve as it is, 1 is the strongest.
+    float sharpness = 0.f;
 };
 
 // The radical inverse of index in base: 0.5, 0.25, 0.75, 0.125... for base 2

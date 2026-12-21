@@ -55,17 +55,17 @@ auto tLayoutOdd = test("SceneColourLayout/oddSidesRoundUp") = []
 
 auto tLayoutLarge = test("SceneColourLayout/largeTargetsScaleDown") = []
 {
-    auto fullHd = SceneColourLayout::forTarget(1920, 1080);
-    check(fullHd.factor == 2);
-    check(fullHd.levels[0].width == 960 && fullHd.levels[0].height == 540);
-
     auto ultraHd = SceneColourLayout::forTarget(3840, 2160);
-    check(ultraHd.factor == 4);
-    check(ultraHd.levels[0].width == 960);
+    check(ultraHd.factor == 1, "4K keeps its full resolution");
+    check(ultraHd.levels[0].width == 3840 && ultraHd.levels[0].height == 2160);
 
-    auto huge = SceneColourLayout::forTarget(8192, 4096);
+    auto eightK = SceneColourLayout::forTarget(7680, 4320);
+    check(eightK.factor == 2);
+    check(eightK.levels[0].width == 3840);
+
+    auto huge = SceneColourLayout::forTarget(32768, 16384);
     check(huge.factor == 4, "the factor stops at 4");
-    check(huge.levels[0].width == 2048);
+    check(huge.levels[0].width == 8192);
 
     check(SceneColourLayout::forTarget(0, 10).empty());
 };

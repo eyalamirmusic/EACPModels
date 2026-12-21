@@ -41,6 +41,20 @@ public:
     GPU::RenderPass beginPass(GPU::Frame& frame,
                               std::string_view label = "G-buffer") const;
 
+    // Like beginPass, but keeps the depth for a later resumePass, so the
+    // caller can copy the targets between the two (snapshotMotion).
+    GPU::RenderPass beginResumablePass(GPU::Frame& frame,
+                                       std::string_view label = "G-buffer") const;
+
+    // Draws on over what a resumable pass left, clearing nothing.
+    GPU::RenderPass resumePass(GPU::Frame& frame,
+                               std::string_view label = "G-buffer, resumed") const;
+
+    // Copies the motion target as it stands, with no pass open, for a reader
+    // that should not see what is drawn after it: DepthOfField looking past
+    // thin glass drawn in a resumed pass. False when the copy can't be made.
+    bool snapshotMotion(GPU::Frame& frame);
+
     // The pipeline state of a program drawing into that pass: both formats,
     // single-sampled, a LessEqual depth test that writes. Culling and
     // topology are the caller's.
@@ -52,8 +66,17 @@ public:
     const GPU::Texture* getSurface() const;
     const GPU::Texture* getMotion() const;
 
+    // The last snapshotMotion copy; null before one.
+    const GPU::Texture* getMotionSnapshot() const;
+
 private:
+    GPU::RenderPass openPass(GPU::Frame& frame,
+                             std::string_view label,
+                             bool clear,
+                             GPU::DepthAction depthAction) const;
+
     std::optional<GPU::Texture> surface;
     std::optional<GPU::Texture> motion;
+    std::optional<GPU::Texture> motionSnapshot;
 };
 } // namespace EACPModels::Blocks

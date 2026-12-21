@@ -147,6 +147,108 @@ auto tLookAlong = test("OrbitCamera/lookAlongKeepsTheEyeAndDirection") = []
     check(nearlyEqual(orbit.distance, 2.f));
 };
 
+auto tSensitivity = test("OrbitControls/sensitivityScalesEveryGesture") = []
+{
+    auto gentle = OrbitLimits {.sensitivity = 0.25f};
+    auto left = eacp::Graphics::MouseButton::Left;
+
+    auto full = OrbitCamera {};
+    auto scaled = OrbitCamera {};
+    dragOrbitCamera(full, drag(left, 40.f, 0.f), 100.f);
+    dragOrbitCamera(scaled, drag(left, 40.f, 0.f), 100.f, gentle);
+    auto start = OrbitCamera {}.yaw;
+    check(nearlyEqual(scaled.yaw - start, (full.yaw - start) * 0.25f));
+
+    auto panned = OrbitCamera {};
+    auto quarterPanned = OrbitCamera {};
+    auto right = eacp::Graphics::MouseButton::Right;
+    dragOrbitCamera(panned, drag(right, 40.f, 0.f), 100.f);
+    dragOrbitCamera(quarterPanned, drag(right, 40.f, 0.f), 100.f, gentle);
+    check(nearlyEqual(length(quarterPanned.target), length(panned.target) * 0.25f));
+
+    auto notched = drag(left, 0.f, 1.f);
+    check(nearlyEqual(wheelDollyFactor(notched, 0.25f), std::exp(-0.025f)));
+
+    auto pinch = eacp::Graphics::MouseEvent {};
+    pinch.magnifyScale = 4.f;
+    auto zoomed = OrbitCamera {};
+    check(magnifyOrbitCamera(zoomed, pinch, {.sensitivity = 0.5f}));
+    check(nearlyEqual(zoomed.distance, 1.5f));
+};
+
+auto tInset = test("OrbitCamera/insetBoundsShrinksButNotPastTheCentre") = []
+{
+    auto room = Bounds {};
+    room.include(Vec3 {-2.f, 0.f, -0.2f});
+    room.include(Vec3 {2.f, 3.f, 0.2f});
+
+    auto inset = insetBounds(room, 0.25f);
+    check(nearVec3(inset.minimum, {-1.75f, 0.25f, 0.f}));
+    check(nearVec3(inset.maximum, {1.75f, 2.75f, 0.f}));
+    check(insetBounds(Bounds {}, 0.25f).empty());
+};
+
+auto tKeepInside = test("OrbitCamera/keepInsideHoldsTheTargetAndEyeInTheRoom") = []
+{
+    auto room = Bounds {};
+    room.include(Vec3 {-3.f, 0.f, -3.f});
+    room.include(Vec3 {3.f, 3.f, 3.f});
+
+    auto contains = [&](const Vec3& point)
+    {
+        constexpr auto slack = 1e-4f;
+        return point.x >= room.minimum.x - slack && point.x <= room.maximum.x + slack
+               && point.y >= room.minimum.y - slack
+               && point.y <= room.maximum.y + slack
+               && point.z >= room.minimum.z - slack
+               && point.z <= room.maximum.z + slack;
+    };
+
+    auto framed = OrbitCamera {};
+    framed.frame(room);
+    check(!contains(framed.eyePosition()));
+    auto kept = framed;
+    kept.keepInside(room);
+    check(contains(kept.target) && contains(kept.eyePosition()));
+    check(kept.target == framed.target && kept.yaw == framed.yaw
+          && kept.pitch == framed.pitch && kept.distance < framed.distance);
+
+    auto lookingOut = OrbitCamera {};
+    lookingOut.target = {0.f, 1.5f, 10.f};
+    lookingOut.yaw = 3.44f;
+    lookingOut.pitch = 0.1f;
+    lookingOut.distance = 9.f;
+    auto eyeBefore = lookingOut.eyePosition();
+    check(contains(eyeBefore) && !contains(lookingOut.target));
+    lookingOut.keepInside(room);
+    check(nearVec3(lookingOut.eyePosition(), eyeBefore));
+    check(contains(lookingOut.target));
+
+    auto pannedOut = OrbitCamera {};
+    pannedOut.target = {1.f, 1.f, 0.f};
+    pannedOut.distance = 1.f;
+    for (int step = 0; step < 50; ++step)
+        dragOrbitCamera(pannedOut,
+                        drag(eacp::Graphics::MouseButton::Right, -40.f, 0.f),
+                        100.f,
+                        {.room = room});
+    check(contains(pannedOut.target) && contains(pannedOut.eyePosition()));
+
+    auto dollied = OrbitCamera {};
+    dollied.target = {0.f, 1.f, 0.f};
+    dollied.distance = 1.f;
+    for (int step = 0; step < 50; ++step)
+        wheelOrbitCamera(dollied,
+                         drag(eacp::Graphics::MouseButton::Left, 0.f, -5.f),
+                         {.room = room});
+    check(contains(dollied.eyePosition()) && dollied.distance > 1.f);
+
+    auto free = OrbitCamera {};
+    dragOrbitCamera(
+        free, drag(eacp::Graphics::MouseButton::Right, -4000.f, 0.f), 100.f);
+    check(!contains(free.target));
+};
+
 auto tCoverage = test("ImageAnalysis/coverageCountsNonBackgroundPixels") = []
 {
     auto image = filledImage(10, 10, black);

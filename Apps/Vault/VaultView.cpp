@@ -25,6 +25,21 @@ int exhibitForKey(std::uint16_t keyCode)
     return -1;
 }
 
+// The mouse moves the orbit camera a third as far as the library's default,
+// and never closer than a margin to the room's walls, floor and ceiling:
+// Assets/src/Vault.py's ROOM_HALF_X, ROOM_HALF_Y and ROOM_HEIGHT, with
+// glTF's Y up.
+constexpr auto vaultOrbitSensitivity = 0.35f;
+constexpr auto vaultWallMargin = 0.25f;
+
+Bounds vaultRoom()
+{
+    auto room = Bounds {};
+    room.include(Vec3 {-4.f, 0.f, -3.2f});
+    room.include(Vec3 {4.f, 3.6f, 3.2f});
+    return insetBounds(room, vaultWallMargin);
+}
+
 const char* onOff(bool on)
 {
     return on ? "on" : "off";
@@ -43,6 +58,11 @@ VaultView::VaultView(const std::optional<FilePath>& file,
     setGrabsFocusOnMouseDown(true);
     renderer.setEnvironment(makeVaultEnvironment());
 
+    navigation.sensitivity = vaultOrbitSensitivity;
+
+    if (!file)
+        navigation.room = vaultRoom();
+
     auto loaded = file ? loadScene(importModel(*file), file->fileName())
                        : loadScene(importVault(), "Vault.glb");
 
@@ -50,6 +70,7 @@ VaultView::VaultView(const std::optional<FilePath>& file,
     {
         Console::print(Strings::format("Vault: {}", error));
         vault.setModel(makeMaterialGrid());
+        navigation.room.reset();
         camera.reset(vault.getModel(), vault.getGpuModel().bounds);
         sceneName = "Material grid (the vault did not load)";
     }
@@ -60,39 +81,40 @@ VaultView::VaultView(const std::optional<FilePath>& file,
     applyBenchSettings(benchSettings);
 }
 
-void VaultView::applyBenchSettings(const BenchSettings& settings)
+void VaultView::applyBenchSettings(const BenchSettings& benchToApply)
 {
-    fixedRenderScale = settings.autoScale ? std::nullopt : settings.renderScale;
-    wantsFullScreen = settings.fullScreen;
+    fixedRenderScale =
+        benchToApply.autoScale ? std::nullopt : benchToApply.renderScale;
+    wantsFullScreen = benchToApply.fullScreen;
 
-    if (settings.noUpscale)
+    if (benchToApply.noUpscale)
     {
         fixedRenderScale = 1.f;
         options.upscaling.enabled = false;
     }
 
-    if (settings.upscalerFallback)
+    if (benchToApply.upscalerFallback)
         GPU::Device::shared().setUpscalerFallback(true);
 
-    if (settings.noRayTracing)
+    if (benchToApply.noRayTracing)
         setRayTracing(false);
 
-    if (settings.noLightShafts)
+    if (benchToApply.noLightShafts)
         options.lightShafts.enabled = false;
 
-    if (settings.noDepthOfField)
+    if (benchToApply.noDepthOfField)
         wantsDepthOfField = false;
 
-    if (settings.noBloom)
+    if (benchToApply.noBloom)
         options.bloom.enabled = false;
 
-    if (settings.noTemporalAntialiasing)
+    if (benchToApply.noTemporalAntialiasing)
         options.temporalAntialiasing.enabled = false;
 
-    if (settings.noShadows)
+    if (benchToApply.noShadows)
         options.shadows.enabled = false;
 
-    if (settings.noAutoExposure)
+    if (benchToApply.noAutoExposure)
         options.autoExposure.enabled = false;
 }
 
@@ -116,6 +138,7 @@ bool VaultView::loadScene(ImportResult result, const std::string& name)
     }
 
     camera.reset(vault.getModel(), vault.getGpuModel().bounds);
+    keepWithinLimits(camera.orbit, navigation);
     cut();
 
     const auto& lights = vault.getGpuModel().lights;
@@ -172,6 +195,7 @@ bool VaultView::showExhibit(int index)
 
     camera.stopFollowing();
     camera.orbit = *closeUp;
+    keepWithinLimits(camera.orbit, navigation);
     cut();
     updateTitle();
     repaint();
@@ -260,6 +284,7 @@ void VaultView::useOrbitCamera()
         cut();
 
     camera.takeOver(vault.getModel(), vault.nodeWorlds());
+    keepWithinLimits(camera.orbit, navigation);
 }
 
 void VaultView::update(Threads::FrameTime time)
@@ -393,14 +418,14 @@ void VaultView::mouseDown(const Graphics::MouseEvent& event)
 void VaultView::mouseDragged(const Graphics::MouseEvent& event)
 {
     useOrbitCamera();
-    dragOrbitCamera(camera.orbit, event, getLocalBounds().h);
+    dragOrbitCamera(camera.orbit, event, getLocalBounds().h, navigation);
     updateTitle();
 }
 
 void VaultView::mouseWheel(const Graphics::MouseEvent& event)
 {
     useOrbitCamera();
-    wheelOrbitCamera(camera.orbit, event);
+    wheelOrbitCamera(camera.orbit, event, navigation);
 }
 
 void VaultView::mouseMagnify(const Graphics::MouseEvent& event)
@@ -408,7 +433,7 @@ void VaultView::mouseMagnify(const Graphics::MouseEvent& event)
     if (event.magnifyScale > 0.f)
     {
         useOrbitCamera();
-        magnifyOrbitCamera(camera.orbit, event);
+        magnifyOrbitCamera(camera.orbit, event, navigation);
     }
 }
 
@@ -423,12 +448,14 @@ void VaultView::keyDown(const Graphics::KeyEvent& event)
     else if (event.keyCode == F)
     {
         camera.toggle(vault.getModel(), vault.nodeWorlds());
+        keepWithinLimits(camera.orbit, navigation);
         cut();
     }
     else if (event.keyCode == R)
     {
         camera.stopFollowing();
         camera.orbit.frame(vault.getGpuModel().bounds);
+        keepWithinLimits(camera.orbit, navigation);
         cut();
     }
     else if (event.keyCode == S)

@@ -4,6 +4,8 @@
 #include <EACPModels/Maths/Bounds.h>
 #include <EACPModels/Scene/SceneCamera.h>
 
+#include <optional>
+
 namespace EACPModels::Render
 {
 // Where an orbit camera looks from once it has framed a model: turned to
@@ -15,6 +17,18 @@ struct OrbitFraming
     float pitch = 0.f;
     float zoom = 1.f;
 };
+
+// How far a user's gestures move an orbit camera, and where they may take it:
+// sensitivity scales every orbit, pan and dolly (below 1 is gentler), and
+// with a room the target and the eye stay inside it.
+struct OrbitLimits
+{
+    float sensitivity = 1.f;
+    std::optional<Bounds> room;
+};
+
+// The bounds shrunk by margin on every side, never past their centre.
+Bounds insetBounds(const Bounds& bounds, float margin);
 
 struct OrbitCamera
 {
@@ -40,6 +54,12 @@ struct OrbitCamera
     // looks are the camera's, the target `distance` in front of it.
     void lookAlong(const SceneCamera& camera);
 
+    // Brings the target and the eye inside the room. A target beyond the
+    // room seen from an eye inside it slides back along the view, so the
+    // picture holds; otherwise the target is clamped, and an eye outside
+    // comes in along the view, towards the target.
+    void keepInside(const Bounds& room);
+
     // The same target, direction and distance; the lens may differ.
     bool hasSameViewAs(const OrbitCamera& other) const;
 
@@ -49,6 +69,9 @@ struct OrbitCamera
     Mat4 viewProjectionMatrix(float aspectRatio) const;
 
     SceneCamera sceneCamera() const;
+
+private:
+    void fitClipPlanesToDistance();
 };
 
 // A default OrbitCamera framed on the bounds, as a SceneCamera.
