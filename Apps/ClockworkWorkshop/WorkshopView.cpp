@@ -94,6 +94,7 @@ WorkshopView::WorkshopView(const std::optional<FilePath>& file)
     options.bloom = workshopBloom();
     options.temporalAntialiasing.enabled = true;
     enableRayTracedLighting(options, qualityForThisDevice(), workshopAoRadius);
+    setRayTracedLighting(options, rayTracingIsAffordable());
 
     auto loaded = file ? loadScene(importModel(*file), file->fileName())
                        : loadScene(importWorkshop(), "Workshop.glb");

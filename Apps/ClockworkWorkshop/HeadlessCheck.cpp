@@ -18,7 +18,8 @@ constexpr auto skippedExitCode = 77;
 constexpr auto checkWidth = 480;
 constexpr auto checkHeight = 270;
 constexpr auto checkpoints = 4;
-constexpr auto settleFrames = 3;
+constexpr auto tracedSettleFrames = 3;
+constexpr auto temporalSettleFrames = 2;
 constexpr auto changeTolerance = 0.06f;
 constexpr auto darkenThreshold = 0.03f;
 constexpr auto blownOutBrightness = 0.97f;
@@ -247,14 +248,26 @@ BloomEffect measureBloom(const Graphics::Image& without, const Graphics::Image& 
     return effect;
 }
 
+int framesToSettle(const RenderOptions& options)
+{
+    if (options.anyRayTracing())
+        return tracedSettleFrames;
+
+    if (options.temporalAntialiasing.enabled)
+        return temporalSettleFrames;
+
+    return 1;
+}
+
 // The frame as the app shows it: the history started afresh, then drawn
 // until temporal antialiasing and the traced lighting's denoisers settle.
 Graphics::Image settledFrame(WorkshopView& view)
 {
     view.cut();
     auto image = Graphics::Image {};
+    auto frames = framesToSettle(view.options);
 
-    for (int frame = 0; frame < settleFrames; ++frame)
+    for (int frame = 0; frame < frames; ++frame)
         image = view.renderToImage(1.f);
 
     return image;

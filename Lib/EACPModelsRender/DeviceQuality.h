@@ -22,6 +22,11 @@ DeviceQuality qualityForThisDevice();
 
 Blocks::RayTracingProfile rayTracingProfileFor(DeviceQuality quality);
 
+// False on a software rasteriser, where even the reduced tier's traced
+// lighting multiplies a frame's cost: a demo that is not about ray tracing
+// starts with it off there.
+bool rayTracingIsAffordable();
+
 // Turns on ray-traced reflections, shadows and ambient occlusion reaching
 // aoRadius world units, at the quality's ray tracing tier.
 void enableRayTracedLighting(RenderOptions& options,

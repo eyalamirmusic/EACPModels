@@ -29,6 +29,11 @@ Blocks::RayTracingProfile rayTracingProfileFor(DeviceQuality quality)
                                           : Blocks::RayTracingProfile::Reduced;
 }
 
+bool rayTracingIsAffordable()
+{
+    return !drawsOnSoftwareRasteriser();
+}
+
 void enableRayTracedLighting(RenderOptions& options,
                              DeviceQuality quality,
                              float aoRadius)

@@ -592,15 +592,18 @@ frames headlessly and verifies them, with no window.
   lamp-lit desk and the dark corners stay clean. Ray-traced reflections
   (the brass and the glass), shadows and ambient
   occlusion reaching 0.35 m are on, denoised by temporal antialiasing, at
-  the tier `qualityForThisDevice` picks (`enableRayTracedLighting`).
+  the tier `qualityForThisDevice` picks (`enableRayTracedLighting`),
+  except on a software rasteriser (`rayTracingIsAffordable`), where they
+  start off and `T` turns them on.
   `Space` pause, `F` the
   fly-through or an orbit camera (`FlyThroughCamera`, which LitScene
   shares), `S` shadows, `G` bloom, `A` temporal antialiasing, `T` ray
   tracing, `=`/`-` exposure. Its `--check` renders
   four frames spread over the camera's path, each settled over three
-  frames, with and without bloom, and
+  frames when ray traced (two with only temporal antialiasing), with and
+  without bloom, and
   fails on a load error, a black or blown-out frame, a frame that was not
-  ray traced, a still scene, a
+  ray traced where tracing is on, a still scene, a
   seam, or bloom that darkens any pixel, hazes the frame or its dark
   regions, or haloes the brightest pixels in fewer than half the frames.
   `--bench` prints the time an off-screen frame takes, read back.
