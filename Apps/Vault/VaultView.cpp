@@ -78,6 +78,7 @@ VaultView::VaultView(const std::optional<FilePath>& file,
     // Temporal antialiasing settles over frames and auto-exposure adapts
     // over time, so the view draws continuously even while paused.
     setContinuous(true);
+    setRayTracing(rayTracingIsAffordable(quality));
     applyBenchSettings(benchSettings);
 }
 
@@ -347,17 +348,15 @@ void VaultView::enterFullScreen()
     }
 }
 
-// Full quality draws about Blocks::defaultRenderPixelBudget pixels and
-// upscales the rest; Reduced draws every pixel unless a scale is fixed.
+// Each quality draws about its renderPixelBudgetFor pixels and upscales the
+// rest, unless a scale is fixed.
 void VaultView::chooseRenderScale(Graphics::Point pixelSize)
 {
     if (fixedRenderScale)
         options.renderScale = *fixedRenderScale;
-    else if (quality == VaultQuality::Full)
-        options.renderScale = Blocks::getRenderScaleForPixelBudget(
-            static_cast<int>(pixelSize.x), static_cast<int>(pixelSize.y));
     else
-        options.renderScale = 1.f;
+        options.renderScale = renderScaleFor(
+            quality, static_cast<int>(pixelSize.x), static_cast<int>(pixelSize.y));
 }
 
 void VaultView::cycleRenderScale()

@@ -61,10 +61,12 @@ struct WorkshopView final : TouchNavigable<GPU::GPUView>
     std::string sceneName;
     FlyThroughCamera camera;
     OrbitLimits navigation;
+    DeviceQuality quality = qualityForThisDevice();
     RenderOptions options;
     Renderer renderer;
 
 private:
+    void chooseRenderScale(Graphics::Point pixelSize);
     // Starts temporal antialiasing's and the traced lighting's history
     // afresh, as after a jump in time or a camera switch.
     void cut();

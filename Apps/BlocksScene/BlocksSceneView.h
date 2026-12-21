@@ -47,6 +47,7 @@ struct SceneSettings final
     Blocks::CascadedShadowMapSettings cascades;
     Blocks::ToneCurve toneCurve = Blocks::ToneCurve::SoftShoulderGamma;
     bool cullInstances = true;
+    bool hazeOverSky = false;
 };
 
 class BlocksSceneView : public GPU::GPUView

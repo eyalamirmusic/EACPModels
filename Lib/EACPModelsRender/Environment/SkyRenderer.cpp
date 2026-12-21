@@ -64,6 +64,8 @@ void SkyRenderer::draw(GPU::RenderPass& pass,
     shader.intensity = options.intensity;
     shader.farDepth = options.reversedZ ? 0.f : 1.f;
     shader.resolveWeight = std::max(options.resolveWeight, 0.f);
+    shader.haze.set(options.fog);
+    shader.eyePosition = options.eye;
 
     pass.draw(shader);
 }

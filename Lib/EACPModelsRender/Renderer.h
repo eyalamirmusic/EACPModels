@@ -14,10 +14,13 @@
 
 #include <EACPModels/Scene/SceneCamera.h>
 #include <EACPModelsBlocks/Bloom/Bloom.h>
+#include <EACPModelsBlocks/Blur/MotionBlur.h>
 #include <EACPModelsBlocks/Exposure/AutoExposure.h>
+#include <EACPModelsBlocks/Focus/DepthOfField.h>
 #include <EACPModelsBlocks/GBuffer/GBufferTargets.h>
 #include <EACPModelsBlocks/Grading/ColourGrading.h>
-#include <EACPModelsBlocks/Focus/DepthOfField.h>
+#include <EACPModelsBlocks/Shading/Haze.h>
+#include <EACPModelsBlocks/Shading/RainOnGlass.h>
 #include <EACPModelsBlocks/Temporal/TemporalAntialiasing.h>
 #include <EACPModelsBlocks/Temporal/TemporalUpscaling.h>
 #include <EACPModelsBlocks/Trace/TracedLighting.h>
@@ -169,9 +172,29 @@ struct RenderOptions
     // default.
     Blocks::LightShaftSettings lightShafts;
 
+    // The blocks' exponential height fog (Blocks::Haze) over the scene, its
+    // glass and blended surfaces and the sky, in the scene's own shading
+    // through uniforms; light shafts add over it. With sunFromLight its sun
+    // glow faces the first directional light. Off by default.
+    Blocks::FogSettings fog;
+
     // The blocks' depth of field, after temporal antialiasing and before
     // auto-exposure and bloom. Off by default.
     Blocks::DepthOfFieldSettings depthOfField;
+
+    // The blocks' camera and object motion blur, along the G-buffer's
+    // motion, after depth of field and before auto-exposure and bloom. Off
+    // by default.
+    Blocks::MotionBlurSettings motionBlur;
+
+    // The blocks' procedural rain on every transmissive material's glass,
+    // bending what it refracts and reflects, animated by timeSeconds. Off by
+    // default.
+    Blocks::RainOnGlass rainOnGlass;
+
+    // The scene's clock, which animates the rain; 0 keeps a frame the same
+    // every time it is drawn.
+    float timeSeconds = 0.f;
 
     bool anyRayTracing() const { return rtReflections || rtShadows || rtAo; }
 };
@@ -322,9 +345,11 @@ struct Renderer
     // RenderOptions' rt options are off.
     const Blocks::TracedLighting& tracedLighting() const;
 
-    // The light shafts and depth of field the last render() drew.
+    // The light shafts, depth of field and motion blur the last render()
+    // drew.
     const Blocks::LightShafts& lightShafts() const;
     const Blocks::DepthOfField& depthOfField() const;
+    const Blocks::MotionBlur& motionBlur() const;
 
     // Forgets the previous frames: the next render() shows its own frame
     // alone, with no motion, and takes the exposure it measures as it is.
@@ -423,6 +448,8 @@ private:
 
     void drawSky(GPU::RenderPass& pass,
                  const Mat4& view,
+                 const Vec3& eye,
+                 const Blocks::FogSettings& fog,
                  const Mat4& projection,
                  GPU::PixelFormat colorFormat,
                  int sampleCount,
@@ -453,7 +480,13 @@ private:
                        const ModelDeformation& deformation,
                        float aspect);
 
-    void bindTracedLighting(PbrShader& shader, int targetWidth, int targetHeight);
+    // Glass drawn over the traced layer reads the overlay's records instead.
+    void bindTracedLighting(PbrShader& shader,
+                            int targetWidth,
+                            int targetHeight,
+                            bool overTracedLayer);
+
+    bool readsTracedLighting(bool overTracedLayer) const;
 
     const GPU::Texture& lightShaftsOver(GPU::Frame& frame,
                                         const GPU::Texture& scene,
@@ -517,8 +550,14 @@ private:
     Vec4 tracedFrameView;
     Vec4 tracedFrameLights;
     std::optional<GPU::Buffer> neutralTraced;
+    // Whether this frame's G-buffer kept a snapshot from before its glass,
+    // which the opaque lighting is traced from, and whether the glass then
+    // traced reflections of its own (TracedLighting::renderOverlay).
+    bool tracesBehindGlass = false;
+    bool overlayTracedThisFrame = false;
     Blocks::LightShafts shafts;
     Blocks::DepthOfField focus;
+    Blocks::MotionBlur shutterBlur;
     // Whether this frame's G-buffer kept a motion snapshot from before its
     // thin glass, which depth of field reads so it focuses past the glass.
     bool focusSeesPastGlass = false;

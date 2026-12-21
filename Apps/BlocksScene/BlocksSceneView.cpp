@@ -415,6 +415,11 @@ void BlocksSceneView::render(GPU::Frame& frame)
     sky.towardSun = light.towardKey;
     sky.sunColour = Vec3 {1.f, 0.9f, 0.7f};
 
+    auto skyFog = Blocks::FogSettings {};
+    skyFog.enabled = settings.hazeOverSky;
+    skyFog.haze = haze;
+    sky.setHaze(skyFog, eye);
+
     auto descriptor = GPU::RenderPassDescriptor {};
     descriptor.label = "scene";
     auto pass = frame.beginPass(descriptor);

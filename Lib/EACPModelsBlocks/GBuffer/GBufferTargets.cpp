@@ -49,6 +49,7 @@ void GBufferTargets::release()
     surface.reset();
     motion.reset();
     motionSnapshot.reset();
+    surfaceSnapshot.reset();
 }
 
 bool GBufferTargets::isValid() const
@@ -106,30 +107,45 @@ GPU::RenderPass GBufferTargets::openPass(GPU::Frame& frame,
         Span<const GPU::ColorTarget>(targets.data(), targets.size()), descriptor);
 }
 
-bool GBufferTargets::snapshotMotion(GPU::Frame& frame)
+bool GBufferTargets::copyInto(GPU::Frame& frame,
+                              const GPU::Texture& source,
+                              std::optional<GPU::Texture>& snapshot) const
 {
-    if (!isValid())
-        return false;
-
     auto width = getWidth();
     auto height = getHeight();
 
-    if (!hasSize(motionSnapshot, width, height))
-        motionSnapshot = makeTarget(width, height, false);
+    if (!hasSize(snapshot, width, height))
+        snapshot = makeTarget(width, height, false);
 
-    if (!motionSnapshot->isValid())
+    if (!snapshot->isValid())
     {
-        motionSnapshot.reset();
+        snapshot.reset();
         return false;
     }
 
-    frame.copy(*motion, *motionSnapshot);
+    frame.copy(source, *snapshot);
     return true;
+}
+
+bool GBufferTargets::snapshotMotion(GPU::Frame& frame)
+{
+    return isValid() && copyInto(frame, *motion, motionSnapshot);
+}
+
+bool GBufferTargets::snapshotLayer(GPU::Frame& frame)
+{
+    return isValid() && copyInto(frame, *surface, surfaceSnapshot)
+           && copyInto(frame, *motion, motionSnapshot);
 }
 
 const GPU::Texture* GBufferTargets::getMotionSnapshot() const
 {
     return motionSnapshot.has_value() ? &*motionSnapshot : nullptr;
+}
+
+const GPU::Texture* GBufferTargets::getSurfaceSnapshot() const
+{
+    return surfaceSnapshot.has_value() ? &*surfaceSnapshot : nullptr;
 }
 
 GPU::RenderPipelineDescriptor GBufferTargets::makePipeline()

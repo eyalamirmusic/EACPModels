@@ -136,6 +136,97 @@ SceneCamera lowFrontCamera()
     orbit.farPlane = 50.f;
     return orbit.sceneCamera();
 }
+
+void addQuad(Model& model,
+             int materialIndex,
+             const Vec3& origin,
+             const Vec3& across,
+             const Vec3& up)
+{
+    auto primitive = Primitive {};
+    primitive.materialIndex = materialIndex;
+    appendParallelogram(primitive, origin, across, up);
+
+    auto mesh = Mesh {};
+    mesh.bounds = primitive.bounds;
+    mesh.primitives.add(primitive);
+    model.meshes.add(mesh);
+    model.bounds.include(mesh.bounds);
+
+    auto node = Node {};
+    node.meshIndex = model.meshes.size() - 1;
+    model.nodes.add(node);
+}
+
+int addMaterial(Model& model, const Material& material)
+{
+    model.materials.add(material);
+    return model.materials.size() - 1;
+}
+
+Material clearGlass()
+{
+    auto glass = Material {};
+    glass.baseColourFactor = {1.f, 1.f, 1.f, 1.f};
+    glass.metallicFactor = 0.f;
+    glass.roughnessFactor = 0.f;
+    glass.transmission = TransmissionLayer {1.f};
+    return glass;
+}
+
+Material greyMatte()
+{
+    auto grey = Material {};
+    grey.baseColourFactor = {0.6f, 0.6f, 0.6f, 1.f};
+    grey.metallicFactor = 0.f;
+    grey.roughnessFactor = 0.9f;
+    return grey;
+}
+
+Material glowing()
+{
+    auto light = Material {};
+    light.baseColourFactor = {0.f, 0.f, 0.f, 1.f};
+    light.emissiveFactor = {1.f, 1.f, 1.f};
+    light.emissiveStrength = 10.f;
+    return light;
+}
+
+// A pane of glass facing the camera in front of a grey wall, and a glowing
+// wall behind the camera that only a reflection can show.
+Model paneBeforeAGlowBehindTheCamera()
+{
+    auto model = Model {};
+    auto grey = addMaterial(model, greyMatte());
+    auto glass = addMaterial(model, clearGlass());
+    auto glow = addMaterial(model, glowing());
+    addQuad(model, grey, {-4.f, -4.f, -3.f}, {8.f, 0.f, 0.f}, {0.f, 8.f, 0.f});
+    addQuad(model, glass, {-1.5f, -1.5f, 0.f}, {3.f, 0.f, 0.f}, {0.f, 3.f, 0.f});
+    addQuad(model, glow, {-10.f, -10.f, 6.f}, {0.f, 20.f, 0.f}, {20.f, 0.f, 0.f});
+    return model;
+}
+
+SceneCamera facingThePane()
+{
+    auto orbit = OrbitCamera {};
+    orbit.target = {0.f, 0.f, 0.f};
+    orbit.yaw = 0.f;
+    orbit.pitch = 0.f;
+    orbit.distance = 3.f;
+    orbit.nearPlane = 0.05f;
+    orbit.farPlane = 50.f;
+    return orbit.sceneCamera();
+}
+
+// The ground and cube seen through a pane of glass standing between them
+// and the low camera.
+Model groundAndCubeBehindGlass()
+{
+    auto model = makeGroundAndCube();
+    auto glass = addMaterial(model, clearGlass());
+    addQuad(model, glass, {-2.f, 0.f, 1.2f}, {4.f, 0.f, 0.f}, {0.f, 2.f, 0.f});
+    return model;
+}
 } // namespace
 } // namespace TracedRenderTests
 
@@ -366,4 +457,71 @@ auto tDepthOfField = test("TracedRender/depthOfFieldBlursOutOfFocus") = []
           eacp::Strings::format(
               "the edge spreads: {} -> {} pixels", widthOff, widthOn));
     checkGolden(on.image, "DepthOfField");
+};
+
+auto tGlassReflects = test("TracedRender/glassReflectsWhatIsBehindTheCamera") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    auto model = paneBeforeAGlowBehindTheCamera();
+    auto lights = Vector<PunctualLight> {makeSunLight({0.f, -1.f, -0.3f}, 1.f)};
+    auto options = shadowOptions(false);
+    options.environmentIntensity = 0.05f;
+    auto traced = options;
+    traced.rtReflections = true;
+
+    auto camera = facingThePane();
+    auto off = renderFrames(model, lights, options, camera);
+    auto on = renderFrames(model, lights, traced, camera);
+    check(on.traced);
+
+    if (!on.image.isValid() || !off.image.isValid())
+        return;
+
+    auto pane = Vec3 {0.2f, 0.15f, 0.f};
+    auto before = brightnessAt(off.image, camera, pane);
+    auto after = brightnessAt(on.image, camera, pane);
+    check(after - before > 0.05f,
+          eacp::Strings::format(
+              "the glow shows in the glass: {:.3f} -> {:.3f}", before, after));
+};
+
+auto tShadowBehindGlass =
+    test("TracedRender/surfacesBehindGlassKeepTheirOwnShadow") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    auto lights = Vector<PunctualLight> {makeSunLight({0.1f, -1.f, 0.05f}, 3.f)};
+    auto options = shadowOptions(false);
+    options.environmentIntensity = 0.05f;
+    options.rtShadows = true;
+
+    auto camera = lowFrontCamera();
+    auto bare = renderFrames(makeGroundAndCube(), lights, options, camera);
+    auto glazed = renderFrames(groundAndCubeBehindGlass(), lights, options, camera);
+    check(bare.traced && glazed.traced);
+
+    if (!bare.image.isValid() || !glazed.image.isValid())
+        return;
+
+    // The sun, nearly overhead, puts the ground under the cube in shadow; the
+    // low camera sees it beneath the cube, through the pane.
+    auto shadowedShare = [&](const Image& image)
+    {
+        auto shadowed = brightnessAt(image, camera, {0.2f, 0.f, 0.05f});
+        auto open = brightnessAt(image, camera, {-1.2f, 0.f, 0.5f});
+        return shadowed / std::max(open, 1e-3f);
+    };
+
+    auto withoutGlass = shadowedShare(bare.image);
+    auto throughGlass = shadowedShare(glazed.image);
+    auto measured =
+        eacp::Strings::format("shadowed share {:.3f} bare, {:.3f} through glass",
+                              withoutGlass,
+                              throughGlass);
+    check(withoutGlass < 0.8f, "the cube shadows the ground: " + measured);
+    check(std::abs(throughGlass - withoutGlass) < 0.1f,
+          "the glass keeps the shadow: " + measured);
 };

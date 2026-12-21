@@ -11,6 +11,8 @@ target_sources(eacp-models-render PRIVATE
         FlyThroughCamera.cpp
         GBufferBinding.cpp
         GpuModel.cpp
+        HeadLookCamera.cpp
+        Input/HeadLookControls.cpp
         Input/OrbitControls.cpp
         Input/TouchNavigation.cpp
         MaterialMaps.cpp

@@ -1,0 +1,76 @@
+#pragma once
+
+#include <EACPModels/EACPModels.h>
+#include <EACPModelsRender/EACPModelsRender.h>
+
+#include <eacp/GPU/GPU.h>
+#include <eacp/Graphics/Graphics.h>
+
+#include <optional>
+#include <string>
+
+namespace RallyCockpitDemo
+{
+using namespace eacp;
+using namespace EACPModels;
+using namespace EACPModels::Render;
+
+// The cockpit the app carries inside itself: Assets/RallyCockpit.glb, which
+// blender_export_assets generates from Assets/src/RallyCockpit.py and embeds.
+ImportResult importCockpit();
+
+// A rally car's cockpit on a wet forest road under an overcast, misty sky,
+// seen through the file's onboard camera while the wiper sweeps on the
+// file's clip and rain runs down the windshield. Onboard, a drag turns the
+// driver's head, which springs back when let go. Space pauses, F switches
+// between the onboard and an orbit camera (a right drag or the wheel also
+// switches to orbiting), R reframes the orbit camera, S turns shadows on
+// and off, M the mist, B motion blur, W the rain, A temporal antialiasing,
+// T ray-traced reflections, shadows and occlusion, = and - change exposure.
+struct CockpitView final : TouchNavigable<GPU::GPUView>
+{
+    // Opens file, or the cockpit the app carries when none is given.
+    explicit CockpitView(const std::optional<FilePath>& file = {});
+
+    // False, with the reason printed, when the import failed.
+    bool loadScene(ImportResult result, const std::string& name);
+
+    SceneCamera currentCamera() const;
+    std::string statusLine() const;
+
+    // Ray traced, the scene is single-sampled and resolved by temporal
+    // antialiasing; without, it is multisampled with no temporal history.
+    void setRayTracing(bool on);
+
+    void update(Threads::FrameTime time) override;
+    void render(GPU::Frame& frame) override;
+
+    void mouseDown(const Graphics::MouseEvent& event) override;
+    void mouseUp(const Graphics::MouseEvent& event) override;
+    void mouseDragged(const Graphics::MouseEvent& event) override;
+    void mouseWheel(const Graphics::MouseEvent& event) override;
+    void mouseMagnify(const Graphics::MouseEvent& event) override;
+    void keyDown(const Graphics::KeyEvent& event) override;
+
+    AnimatedModel cockpit;
+    std::string sceneName;
+    FlyThroughCamera camera;
+    HeadLookCamera headLook;
+    OrbitLimits navigation;
+    DeviceQuality quality = qualityForThisDevice();
+    RenderOptions options;
+    Renderer renderer;
+
+private:
+    void chooseRenderScale(Graphics::Point pixelSize);
+    void cut();
+    void useOvercastSky();
+    void reframe();
+    void useOrbitCamera();
+    void useOnboardCamera();
+    void toggleMist();
+    void updateTitle();
+
+    std::string shownTitle;
+};
+} // namespace RallyCockpitDemo

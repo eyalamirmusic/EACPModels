@@ -50,6 +50,20 @@ Vec3 nightRadiance(const Vec3& direction, const Vec3& towardsMoon)
     return base + Vec3 {0.75f, 0.82f, 1.f} * halo;
 }
 
+Vec3 overcastRadiance(const Vec3& direction, const Vec3& towardsSun)
+{
+    auto up = direction.y;
+    auto horizon = Vec3 {0.42f, 0.45f, 0.47f};
+    auto zenith = Vec3 {0.95f, 0.97f, 1.f};
+    auto ground = Vec3 {0.035f, 0.045f, 0.03f};
+    auto sky = horizon + (zenith - horizon) * std::sqrt(std::max(up, 0.f));
+    auto base = ground + (sky - ground) * smoothStep(-0.05f, 0.03f, up);
+
+    auto facing = std::max(dot(direction, towardsSun), 0.f);
+    auto glow = 0.6f * std::pow(facing, 6.f) * smoothStep(-0.05f, 0.1f, up);
+    return base + Vec3 {1.f, 0.98f, 0.94f} * glow;
+}
+
 template <typename Radiance>
 HdrImage makeEquirect(int height, const Radiance& radiance)
 {
@@ -84,6 +98,14 @@ HdrImage makeNightEnvironment(const Vec3& towardsMoon, int height)
     return makeEquirect(height,
                         [&](const Vec3& direction)
                         { return nightRadiance(direction, moon); });
+}
+
+HdrImage makeOvercastEnvironment(const Vec3& towardsSun, int height)
+{
+    auto sun = normalize(towardsSun);
+    return makeEquirect(height,
+                        [&](const Vec3& direction)
+                        { return overcastRadiance(direction, sun); });
 }
 
 HdrImage makeWhiteFurnaceEnvironment()

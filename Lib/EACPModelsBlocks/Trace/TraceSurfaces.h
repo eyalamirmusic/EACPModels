@@ -77,6 +77,36 @@ struct GBufferSurfaceKernel final : GPU::ComputeProgram
     GPU::Uniform<GPU::Float4> fullSize;
 };
 
+// The same from a G-buffer of the front-most surfaces, see-through ones
+// included, where they lie nearer than the opaque surfaces behind them
+// (behindMotionImage, the motion target of a G-buffer of those alone, the same
+// size): a surface nothing was drawn over reads as nothing drawn.
+struct GBufferOverlaySurfaceKernel final : GPU::ComputeProgram
+{
+    GBufferOverlaySurfaceKernel();
+
+    void reflectMembers(GPU::ShaderVisitor& visitor) override
+    {
+        camera.visit(visitor);
+        EACP_GPU_FIELDS(visitor,
+                        surfaceImage,
+                        motionImage,
+                        behindMotionImage,
+                        surfaces,
+                        fullSize)
+    }
+
+    void define() override;
+
+    TraceCameraUniforms camera;
+    GPU::Uniform<GPU::Texture2D> surfaceImage;
+    GPU::Uniform<GPU::Texture2D> motionImage;
+    GPU::Uniform<GPU::Texture2D> behindMotionImage;
+    GPU::Uniform<GPU::OutputBuffer> surfaces;
+    // xy: the G-buffer's size in pixels.
+    GPU::Uniform<GPU::Float4> fullSize;
+};
+
 // A camera's primary rays and their closest hits into surface records, one
 // per ray, dispatched over the rays (the roughness written is 1).
 struct HitSurfaceKernel final : GPU::ComputeProgram

@@ -35,6 +35,7 @@
 #include "Lighting/SphericalHarmonics.h"
 #include "Live/LiveModel.h"
 #include "Maths/Bounds.h"
+#include "Maths/CriticalSpring.h"
 #include "Maths/NormalMatrix.h"
 #include "Maths/UvTransform.h"
 #include "Maths/Wrap.h"

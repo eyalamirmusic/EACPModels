@@ -106,8 +106,8 @@ WorkshopView::WorkshopView(const std::optional<FilePath>& file)
     options.showSky = true;
     options.environmentIntensity = workshopEnvironmentIntensity;
     options.bloom = workshopBloom();
-    enableRayTracedLighting(options, qualityForThisDevice(), workshopAoRadius);
-    setRayTracing(rayTracingIsAffordable());
+    enableRayTracedLighting(options, quality, workshopAoRadius);
+    setRayTracing(rayTracingIsAffordable(quality));
 
     navigation.sensitivity = workshopOrbitSensitivity;
 
@@ -290,8 +290,20 @@ void WorkshopView::update(Threads::FrameTime time)
     updateTitle();
 }
 
+// Reduced quality draws about reducedRenderPixelBudget pixels and upscales
+// the rest; Full draws every pixel.
+void WorkshopView::chooseRenderScale(Graphics::Point pixelSize)
+{
+    options.renderScale = quality == DeviceQuality::Reduced
+                              ? renderScaleFor(quality,
+                                               static_cast<int>(pixelSize.x),
+                                               static_cast<int>(pixelSize.y))
+                              : 1.f;
+}
+
 void WorkshopView::render(GPU::Frame& frame)
 {
+    chooseRenderScale(frame.pixelSize());
     renderer.render(frame,
                     workshop.getGpuModel(),
                     currentCamera(),

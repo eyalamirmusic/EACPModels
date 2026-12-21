@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Haze.h"
 #include "Shading.h"
 
 // Uniform groups a game puts in its programs as members, visits from
@@ -100,33 +101,60 @@ struct StylisedLightUniforms final
     GPU::Uniform<GPU::Float2> strengths;
 };
 
-// Exponential distance fog thinned with height (Shading::hazeAmount).
-struct Haze final
-{
-    Vec3 colour {0.7f, 0.75f, 0.8f};
-    float start = 12.f;
-    float density = 0.055f;
-    float heightFalloff = 0.09f;
-};
-
+// The haze (Haze.h) as uniforms: no variants, and while unset or disabled no
+// density, so applying it changes nothing.
 struct HazeUniforms final
 {
     void visit(GPU::ShaderVisitor& visitor)
     {
         visitor("blocksHazeColour", colour);
         visitor("blocksHazeParameters", parameters);
+        visitor("blocksHazeTowardSun", towardSun);
+        visitor("blocksHazeSunColour", sunColour);
     }
 
     void set(const Haze& haze)
     {
         colour = haze.colour;
-        parameters = Vec3 {haze.start, haze.density, haze.heightFalloff};
+        parameters =
+            Vec4 {haze.start, haze.density, haze.heightFalloff, haze.baseHeight};
+        towardSun = normalize(haze.towardSun);
+        sunColour = Vec4 {
+            haze.sunColour.x, haze.sunColour.y, haze.sunColour.z, haze.sunExponent};
+    }
+
+    void set(const FogSettings& fog)
+    {
+        auto haze = fog.haze;
+
+        if (!fog.enabled)
+            haze.density = 0.f;
+
+        set(haze);
     }
 
     GPU::Float amountAt(const GPU::Float3& eye, const GPU::Float3& world) const
     {
-        return Shading::hazeAmount(
-            eye, world, parameters.x(), parameters.y(), parameters.z());
+        return Shading::hazeAmount(eye,
+                                   world,
+                                   parameters.x(),
+                                   parameters.y(),
+                                   parameters.z(),
+                                   parameters.w());
+    }
+
+    // Along a unit direction toward the sky.
+    GPU::Float amountToward(const GPU::Float3& eye,
+                            const GPU::Float3& direction) const
+    {
+        return amountAt(eye, eye + direction * hazeSkyDistance);
+    }
+
+    GPU::Float3 colourToward(const GPU::Float3& direction) const
+    {
+        auto sunward = eacp::GPU::max(eacp::GPU::dot(direction, towardSun), 1e-6f);
+        auto exponent = eacp::GPU::max(sunColour.w(), 1e-3f);
+        return colour + sunColour.xyz() * eacp::GPU::pow(sunward, exponent);
     }
 
     // `strength` scales the haze per surface: 0 for what stands beyond it,
@@ -136,11 +164,46 @@ struct HazeUniforms final
                         const GPU::Float3& world,
                         const GPU::Float& strength) const
     {
-        return eacp::GPU::mix(shaded, colour, amountAt(eye, world) * strength);
+        auto direction = eacp::GPU::normalize(world - eye);
+        return eacp::GPU::mix(
+            shaded, colourToward(direction), amountAt(eye, world) * strength);
+    }
+
+    GPU::Float3 applyTo(const GPU::Float3& shaded,
+                        const GPU::Float3& eye,
+                        const GPU::Float3& world) const
+    {
+        auto direction = eacp::GPU::normalize(world - eye);
+        return eacp::GPU::mix(shaded, colourToward(direction), amountAt(eye, world));
+    }
+
+    GPU::Float3 applyToward(const GPU::Float3& sky,
+                            const GPU::Float3& eye,
+                            const GPU::Float3& direction) const
+    {
+        return eacp::GPU::mix(
+            sky, colourToward(direction), amountToward(eye, direction));
+    }
+
+    // Undoes the haze between the eye and world on a colour that was seen
+    // through it along the same ray and beyond, such as the scene behind
+    // glass: what is left is that colour hazed from world on, so hazing the
+    // glass then counts the stretch in front of it once.
+    GPU::Float3 removeFrom(const GPU::Float3& hazed,
+                           const GPU::Float3& eye,
+                           const GPU::Float3& world) const
+    {
+        auto amount = amountAt(eye, world);
+        auto direction = eacp::GPU::normalize(world - eye);
+        auto kept = eacp::GPU::max(1.f - amount, 1e-3f);
+        return eacp::GPU::max((hazed - colourToward(direction) * amount) / kept,
+                              0.f);
     }
 
     GPU::Uniform<GPU::Float3> colour;
-    GPU::Uniform<GPU::Float3> parameters;
+    GPU::Uniform<GPU::Float4> parameters;
+    GPU::Uniform<GPU::Float3> towardSun;
+    GPU::Uniform<GPU::Float4> sunColour;
 };
 
 struct SkyGradient final

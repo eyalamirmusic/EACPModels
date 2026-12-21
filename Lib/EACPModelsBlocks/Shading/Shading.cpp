@@ -135,9 +135,28 @@ Float hazeAmount(const Float3& eye,
                  const Float3& world,
                  const Float& start,
                  const Float& density,
-                 const Float& falloff)
+                 const Float& falloff,
+                 const Float& baseHeight)
 {
-    return distanceFog(eye, world, start, density) * heightFalloff(world, falloff);
+    auto offset = world - eye;
+    auto distance = length(offset);
+    auto inside = max(distance - start, 0.f);
+    auto entryShare = min(start / max(distance, 1e-6f), 1.f);
+    auto entryRelative = eye.y() + offset.y() * entryShare - baseHeight;
+    auto pointRelative = world.y() - baseHeight;
+    auto span = max(abs(pointRelative - entryRelative), 1e-6f);
+    auto below = clamp(-min(entryRelative, pointRelative) / span, 0.f, 1.f);
+    auto entryHeight = max(entryRelative, 0.f);
+    auto pointHeight = max(pointRelative, 0.f);
+    auto rise = falloff * (pointHeight - entryHeight);
+    auto flat = abs(rise) < 1e-4f;
+    auto midpointShare = exp(-falloff * 0.5f * (entryHeight + pointHeight));
+    auto integratedShare =
+        (exp(-falloff * entryHeight) - exp(-falloff * pointHeight))
+        / select(flat, 1.f, rise);
+    auto above = select(flat, midpointShare, integratedShare);
+    auto share = below + (1.f - below) * above;
+    return 1.f - exp(-density * inside * share);
 }
 
 Float3 softShoulder(const Float3& linear, const Float& shoulder)

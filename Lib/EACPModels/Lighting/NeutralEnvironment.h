@@ -18,6 +18,12 @@ HdrImage makeNeutralEnvironment(int height = 128);
 // well under 0.1 away from the glow.
 HdrImage makeNightEnvironment(const Vec3& towardsMoon, int height = 128);
 
+// An overcast day: a bright grey cloud deck, a little brighter overhead than
+// at the horizon and brighter still where the sun, along towardsSun (glTF's
+// frame, Y up), shows through, over a dark green-grey forest ground. Radiance
+// about 1 overhead.
+HdrImage makeOvercastEnvironment(const Vec3& towardsSun, int height = 128);
+
 // A uniform white environment of radiance 1: under it a white Lambertian
 // surface reflects exactly 1, the furnace test for energy conservation.
 HdrImage makeWhiteFurnaceEnvironment();

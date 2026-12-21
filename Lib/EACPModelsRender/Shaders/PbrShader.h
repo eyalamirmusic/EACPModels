@@ -10,6 +10,8 @@
 #include "ShaderFeatures.h"
 
 #include <EACPModelsBlocks/Shading/Parallax.h>
+#include <EACPModelsBlocks/Shading/RainOnGlass.h>
+#include <EACPModelsBlocks/Shading/SceneUniforms.h>
 #include <EACPModelsBlocks/Shading/Shading.h>
 #include <EACPModelsBlocks/Shadows/CascadedShadowReceiver.h>
 #include <EACPModelsBlocks/Shadows/LocalShadowReceivers.h>
@@ -224,11 +226,19 @@ struct PbrShader final : Blocks::ComposedProgram
     // MaterialMap 14 (height) in its first two columns, the rest unused.
     GPU::Uniform<GPU::Float4x4> materialMapUvs7;
 
+    // RenderOptions::fog over every surface, and taken back off the scene
+    // seen through glass before the glass is fogged; no density while off.
+    Blocks::HazeUniforms haze;
+
+    // RenderOptions::rainOnGlass, bending the normal of transmissive draws
+    // (the hasTransmission variant) by a runtime branch; off elsewhere.
+    Blocks::RainOnGlassUniforms rain;
+
     // EACP_SHADER's list stops at 27 members, so the reflection is written
     // out as lists, the shadow members after the rest, then the material
     // extensions and the scene colour, then the layered materials, then the
-    // traced lighting, then the height map's matrix, so every slot the others
-    // had stays where it was.
+    // traced lighting, then the height map's matrix, then the fog, then the
+    // rain, so every slot the others had stays where it was.
     void reflectMembers(eacp::GPU::ShaderVisitor& visitor) override
     {
         reflectSurfaceMembers(visitor);
@@ -251,6 +261,8 @@ struct PbrShader final : Blocks::ComposedProgram
                         shadingTables)
         EACP_GPU_FIELDS(visitor, traced, tracedGrid, tracedLights, tracedView)
         EACP_GPU_FIELDS(visitor, materialMapUvs7)
+        haze.visit(visitor);
+        rain.visit(visitor);
     }
 
     void reflectSurfaceMembers(eacp::GPU::ShaderVisitor& visitor) {
@@ -306,6 +318,7 @@ struct PbrShader final : Blocks::ComposedProgram
         materialMaps.sampling = GPU::TextureSampling {
             GPU::TextureFilter::Linear, GPU::TextureAddressMode::Repeat};
         compile();
+        haze.set(Blocks::FogSettings {});
     }
 
     void define() override
@@ -442,6 +455,10 @@ struct PbrShader final : Blocks::ComposedProgram
 
         auto surface = surfaceInterpolation();
         auto fragPosition = varying(worldPosition.xyz(), surface);
+        auto fragOrigin =
+            varying((modelMatrix
+                     * float4(instance.point(float3(constant(0.f), 0.f, 0.f)), 1.f))
+                        .xyz());
         auto fragNormal = varying(
             (normalMatrix * float4(instance.normal(normal), 0.f)).xyz(), surface);
         auto fragTangent = varying(
@@ -688,8 +705,14 @@ struct PbrShader final : Blocks::ComposedProgram
             normalize(normalize(surfaceTangent) * tangentNormal.x()
                       + normalize(surfaceBitangent) * tangentNormal.y()
                       + geometricNormal * tangentNormal.z());
-        auto n = select(
+        auto surfaceNormal = select(
             hasNormalMap && tangentFrameUsable, mappedNormal, geometricNormal);
+        auto rainedNormal = var(surfaceNormal);
+        ifThen(
+            hasTransmission && rain.active(),
+            [&]
+            { rainedNormal = rain.bend(surfaceNormal, fragPosition, fragOrigin); });
+        auto n = rainedNormal.get();
 
         auto antialiasing = materialParameters[3];
         auto resolveWeight = antialiasing.w();
@@ -808,6 +831,9 @@ struct PbrShader final : Blocks::ComposedProgram
         auto volumeRay = select(
             hasVolume, refracted * thickness * fragModelScale, splat(constant(0.f)));
         auto pathLength = length(volumeRay);
+        auto rainLensReach = length(cameraPosition - fragPosition) * 0.25f;
+        auto rainLensRay = select(
+            hasVolume, splat(constant(0.f)), (surfaceNormal - n) * rainLensReach);
         auto attenuationDistance = extensionFactors[2].z();
         auto attenuationColour = max(extensionFactors[3].xyz(), 1e-4f);
         auto attenuated = [&](const Float3& radiance)
@@ -1448,29 +1474,42 @@ struct PbrShader final : Blocks::ComposedProgram
                                  * sceneColourInfo.z();
                     auto stored = SceneColourSampling::trilinear(
                         sceneColour, exitUv, level, sceneColourInfo.y());
-                    seen =
-                        Blocks::Shading::expandAfterResolve(stored, resolveWeight);
+                    seen = haze.removeFrom(
+                        Blocks::Shading::expandAfterResolve(stored, resolveWeight),
+                        cameraPosition,
+                        fragPosition);
                 });
 
             return seen.get();
         };
-        auto lightThrough = var(throughAlong(throughDirection, volumeRay));
+        auto lightThrough =
+            var(throughAlong(throughDirection, volumeRay + rainLensRay));
 
         // KHR_materials_dispersion: red and blue refract through iors spread
         // either side of the material's (glTF-Sample-Renderer's spread of
-        // (ior - 1) * 0.025 * dispersion), each read along its own ray.
+        // (ior - 1) * 0.025 * dispersion), each read along its own ray. The
+        // two reads share one loop body: written out twice, WARP on ARM64
+        // crashes compiling the DXIL.
         ifThen(hasDispersion,
                [&]
                {
                    auto spread = (ior - 1.f) * 0.025f * layers[3].z();
-                   auto channelThrough = [&](const Float& channelIor)
+                   auto side = var(constant(-1.f));
+                   auto red = var(lightThrough.get());
+                   auto blue = var(lightThrough.get());
+                   auto readChannel = [&]
                    {
+                       auto channelIor = ior + side.get() * spread;
                        auto bent = normalize(refract(-v, n, 1.f / channelIor));
-                       return throughAlong(bent, bent * thickness * fragModelScale);
+                       auto through =
+                           throughAlong(bent, bent * thickness * fragModelScale);
+                       red = select(side.get() < 0.f, through, red.get());
+                       blue = select(side.get() > 0.f, through, blue.get());
+                       side = side.get() + 2.f;
                    };
-                   auto red = channelThrough(ior - spread);
-                   auto blue = channelThrough(ior + spread);
-                   lightThrough = float3(red.x(), lightThrough.get().y(), blue.z());
+                   loop(side.get() < 2.f, readChannel);
+                   lightThrough =
+                       float3(red.get().x(), lightThrough.get().y(), blue.get().z());
                });
 
         auto reflectedShare = f0 * viewTable.x() + f90 * viewTable.y();
@@ -1510,7 +1549,8 @@ struct PbrShader final : Blocks::ComposedProgram
                       + (directClearcoat.get() + coatAmbient) * clearcoatFactor;
         auto shaded = select(hasClearcoat, coated, flaked);
 
-        auto linear = select(isUnlit, baseRgb, shaded);
+        auto linear = haze.applyTo(
+            select(isUnlit, baseRgb, shaded), cameraPosition, fragPosition);
         auto displayed = Blocks::Shading::gammaEncode(clamp(linear, 0.f, 1.f), 2.2f);
         auto stored = Blocks::Shading::compressForResolve(linear, resolveWeight);
         auto output = select(encodeForDisplay, displayed, stored);

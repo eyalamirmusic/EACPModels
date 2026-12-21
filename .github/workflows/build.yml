@@ -627,10 +627,9 @@ jobs:
       - name: Build
         run: cmake --build build
 
-      # The headless-Chrome entries spend much of their time starting Chrome
-      # and waiting on it, so half as many again as the runner's cores run at
-      # once. Twice as many starve SwiftShader now and then, and a golden page
-      # misses its 30-second deadline for a first frame.
+      # Half as many again as the runner's cores. The WebGolden pages ask for
+      # three processors each (Tests/CMakeLists.txt), so two draw at a time:
+      # more starve each other's SwiftShader and miss the page's deadline.
       - name: Test
         run: ctest --test-dir build --output-on-failure -j 6 --timeout 300
 

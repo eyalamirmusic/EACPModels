@@ -492,6 +492,57 @@ auto tGradingOnScreen = test("Grading/theTonemapGradesAsTheReferenceDoes") = []
               expected.z));
 };
 
+auto tFogOnSurfaces = test("Fog/surfacesFadeIntoTheFogWithDistance") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto view = TemporalView {quadModel(flatMaterial()), flatOptions()};
+    auto plain = view.renderFrame();
+    auto grey = linearToSrgb(0.8f);
+    check(isNear(centreOf(plain), {grey, grey, grey}, 2.5f / 255.f));
+
+    auto fog = Blocks::FogSettings {};
+    fog.haze.colour = {0.1f, 0.4f, 0.9f};
+    fog.haze.start = 0.f;
+    fog.haze.density = 0.3f;
+    fog.haze.heightFalloff = 0.f;
+    fog.sunFromLight = false;
+
+    view.options.fog = fog;
+    auto disabled = view.renderFrame();
+    auto plainCentre = centreOf(plain);
+    check(isNear(centreOf(disabled),
+                 {plainCentre.r, plainCentre.g, plainCentre.b},
+                 0.f),
+          "disabled fog changes nothing");
+
+    view.options.fog.enabled = true;
+    auto fogged = view.renderFrame();
+    saveForInspection(fogged, "FoggedQuad");
+
+    auto amount = 1.f - std::exp(-fog.haze.density * view.camera.distance);
+    auto linear = lerp(Vec3 {0.8f, 0.8f, 0.8f}, fog.haze.colour, amount);
+    auto expected = Vec3 {
+        linearToSrgb(linear.x), linearToSrgb(linear.y), linearToSrgb(linear.z)};
+    check(isNear(centreOf(fogged), expected, 3.f / 255.f),
+          eacp::Strings::format(
+              "({:.3f}, {:.3f}, {:.3f}) for ({:.3f}, {:.3f}, {:.3f})",
+              centreOf(fogged).r,
+              centreOf(fogged).g,
+              centreOf(fogged).b,
+              expected.x,
+              expected.y,
+              expected.z));
+
+    view.options.fog.haze.density = 20.f;
+    auto dense = view.renderFrame();
+    auto fogOnScreen =
+        Vec3 {linearToSrgb(0.1f), linearToSrgb(0.4f), linearToSrgb(0.9f)};
+    check(isNear(centreOf(dense), fogOnScreen, 3.f / 255.f),
+          "far enough in, only the fog is seen");
+};
+
 namespace UpscalingRenderTests
 {
 namespace

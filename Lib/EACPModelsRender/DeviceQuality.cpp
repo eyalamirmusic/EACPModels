@@ -29,9 +29,21 @@ Blocks::RayTracingProfile rayTracingProfileFor(DeviceQuality quality)
                                           : Blocks::RayTracingProfile::Reduced;
 }
 
-bool rayTracingIsAffordable()
+bool rayTracingIsAffordable(DeviceQuality quality)
 {
-    return !drawsOnSoftwareRasteriser();
+    return quality == DeviceQuality::Full;
+}
+
+double renderPixelBudgetFor(DeviceQuality quality)
+{
+    return quality == DeviceQuality::Full ? Blocks::defaultRenderPixelBudget
+                                          : reducedRenderPixelBudget;
+}
+
+float renderScaleFor(DeviceQuality quality, int outputWidth, int outputHeight)
+{
+    return Blocks::getRenderScaleForPixelBudget(
+        outputWidth, outputHeight, renderPixelBudgetFor(quality));
 }
 
 void enableRayTracedLighting(RenderOptions& options,

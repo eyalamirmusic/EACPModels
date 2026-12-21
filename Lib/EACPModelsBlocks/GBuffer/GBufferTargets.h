@@ -55,6 +55,11 @@ public:
     // thin glass drawn in a resumed pass. False when the copy can't be made.
     bool snapshotMotion(GPU::Frame& frame);
 
+    // Copies both targets as they stand, with no pass open: the layer
+    // TracedLighting traces from before glass is drawn over it in a resumed
+    // pass. getMotionSnapshot reads the motion half.
+    bool snapshotLayer(GPU::Frame& frame);
+
     // The pipeline state of a program drawing into that pass: both formats,
     // single-sampled, a LessEqual depth test that writes. Culling and
     // topology are the caller's.
@@ -66,8 +71,11 @@ public:
     const GPU::Texture* getSurface() const;
     const GPU::Texture* getMotion() const;
 
-    // The last snapshotMotion copy; null before one.
+    // The last snapshotMotion or snapshotLayer copy; null before one.
     const GPU::Texture* getMotionSnapshot() const;
+
+    // The last snapshotLayer's surface copy, without the depth; null before one.
+    const GPU::Texture* getSurfaceSnapshot() const;
 
 private:
     GPU::RenderPass openPass(GPU::Frame& frame,
@@ -75,8 +83,13 @@ private:
                              bool clear,
                              GPU::DepthAction depthAction) const;
 
+    bool copyInto(GPU::Frame& frame,
+                  const GPU::Texture& source,
+                  std::optional<GPU::Texture>& snapshot) const;
+
     std::optional<GPU::Texture> surface;
     std::optional<GPU::Texture> motion;
     std::optional<GPU::Texture> motionSnapshot;
+    std::optional<GPU::Texture> surfaceSnapshot;
 };
 } // namespace EACPModels::Blocks

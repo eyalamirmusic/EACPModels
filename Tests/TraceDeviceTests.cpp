@@ -1,5 +1,6 @@
 #include "LargeShaderDevice.h"
 #include "TraceScenes.h"
+#include "TracedOverlayScene.h"
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Utils/Logging.h>
@@ -951,3 +952,69 @@ auto tReproject = test("TraceDevice/historyFollowsTheMotionVectors") = []
     check(std::abs(at(moving, 1).w - 1.f) < 1e-2f,
           "history from off screen is dropped");
 };
+
+auto tOverlayReflects = test("TraceDevice/overlayReflectsWhatIsBehindTheViewer") =
+    onEveryPath(
+        []
+        {
+            namespace Overlay = TracedOverlayScene;
+
+            auto traced = TracedLighting {};
+            auto materials = Overlay::wallMaterials();
+            check(traced.setScene(Overlay::wallBehindTheViewer(), materials),
+                  "the wall");
+
+            auto gBuffers = Overlay::GBuffers {};
+            auto settings = Overlay::reflectionsOnly();
+            check(Overlay::renderOverlay(traced, gBuffers, settings), "rendered");
+
+            const auto* result = traced.overlayResult();
+            check(result != nullptr, "an overlay result");
+            check(traced.result() == nullptr, "and no opaque one");
+
+            if (result == nullptr)
+                return;
+
+            auto grid = traced.overlayGridSize();
+            auto records = Overlay::recordsOf(
+                *result, grid.pixels() * tracedLightingRecordCount);
+            auto reflectedRed = 0;
+            auto drawnOver = 0;
+            auto neutral = 0;
+            auto inactive = 0;
+
+            for (int y = 0; y < grid.height; ++y)
+            {
+                for (int x = 0; x < grid.width; ++x)
+                {
+                    auto column = static_cast<int>((static_cast<float>(x) + 0.5f)
+                                                   * Overlay::side / grid.width);
+                    auto pixel = y * grid.width + x;
+                    const auto& reflection = records[pixel * 3];
+                    const auto& surface = records[pixel * 3 + 2];
+
+                    if (Overlay::drawnOverAt(column))
+                    {
+                        ++drawnOver;
+                        auto red = reflection.x > 0.5f
+                                   && reflection.y < 0.1f * reflection.x
+                                   && reflection.z < 0.1f * reflection.x
+                                   && reflection.w > 0.99f;
+                        reflectedRed += red ? 1 : 0;
+                    }
+                    else
+                    {
+                        ++inactive;
+                        auto none = std::abs(reflection.x) < 1e-6f
+                                    && std::abs(reflection.w) < 1e-6f
+                                    && surface.x < 0.f;
+                        neutral += none ? 1 : 0;
+                    }
+                }
+            }
+
+            check(drawnOver > 0 && reflectedRed == drawnOver,
+                  "the glass reflects the red wall behind the viewer");
+            check(inactive > 0 && neutral == inactive,
+                  "and nothing where nothing was drawn over");
+        });

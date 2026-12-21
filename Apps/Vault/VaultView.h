@@ -21,9 +21,9 @@ namespace VaultDemo
 // T the ray-traced reflections, shadows and occlusion, H the light shafts'
 // haze, D depth of field (the fly-through's only, focused on the exhibit in
 // the middle of the picture), = and - change the exposure compensation, U
-// cycles the render scale: automatic (Full quality draws about
-// Blocks::defaultRenderPixelBudget pixels and upscales the rest), 1, 0.75
-// and 0.5.
+// cycles the render scale: automatic (each quality draws about its
+// renderPixelBudgetFor pixels and upscales the rest), 1, 0.75 and 0.5. Ray
+// tracing starts off where rayTracingIsAffordable says no.
 struct VaultView final : TouchNavigable<GPU::GPUView>
 {
     // Opens file, or the vault the app carries when none is given.

@@ -186,6 +186,7 @@ if (TARGET eacp-models-render)
                 GoldenImages.cpp
                 GoldenRenderTests.cpp
                 GoldenScenes.cpp
+                HeadLookCameraTests.cpp
                 InstancingRenderTests.cpp
                 KhronosMaterialRenderTests.cpp
                 LibraryRenderHelpers.cpp
@@ -378,6 +379,11 @@ if (EMSCRIPTEN)
 
         set_property(TARGET GoldenPage APPEND PROPERTY LINK_DEPENDS ${golden_pngs})
 
+        # Each page's SwiftShader spreads its draws over every core, so pages
+        # side by side slow each other far more than they gain: six at once on
+        # four cores take three to four times as long each, past the page's
+        # 30-second deadline for its frames. Three processors apiece lets
+        # `ctest -j 6` run two at a time, which takes about as long overall.
         if (EACP_WEB_CHROME)
             foreach (name ${golden_names})
                 eacp_web_launch_command(command GoldenPage headless
@@ -387,7 +393,8 @@ if (EMSCRIPTEN)
                         WORKING_DIRECTORY "$<TARGET_FILE_DIR:GoldenPage>")
                 set_tests_properties(WebGolden.${name} PROPERTIES
                         FAIL_REGULAR_EXPRESSION "Aborted;aborted:;Assertion failed;WebGPU: ;page error: ;unhandled rejection: "
-                        TIMEOUT 60)
+                        TIMEOUT 60
+                        PROCESSORS 3)
             endforeach ()
         endif ()
     endif ()

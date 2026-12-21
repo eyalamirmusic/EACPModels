@@ -1,6 +1,7 @@
 #include "GoldenImages.h"
 #include "LargeShaderDevice.h"
 #include "TraceScenes.h"
+#include "TracedOverlayScene.h"
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Utils/Console.h>
@@ -302,4 +303,66 @@ auto tOcclusion = test("TraceRender/ambientOcclusionOfASimpleScene") = []
     tolerance.meanError = 2.f;
     check(GoldenImages::matchesGolden(
         rendered.composite, "TraceAmbientOcclusion", tolerance));
+};
+
+auto tOverlaySurfaces = test("TraceRender/overlaySurfacesOnlyWhereDrawnOver") = []
+{
+    namespace Overlay = TracedOverlayScene;
+
+    if (!drawsLargeShaders())
+        return;
+
+    auto gBuffers = Overlay::GBuffers {};
+    auto& device = Device::shared();
+    auto records = device.makeBuffer(static_cast<std::int64_t>(sizeof(Vec4))
+                                         * traceSurfaceRecordCount * Overlay::side
+                                         * Overlay::side,
+                                     BufferUsage::Storage);
+
+    auto kernel = GBufferOverlaySurfaceKernel {};
+    kernel.prepare();
+    check(kernel.isValid(), "the overlay surface kernel");
+
+    if (!kernel.isValid())
+        return;
+
+    kernel.camera.set(Overlay::camera());
+    kernel.surfaceImage = gBuffers.frontSurface;
+    kernel.motionImage = gBuffers.frontMotion;
+    kernel.behindMotionImage = gBuffers.behindMotion;
+    kernel.surfaces = records;
+    auto full = static_cast<float>(Overlay::side);
+    kernel.fullSize = Vec4 {full, full, 0.f, 0.f};
+
+    auto commands = device.makeCommandBuffer();
+
+    {
+        auto pass = commands.beginCompute();
+        pass.dispatch(kernel, Overlay::side, Overlay::side);
+    }
+
+    commands.commit();
+
+    auto surfaces = Overlay::recordsOf(
+        records, traceSurfaceRecordCount * Overlay::side * Overlay::side);
+    auto wrong = 0;
+
+    for (int y = 0; y < Overlay::side; ++y)
+    {
+        for (int x = 0; x < Overlay::side; ++x)
+        {
+            auto pixel = y * Overlay::side + x;
+            const auto& normalAndDepth = surfaces[pixel * 2];
+
+            auto expected = Overlay::drawnOverAt(x) ? Overlay::frontDepth : -1.f;
+            auto depthRight = std::abs(normalAndDepth.w - expected) < 1e-4f;
+            auto facesViewer = normalAndDepth.z > 0.99f;
+
+            if (!depthRight || !facesViewer)
+                ++wrong;
+        }
+    }
+
+    check(wrong == 0,
+          "a surface only where the front lies nearer than the opaque one");
 };

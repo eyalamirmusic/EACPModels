@@ -11,6 +11,8 @@
 #include "FlyThroughCamera.h"
 #include "GBufferBinding.h"
 #include "GpuModel.h"
+#include "HeadLookCamera.h"
+#include "Input/HeadLookControls.h"
 #include "Input/OrbitControls.h"
 #include "Input/TouchNavigation.h"
 #include "ModelImageView.h"
