@@ -2,6 +2,7 @@
 
 #include "TemporalJitter.h"
 #include "TemporalResolveProgram.h"
+#include "TemporalSharpenProgram.h"
 
 #include <optional>
 
@@ -18,8 +19,10 @@
 //   if (taa.resolve(frame, hdrScene, *gBuffer.getMotion(), settings))
 //       present(*taa.getResult());
 //
-// The result is the next frame's history, so it stays valid until the next
-// resolve. A cut, a teleport or a new scene calls resetHistory().
+// The result is the next frame's history, or with a sharpness, that history
+// sharpened (the history itself never is, so sharpening does not build up
+// over frames); either stays valid until the next resolve. A cut, a teleport
+// or a new scene calls resetHistory().
 namespace EACPModels::Blocks
 {
 class TemporalAntialiasing final
@@ -51,8 +54,15 @@ public:
                  const GPU::Texture& motion,
                  const TemporalSettings& settings);
 
-    // The last resolve's result; null without one.
+    // The last resolve's result, sharpened when its settings asked; null
+    // without one.
     const GPU::Texture* getResult() const;
+
+    // The last resolve's history, never sharpened; null without one.
+    const GPU::Texture* getHistory() const;
+
+    // Whether the last resolve's result was sharpened.
+    bool didSharpen() const;
 
     // Whether the last resolve read a history; false on the first frame after
     // a start, a reset or a resize, which shows the current frame alone.
@@ -65,9 +75,12 @@ public:
 
 private:
     bool prepare(int width, int height);
+    bool sharpen(GPU::Frame& frame, const GPU::Texture& resolved, float sharpness);
 
     Vector<GPU::Texture> histories;
+    std::optional<GPU::Texture> sharpened;
     OwningPointer<TemporalResolveProgram> program;
+    OwningPointer<TemporalSharpenProgram> sharpenProgram;
     int width = 0;
     int height = 0;
     int frameIndex = 0;
@@ -75,6 +88,7 @@ private:
     bool historyValid = false;
     bool restarting = true;
     bool readHistory = false;
+    bool sharpenedLatest = false;
     Vec2 jitter;
 };
 } // namespace EACPModels::Blocks

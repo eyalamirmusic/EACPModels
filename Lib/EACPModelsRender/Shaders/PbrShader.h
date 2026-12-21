@@ -19,6 +19,18 @@
 
 namespace EACPModels::Render
 {
+inline constexpr float roughnessFloor = 0.03f;
+
+inline GPU::Float clampedRoughness(const GPU::Float& roughness)
+{
+    return clamp(roughness, roughnessFloor, 1.f);
+}
+
+inline GPU::Float blurAboveRoughnessFloor(const GPU::Float& roughness)
+{
+    return max(roughness - roughnessFloor, 0.f) / (1.f - roughnessFloor);
+}
+
 inline GPU::Float componentOf(const GPU::Float4& value, int index)
 {
     switch (index)
@@ -579,7 +591,7 @@ struct PbrShader final : Blocks::ComposedProgram
             select(hasMetallicRoughnessMap,
                    sample(metallicRoughnessTexture, metallicRoughnessSampler, mrUv),
                    white);
-        auto materialRoughness = clamp(roughnessFactor * mrSample.y(), 0.03f, 1.f);
+        auto materialRoughness = clampedRoughness(roughnessFactor * mrSample.y());
         auto metallic = clamp(metallicFactor * mrSample.z(), 0.f, 1.f);
 
         auto occlusionUv = uvFor(uvRow0s[3], uvRow1s[3]);
@@ -758,10 +770,9 @@ struct PbrShader final : Blocks::ComposedProgram
 
         auto clearcoatFactor =
             extensionFactors[1].y() * mapSample(MaterialMap::clearcoat).x();
-        auto coatMaterialRoughness = clamp(
-            extensionFactors[1].z() * mapSample(MaterialMap::clearcoatRoughness).y(),
-            0.03f,
-            1.f);
+        auto coatMaterialRoughness =
+            clampedRoughness(extensionFactors[1].z()
+                             * mapSample(MaterialMap::clearcoatRoughness).y());
         auto encodedCoatNormal = Blocks::Shading::decodeTangentNormal(
             mapSample(MaterialMap::clearcoatNormal));
         auto coatTangentNormal = float3(
@@ -905,8 +916,8 @@ struct PbrShader final : Blocks::ComposedProgram
         // share of light it takes from the base beneath (albedo scaling).
         auto sheenColour = layers[0].xyz()
                            * srgbToLinear(mapSample(MaterialMap::sheenColour).xyz());
-        auto sheenRoughness = clamp(
-            layers[0].w() * mapSample(MaterialMap::sheenRoughness).w(), 0.03f, 1.f);
+        auto sheenRoughness = clampedRoughness(
+            layers[0].w() * mapSample(MaterialMap::sheenRoughness).w());
         auto sheenAlbedo =
             LayeredShading::shadingTableAt(
                 shadingTables, ShadingTables::magnitudes, sheenRoughness, nDotV)
@@ -1408,8 +1419,11 @@ struct PbrShader final : Blocks::ComposedProgram
         // As glTF-Sample-Viewer does, the light through the surface is the
         // opaque scene where the view ray leaves the volume, projected to the
         // screen, blurred by the roughness through the pyramid's levels: level
-        // 0's log2 width + 10 (r - 1) gives a texel 2^(10 r) / 1024 of the
-        // screen wide, as its 1024-texel framebuffer at lod 10 r does. Without
+        // r log2(w) of a w-texel-wide level 0 gives a texel w^(r - 1) of the
+        // screen wide, as its 1024-texel framebuffer at lod 10 r does where w
+        // is 1024. r is the roughness above roughnessFloor, which every
+        // material is clamped to, rescaled to 0..1, so smooth glass reads
+        // level 0 alone, at the target's own resolution. Without
         // a scene copy (drawScene into a caller's pass) it is the
         // environment's light in the direction the ray leaves.
         auto throughLevel = transmissionRoughness * specularMaxLevel;
@@ -1430,8 +1444,8 @@ struct PbrShader final : Blocks::ComposedProgram
                     auto exitNdc = exitClip.xy() / max(exitClip.w(), 1e-6f);
                     auto exitUv =
                         float2(exitNdc.x() * 0.5f + 0.5f, 0.5f - exitNdc.y() * 0.5f);
-                    auto level =
-                        sceneColourInfo.z() + (transmissionRoughness - 1.f) * 10.f;
+                    auto level = blurAboveRoughnessFloor(transmissionRoughness)
+                                 * sceneColourInfo.z();
                     auto stored = SceneColourSampling::trilinear(
                         sceneColour, exitUv, level, sceneColourInfo.y());
                     seen =

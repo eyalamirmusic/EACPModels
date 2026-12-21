@@ -72,6 +72,21 @@ Vec3 towardsMoon(const Vector<PunctualLight>& lights)
 
     return defaultTowardsMoon;
 }
+
+// The mouse moves the orbit camera a third as far as the library's default,
+// and never closer than a margin to the room's walls, floor and ceiling:
+// Assets/src/Workshop.py's ROOM_HALF_X, ROOM_HALF_Y and ROOM_HEIGHT, with
+// glTF's Y up.
+constexpr auto workshopOrbitSensitivity = 0.35f;
+constexpr auto workshopWallMargin = 0.25f;
+
+Bounds workshopRoom()
+{
+    auto room = Bounds {};
+    room.include(Vec3 {-3.5f, 0.f, -3.f});
+    room.include(Vec3 {3.5f, 3.2f, 3.f});
+    return insetBounds(room, workshopWallMargin);
+}
 } // namespace
 
 ImportResult importWorkshop()
@@ -94,6 +109,11 @@ WorkshopView::WorkshopView(const std::optional<FilePath>& file)
     enableRayTracedLighting(options, qualityForThisDevice(), workshopAoRadius);
     setRayTracing(rayTracingIsAffordable());
 
+    navigation.sensitivity = workshopOrbitSensitivity;
+
+    if (!file)
+        navigation.room = workshopRoom();
+
     auto loaded = file ? loadScene(importModel(*file), file->fileName())
                        : loadScene(importWorkshop(), "Workshop.glb");
 
@@ -101,6 +121,7 @@ WorkshopView::WorkshopView(const std::optional<FilePath>& file)
     {
         Console::print(Strings::format("ClockworkWorkshop: {}", error));
         workshop.setModel(makeMaterialGrid());
+        navigation.room.reset();
         camera.reset(workshop.getModel(), workshop.getGpuModel().bounds);
         sceneName = "Material grid (the workshop did not load)";
         useNightEnvironment();
@@ -128,6 +149,7 @@ bool WorkshopView::loadScene(ImportResult result, const std::string& name)
     }
 
     camera.reset(workshop.getModel(), workshop.getGpuModel().bounds);
+    keepWithinLimits(camera.orbit, navigation);
     setContinuous(workshop.hasAnimations());
     useNightEnvironment();
     flickerCandles();
@@ -247,6 +269,15 @@ void WorkshopView::useOrbitCamera()
         cut();
 
     camera.takeOver(workshop.getModel(), workshop.nodeWorlds());
+    keepWithinLimits(camera.orbit, navigation);
+}
+
+void WorkshopView::reframe()
+{
+    camera.stopFollowing();
+    camera.orbit.frame(workshop.getGpuModel().bounds);
+    keepWithinLimits(camera.orbit, navigation);
+    cut();
 }
 
 void WorkshopView::update(Threads::FrameTime time)
@@ -272,9 +303,7 @@ void WorkshopView::mouseDown(const Graphics::MouseEvent& event)
 {
     if (isReframeClick(event))
     {
-        camera.stopFollowing();
-        camera.orbit.frame(workshop.getGpuModel().bounds);
-        cut();
+        reframe();
         repaint();
     }
 }
@@ -282,7 +311,7 @@ void WorkshopView::mouseDown(const Graphics::MouseEvent& event)
 void WorkshopView::mouseDragged(const Graphics::MouseEvent& event)
 {
     useOrbitCamera();
-    dragOrbitCamera(camera.orbit, event, getLocalBounds().h);
+    dragOrbitCamera(camera.orbit, event, getLocalBounds().h, navigation);
     updateTitle();
     repaint();
 }
@@ -290,7 +319,7 @@ void WorkshopView::mouseDragged(const Graphics::MouseEvent& event)
 void WorkshopView::mouseWheel(const Graphics::MouseEvent& event)
 {
     useOrbitCamera();
-    wheelOrbitCamera(camera.orbit, event);
+    wheelOrbitCamera(camera.orbit, event, navigation);
     repaint();
 }
 
@@ -299,7 +328,7 @@ void WorkshopView::mouseMagnify(const Graphics::MouseEvent& event)
     if (event.magnifyScale > 0.f)
     {
         useOrbitCamera();
-        magnifyOrbitCamera(camera.orbit, event);
+        magnifyOrbitCamera(camera.orbit, event, navigation);
         repaint();
     }
 }
@@ -313,14 +342,11 @@ void WorkshopView::keyDown(const Graphics::KeyEvent& event)
     else if (event.keyCode == F)
     {
         camera.toggle(workshop.getModel(), workshop.nodeWorlds());
+        keepWithinLimits(camera.orbit, navigation);
         cut();
     }
     else if (event.keyCode == R)
-    {
-        camera.stopFollowing();
-        camera.orbit.frame(workshop.getGpuModel().bounds);
-        cut();
-    }
+        reframe();
     else if (event.keyCode == T)
         setRayTracing(!options.anyRayTracing());
     else if (event.keyCode == S)

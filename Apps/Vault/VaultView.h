@@ -66,6 +66,7 @@ struct VaultView final : TouchNavigable<GPU::GPUView>
     AnimatedModel vault;
     std::string sceneName;
     FlyThroughCamera camera;
+    OrbitLimits navigation;
     RenderOptions options;
     Renderer renderer;
 

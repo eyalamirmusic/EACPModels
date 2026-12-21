@@ -48,6 +48,7 @@ void GBufferTargets::release()
 {
     surface.reset();
     motion.reset();
+    motionSnapshot.reset();
 }
 
 bool GBufferTargets::isValid() const
@@ -69,19 +70,66 @@ int GBufferTargets::getHeight() const
 GPU::RenderPass GBufferTargets::beginPass(GPU::Frame& frame,
                                           std::string_view label) const
 {
+    return openPass(frame, label, true, GPU::DepthAction::Clear);
+}
+
+GPU::RenderPass GBufferTargets::beginResumablePass(GPU::Frame& frame,
+                                                   std::string_view label) const
+{
+    return openPass(frame, label, true, GPU::DepthAction::Keep);
+}
+
+GPU::RenderPass GBufferTargets::resumePass(GPU::Frame& frame,
+                                           std::string_view label) const
+{
+    return openPass(frame, label, false, GPU::DepthAction::Resume);
+}
+
+GPU::RenderPass GBufferTargets::openPass(GPU::Frame& frame,
+                                         std::string_view label,
+                                         bool clear,
+                                         GPU::DepthAction depthAction) const
+{
     auto targets = Array<GPU::ColorTarget, 2> {};
-    targets[gBufferSurfaceTarget] = {&*surface, {0.f, 0.f, 0.f, 1.f}, true};
+    targets[gBufferSurfaceTarget] = {&*surface, {0.f, 0.f, 0.f, 1.f}, clear};
     targets[gBufferMotionTarget] = {
-        &*motion, {0.f, 0.f, gBufferClearedDepth, 0.f}, true};
+        &*motion, {0.f, 0.f, gBufferClearedDepth, 0.f}, clear};
 
     auto descriptor = GPU::RenderPassDescriptor {};
     descriptor.label = label;
+    descriptor.depthAction = depthAction;
 
-    if (hasSampleableDepth())
+    if (depthAction == GPU::DepthAction::Clear && hasSampleableDepth())
         descriptor.depthAction = GPU::DepthAction::Keep;
 
     return frame.beginMultiTargetPass(
         Span<const GPU::ColorTarget>(targets.data(), targets.size()), descriptor);
+}
+
+bool GBufferTargets::snapshotMotion(GPU::Frame& frame)
+{
+    if (!isValid())
+        return false;
+
+    auto width = getWidth();
+    auto height = getHeight();
+
+    if (!hasSize(motionSnapshot, width, height))
+        motionSnapshot = makeTarget(width, height, false);
+
+    if (!motionSnapshot->isValid())
+    {
+        motionSnapshot.reset();
+        return false;
+    }
+
+    frame.copy(*motion, *motionSnapshot);
+    return true;
+}
+
+const GPU::Texture* GBufferTargets::getMotionSnapshot() const
+{
+    return motionSnapshot.has_value() ? &*motionSnapshot : nullptr;
 }
 
 GPU::RenderPipelineDescriptor GBufferTargets::makePipeline()

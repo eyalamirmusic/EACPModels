@@ -340,6 +340,53 @@ auto tTemporalEdges = test("Temporal/antialiasesEdgesOverFrames") = []
     check(temporal.didReadHistory());
 };
 
+auto tTemporalSharpen = test("Temporal/sharpeningSteepensEdgesWithoutHalos") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto model = quadModel(flatMaterial(), 0.3f);
+    auto softView = TemporalView {model, withTemporal(flatOptions())};
+    auto soft = softView.renderFrames(24);
+    auto sharpOptions = withTemporal(flatOptions());
+    sharpOptions.temporalAntialiasing.sharpness = 1.f;
+    auto sharpView = TemporalView {model, sharpOptions};
+    auto sharp = sharpView.renderFrames(24);
+
+    check(soft.isValid() && sharp.isValid());
+    if (!soft.isValid() || !sharp.isValid())
+        return;
+
+    saveForInspection(sharp, "EdgesWithTemporalSharpened");
+
+    check(!softView.renderer.temporalAntialiasing().didSharpen(),
+          "no sharpening without a sharpness");
+    check(sharpView.renderer.temporalAntialiasing().didSharpen());
+
+    auto background = brightnessOf(soft.at(1, 1));
+    auto surface = brightnessOf(centreOf(soft));
+    auto softEdge = partlyCoveredPixels(soft, background, surface);
+    auto sharpEdge = partlyCoveredPixels(sharp, background, surface);
+    check(sharpEdge < softEdge,
+          eacp::Strings::format(
+              "partly covered pixels: {} soft, {} sharpened", softEdge, sharpEdge));
+
+    auto overshoots = 0;
+
+    for (int y = 0; y < sharp.height(); ++y)
+        for (int x = 0; x < sharp.width(); ++x)
+        {
+            auto value = brightnessOf(sharp.at(x, y));
+            if (value < background - 2.f / 255.f || value > surface + 2.f / 255.f)
+                ++overshoots;
+        }
+
+    check(overshoots == 0,
+          eacp::Strings::format("{} pixels ring past the edge", overshoots));
+    check(std::abs(brightnessOf(centreOf(sharp)) - surface) < 2.f / 255.f,
+          "flat areas are left alone");
+};
+
 auto tTemporalWithBloom = test("Temporal/worksBesideBloomMsaaAndExposure") = []
 {
     if (!Device::shared().isValid())

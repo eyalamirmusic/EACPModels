@@ -317,6 +317,10 @@ auto tPrecompiled = test("BlocksRender/theBlocksOwnProgramsArePrecompiled") = []
     resolve.prepare(bloomDescriptor);
     check(resolve.isPrecompiled(), "the temporal resolve");
 
+    auto sharpen = Blocks::TemporalSharpenProgram {};
+    sharpen.prepare(bloomDescriptor);
+    check(sharpen.isPrecompiled(), "the temporal sharpen");
+
     auto measure = Blocks::LuminanceMeasureProgram {};
     measure.prepare(bloomDescriptor);
     check(measure.isPrecompiled(), "the luminance measure");

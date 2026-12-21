@@ -39,6 +39,7 @@ Vec2 TemporalAntialiasing::beginFrame(int widthToUse,
     if (!settings.enabled || widthToUse <= 0 || heightToUse <= 0)
     {
         histories.clear();
+        sharpened.reset();
         width = 0;
         height = 0;
         latest = -1;
@@ -72,7 +73,18 @@ int TemporalAntialiasing::getFrameIndex() const
 
 const GPU::Texture* TemporalAntialiasing::getResult() const
 {
+    auto* history = getHistory();
+    return didSharpen() ? &*sharpened : history;
+}
+
+const GPU::Texture* TemporalAntialiasing::getHistory() const
+{
     return latest >= 0 && latest < histories.size() ? &histories[latest] : nullptr;
+}
+
+bool TemporalAntialiasing::didSharpen() const
+{
+    return getHistory() != nullptr && sharpenedLatest;
 }
 
 bool TemporalAntialiasing::didReadHistory() const
@@ -138,6 +150,7 @@ bool TemporalAntialiasing::resolve(GPU::Frame& frame,
                                    const TemporalSettings& settings)
 {
     readHistory = false;
+    sharpenedLatest = false;
 
     if (!settings.enabled || width <= 0 || !hasSize(scene, width, height)
         || !hasSize(motion, width, height) || !prepare(width, height))
@@ -173,6 +186,46 @@ bool TemporalAntialiasing::resolve(GPU::Frame& frame,
     latest = target;
     readHistory = canReadHistory;
     historyValid = true;
+    sharpenedLatest = settings.sharpness > 0.f
+                      && sharpen(frame, histories[target], settings.sharpness);
+    return true;
+}
+
+bool TemporalAntialiasing::sharpen(GPU::Frame& frame,
+                                   const GPU::Texture& resolved,
+                                   float sharpness)
+{
+    if (!sharpenProgram)
+    {
+        sharpenProgram = makeOwned<TemporalSharpenProgram>();
+        auto descriptor = GPU::RenderPipelineDescriptor {};
+        descriptor.colorFormat = GPU::pixelFormatFor(historyFormat);
+        descriptor.cullMode = GPU::CullMode::None;
+        descriptor.depth = false;
+        sharpenProgram->prepare(descriptor);
+    }
+
+    if (!sharpenProgram->pipeline().isValid())
+        return false;
+
+    if (!sharpened || !hasSize(*sharpened, width, height))
+        sharpened = makeHistory(width, height);
+
+    if (!sharpened->isValid())
+        return false;
+
+    auto& program = *sharpenProgram;
+    program.image = resolved;
+    program.texelSize = Vec4 {1.f / static_cast<float>(width),
+                              1.f / static_cast<float>(height),
+                              static_cast<float>(width),
+                              static_cast<float>(height)};
+    program.parameters = Vec4 {std::clamp(sharpness, 0.f, 1.f), 0.f, 0.f, 0.f};
+
+    auto descriptor = GPU::RenderPassDescriptor {};
+    descriptor.label = "Temporal sharpen";
+    auto pass = frame.beginPass(*sharpened, descriptor);
+    pass.draw(program);
     return true;
 }
 } // namespace EACPModels::Blocks

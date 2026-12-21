@@ -19,43 +19,55 @@ bool isPanDrag(const Graphics::MouseEvent& event)
 
 bool dragOrbitCamera(OrbitCamera& camera,
                      const Graphics::MouseEvent& event,
-                     float viewportHeight)
+                     float viewportHeight,
+                     const OrbitLimits& limits)
 {
+    auto deltaX = event.delta.x * limits.sensitivity;
+    auto deltaY = event.delta.y * limits.sensitivity;
+
     if (isPanDrag(event))
-    {
-        camera.pan(event.delta.x, event.delta.y, std::max(1.f, viewportHeight));
-        return true;
-    }
+        camera.pan(deltaX, deltaY, std::max(1.f, viewportHeight));
+    else if (event.button == Graphics::MouseButton::Left)
+        camera.orbit(deltaX, deltaY);
+    else
+        return false;
 
-    if (event.button == Graphics::MouseButton::Left)
-    {
-        camera.orbit(event.delta.x, event.delta.y);
-        return true;
-    }
-
-    return false;
-}
-
-float wheelDollyFactor(const Graphics::MouseEvent& event)
-{
-    auto step =
-        event.preciseScrolling ? event.delta.y * 0.01f : event.delta.y * 0.1f;
-    return std::exp(-step);
-}
-
-bool wheelOrbitCamera(OrbitCamera& camera, const Graphics::MouseEvent& event)
-{
-    camera.dolly(wheelDollyFactor(event));
+    keepWithinLimits(camera, limits);
     return true;
 }
 
-bool magnifyOrbitCamera(OrbitCamera& camera, const Graphics::MouseEvent& event)
+float wheelDollyFactor(const Graphics::MouseEvent& event, float sensitivity)
+{
+    auto step =
+        event.preciseScrolling ? event.delta.y * 0.01f : event.delta.y * 0.1f;
+    return std::exp(-step * sensitivity);
+}
+
+bool wheelOrbitCamera(OrbitCamera& camera,
+                      const Graphics::MouseEvent& event,
+                      const OrbitLimits& limits)
+{
+    camera.dolly(wheelDollyFactor(event, limits.sensitivity));
+    keepWithinLimits(camera, limits);
+    return true;
+}
+
+bool magnifyOrbitCamera(OrbitCamera& camera,
+                        const Graphics::MouseEvent& event,
+                        const OrbitLimits& limits)
 {
     if (event.magnifyScale <= 0.f)
         return false;
 
-    camera.dolly(1.f / event.magnifyScale);
+    camera.dolly(std::pow(1.f / event.magnifyScale, limits.sensitivity));
+    keepWithinLimits(camera, limits);
     return true;
+}
+
+void keepWithinLimits(OrbitCamera& camera, const OrbitLimits& limits)
+{
+    if (limits.room)
+        camera.keepInside(*limits.room);
 }
 
 int digitKeyIndex(std::uint16_t keyCode)

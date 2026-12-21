@@ -10,6 +10,7 @@ namespace
 constexpr auto exposureCompensation = 0.35f;
 constexpr auto stillExposure = 0.55f;
 constexpr auto environmentIntensity = 0.6f;
+constexpr auto temporalSharpness = 0.8f;
 constexpr auto vaultTonemapper = Tonemapper::AcesHill;
 
 Blocks::AutoExposureSettings vaultAutoExposure()
@@ -103,6 +104,7 @@ RenderOptions makeVaultOptions(VaultQuality quality)
     options.shadows = vaultShadows(quality);
     options.bloom = vaultBloom(quality);
     options.temporalAntialiasing.enabled = true;
+    options.temporalAntialiasing.sharpness = temporalSharpness;
     options.autoExposure = vaultAutoExposure();
     options.colourGrading = nightGrading();
     enableRayTracedEffects(options, quality);

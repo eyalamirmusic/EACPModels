@@ -519,5 +519,8 @@ private:
     std::optional<GPU::Buffer> neutralTraced;
     Blocks::LightShafts shafts;
     Blocks::DepthOfField focus;
+    // Whether this frame's G-buffer kept a motion snapshot from before its
+    // thin glass, which depth of field reads so it focuses past the glass.
+    bool focusSeesPastGlass = false;
 };
 } // namespace EACPModels::Render

@@ -32,7 +32,7 @@ struct SceneColourLevel
 // the one above, rounded up, down to 1 x 1.
 struct SceneColourLayout
 {
-    static constexpr int maxBaseSize = 1024;
+    static constexpr int maxBaseSize = 4096;
     static constexpr int recordBytes = 8;
     static constexpr int tableRecordsPerLevel = 2;
 
@@ -78,8 +78,7 @@ public:
     const GPU::Buffer* buffer() const;
     int levelCount() const;
 
-    // log2 of level 0's width: the level whose texel spans 1/1024 of the
-    // target's width, glTF-Sample-Viewer's framebuffer texel, is this minus 10.
+    // log2 of level 0's width: the level count down to one texel across.
     float baseWidthLog2() const;
 
 private:

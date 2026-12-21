@@ -114,6 +114,21 @@ bool drawsBehindTransmission(const GpuMaterial& material, bool forceUnlit)
            && isTransmissive(material, forceUnlit);
 }
 
+// Clear glass a lens focuses through: thin-walled, or a slab thin enough (in
+// the mesh's units) to barely move what is behind it, and smooth enough not
+// to blur it.
+constexpr auto thinGlassThickness = 0.02f;
+constexpr auto clearGlassRoughness = 0.25f;
+
+bool isThinClearGlass(const GpuMaterial& material, bool forceUnlit)
+{
+    const auto& extensions = material.extensions;
+    auto thin =
+        !extensions.hasVolume() || extensions.thicknessFactor <= thinGlassThickness;
+    return drawsBehindTransmission(material, forceUnlit) && thin
+           && material.roughnessFactor <= clearGlassRoughness;
+}
+
 bool isDrawable(const GpuPrimitive& primitive)
 {
     return primitive.vertexBuffer.has_value() && primitive.vertexBuffer->isValid()
@@ -702,6 +717,8 @@ void Renderer::render(GPU::Frame& frame,
                         || options.lightShafts.enabled
                         || options.depthOfField.enabled;
 
+    focusSeesPastGlass = false;
+
     if (drawsGBuffer)
     {
         drawGBuffer(
@@ -782,7 +799,8 @@ void Renderer::render(GPU::Frame& frame,
         && upscaler.upscale(frame, *scene, *gBufferTargets.getSurface(), *motion))
         scene = upscaler.getResult();
 
-    if (const auto* motion = gBufferTargets.getMotion();
+    if (const auto* motion = focusSeesPastGlass ? gBufferTargets.getMotionSnapshot()
+                                                : gBufferTargets.getMotion();
         motion != nullptr && options.depthOfField.enabled
         && focus.render(frame, *scene, *motion, options.depthOfField))
         scene = focus.getResult();
@@ -896,9 +914,7 @@ void Renderer::drawGBuffer(GPU::Frame& frame,
         return entry;
     };
 
-    auto pass = gBufferTargets.beginPass(frame);
-
-    for (const auto& item: lists.opaque)
+    auto drawItem = [&](GPU::RenderPass& pass, const DrawItem& item)
     {
         const auto& instance = *item.instance;
         const auto& primitive = *item.primitive;
@@ -940,7 +956,40 @@ void Renderer::drawGBuffer(GPU::Frame& frame,
         setInstanceTransforms(shader, model, item.batch);
         pass.bind(shader, *primitive.vertexBuffer);
         drawPrimitive(pass, shader, primitive, item.batch);
+    };
+
+    auto drawItems = [&](GPU::RenderPass& pass, const Vector<DrawItem>& items)
+    {
+        for (const auto& item: items)
+            drawItem(pass, item);
+    };
+
+    auto solid = Vector<DrawItem> {};
+    auto thinGlass = Vector<DrawItem> {};
+
+    for (const auto& item: lists.opaque)
+    {
+        auto focusesThrough = options.depthOfField.enabled
+                              && isThinClearGlass(*item.material, options.unlit);
+        (focusesThrough ? thinGlass : solid).add(item);
     }
+
+    if (thinGlass.empty())
+    {
+        auto pass = gBufferTargets.beginPass(frame);
+        drawItems(pass, solid);
+        return;
+    }
+
+    {
+        auto pass = gBufferTargets.beginResumablePass(frame);
+        drawItems(pass, solid);
+    }
+
+    focusSeesPastGlass = gBufferTargets.snapshotMotion(frame);
+
+    auto pass = gBufferTargets.resumePass(frame);
+    drawItems(pass, thinGlass);
 }
 
 void Renderer::rememberFrame(const GpuModel& model,
