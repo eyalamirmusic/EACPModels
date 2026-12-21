@@ -76,7 +76,7 @@ private:
     void updateTitle();
     void setRayTracing(bool on);
     void focusOn(const SceneCamera& shown);
-    void applyBenchSettings(const BenchSettings& settings);
+    void applyBenchSettings(const BenchSettings& benchToApply);
     void updateScene(Threads::FrameTime time);
     void renderScene(GPU::Frame& frame);
     void enterFullScreen();

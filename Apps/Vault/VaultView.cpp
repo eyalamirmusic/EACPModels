@@ -81,39 +81,40 @@ VaultView::VaultView(const std::optional<FilePath>& file,
     applyBenchSettings(benchSettings);
 }
 
-void VaultView::applyBenchSettings(const BenchSettings& settings)
+void VaultView::applyBenchSettings(const BenchSettings& benchToApply)
 {
-    fixedRenderScale = settings.autoScale ? std::nullopt : settings.renderScale;
-    wantsFullScreen = settings.fullScreen;
+    fixedRenderScale =
+        benchToApply.autoScale ? std::nullopt : benchToApply.renderScale;
+    wantsFullScreen = benchToApply.fullScreen;
 
-    if (settings.noUpscale)
+    if (benchToApply.noUpscale)
     {
         fixedRenderScale = 1.f;
         options.upscaling.enabled = false;
     }
 
-    if (settings.upscalerFallback)
+    if (benchToApply.upscalerFallback)
         GPU::Device::shared().setUpscalerFallback(true);
 
-    if (settings.noRayTracing)
+    if (benchToApply.noRayTracing)
         setRayTracing(false);
 
-    if (settings.noLightShafts)
+    if (benchToApply.noLightShafts)
         options.lightShafts.enabled = false;
 
-    if (settings.noDepthOfField)
+    if (benchToApply.noDepthOfField)
         wantsDepthOfField = false;
 
-    if (settings.noBloom)
+    if (benchToApply.noBloom)
         options.bloom.enabled = false;
 
-    if (settings.noTemporalAntialiasing)
+    if (benchToApply.noTemporalAntialiasing)
         options.temporalAntialiasing.enabled = false;
 
-    if (settings.noShadows)
+    if (benchToApply.noShadows)
         options.shadows.enabled = false;
 
-    if (settings.noAutoExposure)
+    if (benchToApply.noAutoExposure)
         options.autoExposure.enabled = false;
 }
 
