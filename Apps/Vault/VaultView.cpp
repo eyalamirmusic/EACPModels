@@ -157,19 +157,6 @@ float VaultView::loopTime() const
     return vault.hasAnimations() ? vault.getPlayer().getTime() : 0.f;
 }
 
-void VaultView::showLoopAt(float seconds)
-{
-    if (!vault.hasAnimations())
-        return;
-
-    auto& player = vault.getPlayer();
-    player.setTime(seconds);
-    player.pause();
-    vault.refreshPose();
-    cut();
-    repaint();
-}
-
 bool VaultView::showExhibit(int index)
 {
     const auto& exhibits = vaultExhibits();
@@ -346,11 +333,6 @@ void VaultView::chooseRenderScale(Graphics::Point pixelSize)
             static_cast<int>(pixelSize.x), static_cast<int>(pixelSize.y));
     else
         options.renderScale = 1.f;
-}
-
-void VaultView::setFixedRenderScale(std::optional<float> scale)
-{
-    fixedRenderScale = scale;
 }
 
 void VaultView::cycleRenderScale()

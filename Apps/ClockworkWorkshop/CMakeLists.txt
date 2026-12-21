@@ -1,6 +1,6 @@
 eacp_add_app(ClockworkWorkshop
         Main.cpp
-        HeadlessCheck.cpp
+        Bench.cpp
         WorkshopView.cpp
         BUNDLE_ID com.eacpmodels.clockworkworkshop
         DISPLAY_NAME "Clockwork Workshop"

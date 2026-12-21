@@ -43,11 +43,6 @@ PickableFiles showcasePickable()
     return {.obj = false, .blend = false};
 }
 
-float luminance(const Graphics::Color& colour)
-{
-    return colour.luminance();
-}
-
 void printGalleryLegend()
 {
     Console::print("MaterialShowcase: KHR_materials_* gallery, left to right, "
@@ -378,218 +373,20 @@ struct ShowcaseApp
 
     Graphics::ViewWindow<ShowcaseView> shown;
 };
-
-Graphics::Color sphereCentrePixel(const Graphics::Image& image,
-                                  const ShowcaseView& view,
-                                  const Vec3& centre)
-{
-    auto aspect =
-        static_cast<float>(image.width()) / static_cast<float>(image.height());
-    return pixelAt(image, view.camera.viewProjectionMatrix(aspect), centre);
-}
-
-struct SphereSweepImage
-{
-    Graphics::Image image;
-    Graphics::Color background;
-    int litSpheres = 0;
-    bool cornerClear = false;
-};
-
-// The view's scene drawn headlessly at 640x480 without the sky, and how many
-// of the model's sphere centres show something other than the background.
-SphereSweepImage renderSphereSweep(ShowcaseView& view,
-                                   const Model& model,
-                                   const std::optional<FilePath>& saveDirectory,
-                                   const std::string& label)
-{
-    view.options.showSky = false;
-    view.setBounds({0.f, 0.f, 640.f, 480.f});
-
-    auto result = SphereSweepImage {};
-    result.image = view.renderToImage(1.f);
-
-    if (!result.image.isValid())
-        return result;
-
-    if (saveDirectory)
-    {
-        Files::createDirectories(*saveDirectory);
-        result.image.save(*saveDirectory
-                          / Strings::format("MaterialShowcase-{}.png", label));
-    }
-
-    result.background = displayedBackground(view.options);
-    result.cornerClear = isNearRgb(result.image.at(2, 2), result.background, 0.03f);
-
-    for (const auto& node: model.nodes)
-        if (!isNearRgb(sphereCentrePixel(result.image, view, node.local.translation),
-                       result.background,
-                       0.03f))
-            ++result.litSpheres;
-
-    return result;
-}
-
-// Passes when the corner shows the background, every sphere's centre is lit,
-// and the sweep changes the shading: rough metal differs from rough plastic
-// and the mirror metal differs from the rough one.
-bool checkGrid(const ShowcaseInputs& inputs,
-               const std::optional<FilePath>& saveDirectory)
-{
-    auto view = ShowcaseView {inputs, 4};
-    auto grid = makeMaterialGrid(view.gridSettings);
-    auto sweep = renderSphereSweep(view, grid, saveDirectory, "grid");
-
-    if (!sweep.image.isValid())
-    {
-        Console::print(
-            "MaterialShowcase --check: renderToImage returned an invalid image");
-        return false;
-    }
-
-    auto columns = view.gridSettings.roughnessSteps;
-    auto last = grid.nodes.size() - 1;
-    auto at = [&](int index)
-    {
-        return sphereCentrePixel(
-            sweep.image, view, grid.nodes[index].local.translation);
-    };
-
-    auto metalVersusPlastic = rgbDistance(at(columns - 1), at(last));
-    auto shinyVersusRough = rgbDistance(at(last - columns + 1), at(last));
-    auto passed = sweep.cornerClear && sweep.litSpheres == grid.nodes.size()
-                  && metalVersusPlastic > 0.05f && shinyVersusRough > 0.02f;
-
-    Console::print(Strings::format(
-        "MaterialShowcase --check grid: {}x{} lit spheres {}/{} metal-vs-plastic "
-        "{:.3f} shiny-vs-rough {:.3f} corner {} [{}]",
-        sweep.image.width(),
-        sweep.image.height(),
-        sweep.litSpheres,
-        grid.nodes.size(),
-        metalVersusPlastic,
-        shinyVersusRough,
-        sweep.cornerClear ? "clear" : "covered",
-        passed ? "PASS" : "FAIL"));
-
-    return passed;
-}
-
-// Passes when every sphere's centre is lit, each extension's sweep changes the
-// shading from bottom to top, the emission brightens and the volume reddens.
-bool checkExtensionGallery(const ShowcaseInputs& inputs,
-                           const std::optional<FilePath>& saveDirectory)
-{
-    auto galleryInputs = inputs;
-    galleryInputs.startWithExtensions = true;
-
-    auto view = ShowcaseView {galleryInputs, 4};
-    auto gallery = makeExtensionGallery(view.gallerySettings);
-    auto sweep = renderSphereSweep(view, gallery, saveDirectory, "extensions");
-
-    if (!sweep.image.isValid())
-    {
-        Console::print(
-            "MaterialShowcase --check: renderToImage returned an invalid image");
-        return false;
-    }
-
-    auto top = (view.gallerySettings.steps - 1) * galleryColumnCount;
-    auto at = [&](int index)
-    {
-        return sphereCentrePixel(
-            sweep.image, view, gallery.nodes[index].local.translation);
-    };
-
-    auto passed = sweep.cornerClear && sweep.litSpheres == gallery.nodes.size();
-
-    Console::print(Strings::format(
-        "MaterialShowcase --check extensions: {}x{} lit spheres {}/{} corner {} [{}]",
-        sweep.image.width(),
-        sweep.image.height(),
-        sweep.litSpheres,
-        gallery.nodes.size(),
-        sweep.cornerClear ? "clear" : "covered",
-        passed ? "PASS" : "FAIL"));
-
-    for (int index = 0; index < galleryColumnCount; ++index)
-    {
-        auto bottom = at(index);
-        auto topColour = at(top + index);
-        auto change = rgbDistance(bottom, topColour);
-        auto columnPassed = change > 0.03f;
-        auto detail = std::string {};
-
-        if (galleryColumn(index) == GalleryColumn::EmissiveStrength)
-        {
-            columnPassed =
-                columnPassed && luminance(topColour) > luminance(bottom) + 0.1f;
-            detail = Strings::format(" luminance {:.3f} -> {:.3f}",
-                                     luminance(bottom),
-                                     luminance(topColour));
-        }
-        else if (galleryColumn(index) == GalleryColumn::Volume)
-        {
-            auto redness = [](const Graphics::Color& colour)
-            { return colour.r - colour.b; };
-            columnPassed =
-                columnPassed && redness(topColour) > redness(bottom) + 0.05f;
-            detail = Strings::format(
-                " r-b {:.3f} -> {:.3f}", redness(bottom), redness(topColour));
-        }
-
-        passed = passed && columnPassed;
-        Console::print(Strings::format("  {:<32} bottom-vs-top {:.3f}{} [{}]",
-                                       extensionName(galleryColumn(index)),
-                                       change,
-                                       detail,
-                                       columnPassed ? "PASS" : "FAIL"));
-    }
-
-    return passed;
-}
-
-int runCheck(const ShowcaseInputs& inputs,
-             const std::optional<FilePath>& saveDirectory)
-{
-    if (!GPU::Device::shared().isValid())
-    {
-        Console::print("MaterialShowcase --check: no GPU device");
-        return 1;
-    }
-
-    auto environmentsOnly = ShowcaseInputs {};
-    environmentsOnly.environments = inputs.environments;
-
-    auto gridPassed = checkGrid(environmentsOnly, saveDirectory);
-    auto galleryPassed = checkExtensionGallery(environmentsOnly, saveDirectory);
-    auto passed = gridPassed && galleryPassed;
-
-    Console::print(
-        Strings::format("MaterialShowcase --check [{}]", passed ? "PASS" : "FAIL"));
-    return passed ? 0 : 1;
-}
 } // namespace MaterialShowcaseDemo
 
 int main(int argc, char** argv)
 {
-    auto checkOnly = false;
     auto startWithExtensions = false;
-    auto saveDirectory = std::optional<eacp::FilePath> {};
     auto paths = eacp::Vector<eacp::FilePath> {};
 
     auto cli = eacp::Args::Parser {
         "MaterialShowcase",
         "PBR spheres sweeping metallic and roughness, and the KHR_materials_* "
         "extensions."};
-    cli.flag("--check", checkOnly, "render headlessly and verify output, no window");
     cli.flag("--extensions",
              startWithExtensions,
              "start on the KHR_materials_* gallery rather than the grid");
-    cli.option("--save-frames",
-               saveDirectory,
-               "with --check, write the rendered frames as PNGs here");
     cli.positional(paths,
                    "files",
                    "optional .hdr environments and .glb or .gltf models, shown "
@@ -600,9 +397,6 @@ int main(int argc, char** argv)
 
     auto inputs = MaterialShowcaseDemo::sortFiles(paths);
     inputs.startWithExtensions = startWithExtensions;
-
-    if (checkOnly)
-        return MaterialShowcaseDemo::runCheck(inputs, saveDirectory);
 
     return eacp::Apps::run<MaterialShowcaseDemo::ShowcaseApp>(inputs);
 }

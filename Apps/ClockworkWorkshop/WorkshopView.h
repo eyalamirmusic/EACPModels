@@ -35,22 +35,14 @@ struct WorkshopView final : TouchNavigable<GPU::GPUView>
     bool isLoaded() const;
     const std::string& loadError() const;
 
-    bool hasFlyThrough() const;
     float loopDuration() const;
     float loopTime() const;
-
-    // Poses everything, candles included, at a time on the loop and pauses.
-    void showLoopAt(float seconds);
 
     // What the view draws with: the file's camera while flying through, the
     // orbit camera otherwise.
     SceneCamera currentCamera() const;
 
     std::string statusLine() const;
-
-    // Starts temporal antialiasing's and the traced lighting's history
-    // afresh, as after a jump in time or a camera switch.
-    void cut();
 
     // Ray traced, the scene is single-sampled and resolved by temporal
     // antialiasing; without, it is multisampled with no temporal history.
@@ -72,6 +64,9 @@ struct WorkshopView final : TouchNavigable<GPU::GPUView>
     Renderer renderer;
 
 private:
+    // Starts temporal antialiasing's and the traced lighting's history
+    // afresh, as after a jump in time or a camera switch.
+    void cut();
     void useNightEnvironment();
     void flickerCandles();
     void useOrbitCamera();

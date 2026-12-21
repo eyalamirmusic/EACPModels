@@ -171,11 +171,6 @@ void WorkshopView::useNightEnvironment()
         EnvironmentLighting::fromHdr(makeNightEnvironment(moon)));
 }
 
-bool WorkshopView::hasFlyThrough() const
-{
-    return camera.hasSceneCamera() && workshop.hasAnimations();
-}
-
 float WorkshopView::loopDuration() const
 {
     return workshop.hasAnimations() ? workshop.getPlayer().getClipDuration(0) : 0.f;
@@ -184,20 +179,6 @@ float WorkshopView::loopDuration() const
 float WorkshopView::loopTime() const
 {
     return workshop.hasAnimations() ? workshop.getPlayer().getTime() : 0.f;
-}
-
-void WorkshopView::showLoopAt(float seconds)
-{
-    if (!workshop.hasAnimations())
-        return;
-
-    auto& player = workshop.getPlayer();
-    player.setTime(seconds);
-    player.pause();
-    workshop.refreshPose();
-    flickerCandles();
-    cut();
-    repaint();
 }
 
 void WorkshopView::cut()

@@ -40,9 +40,6 @@ struct VaultView final : TouchNavigable<GPU::GPUView>
     float loopDuration() const;
     float loopTime() const;
 
-    // Poses everything at a time on the loop and pauses.
-    void showLoopAt(float seconds);
-
     // Orbits exhibit `index` of vaultExhibits() close up; false when the
     // scene has no such exhibit.
     bool showExhibit(int index);
@@ -55,10 +52,6 @@ struct VaultView final : TouchNavigable<GPU::GPUView>
     SceneCamera currentCamera() const;
 
     std::string statusLine() const;
-
-    // Draws at this share of each side, upscaled; none picks it from the
-    // output's pixels.
-    void setFixedRenderScale(std::optional<float> scale);
 
     void update(Threads::FrameTime time) override;
     void render(GPU::Frame& frame) override;

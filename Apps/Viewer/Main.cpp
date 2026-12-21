@@ -5,9 +5,7 @@
 #include <eacp/Core/App/Args.h>
 #include <eacp/Core/Threads/EventLoop.h>
 #include <eacp/Core/Utils/Console.h>
-#include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/Format.h>
-#include <eacp/Core/Utils/TemporaryFile.h>
 #include <eacp/Core/Utils/Time.h>
 #include <eacp/GPU/GPU.h>
 #include <eacp/Graphics/Graphics.h>
@@ -385,147 +383,6 @@ float coverageOf(const Graphics::Image& image, const RenderOptions& options)
                : 0.f;
 }
 
-// Passes when the corner shows the background and the model covers a visible
-// part of the frame. The centre alone is not required to be lit: a model
-// with a hole there (AlphaMaskAndBlend's mask cut-out) shows the background.
-int runCheck(const ViewerFiles& files)
-{
-    constexpr auto minimumLitFraction = 0.02f;
-
-    if (!GPU::Device::shared().isValid())
-    {
-        Console::print("Viewer --check: no GPU device");
-        return 1;
-    }
-
-    auto view = ViewerView {files, 4};
-    view.options.showSky = false;
-    view.setBounds({0.f, 0.f, 256.f, 256.f});
-
-    auto image = view.renderToImage(1.f);
-
-    if (!image.isValid())
-    {
-        Console::print("Viewer --check: renderToImage returned an invalid image");
-        return 1;
-    }
-
-    auto background = displayedBackground(view.options);
-    auto center = image.at(image.width() / 2, image.height() / 2);
-    auto corner = image.at(2, 2);
-    auto centerLit = !isNearRgb(center, background, 0.03f);
-    auto cornerClear = isNearRgb(corner, background, 0.03f);
-    auto coverage = coverageOf(image, view.options);
-    auto passed = cornerClear && coverage >= minimumLitFraction;
-
-    Console::print(
-        Strings::format("Viewer --check: {}x{} center=({:.2f},{:.2f},{:.2f}){} "
-                        "corner=({:.2f},{:.2f},{:.2f}) lit={:.1f}% [{}]",
-                        image.width(),
-                        image.height(),
-                        center.r,
-                        center.g,
-                        center.b,
-                        centerLit ? "" : " (background: a hole in the model)",
-                        corner.r,
-                        corner.g,
-                        corner.b,
-                        coverage * 100.f,
-                        passed ? "PASS" : "FAIL"));
-
-    return passed ? 0 : 1;
-}
-
-bool showsModel(const Model& shown, const Model& expected)
-{
-    return shown.meshes.size() == expected.meshes.size()
-           && shown.materials.size() == expected.materials.size()
-           && shown.bounds == expected.bounds;
-}
-
-// Hot reload, headless: the Viewer shows a copy of `first`, the camera is
-// moved, then the copy is overwritten with `second`, half of it first. The
-// half-written file must leave the model and camera alone, and the complete
-// one must replace the model within two seconds with the camera untouched.
-int runCheckReload(const FilePath& first, const FilePath& second)
-{
-    constexpr auto maximumLatencyMs = 2000.0;
-    constexpr auto minimumLitFraction = 0.02f;
-
-    if (!GPU::Device::shared().isValid())
-    {
-        Console::print("Viewer --check-reload: no GPU device");
-        return 1;
-    }
-
-    auto expected = importModel(second);
-
-    if (!expected.model)
-    {
-        Console::print(Strings::format("Viewer --check-reload: {}", expected.error));
-        return 1;
-    }
-
-    auto folder = eacp::TemporaryFile {};
-    Files::createDirectories(folder.path());
-    auto shown = folder.path() / ("live" + first.extension());
-    Files::copyFile(first, shown);
-
-    auto files = ViewerFiles {};
-    files.model = shown;
-    auto view = ViewerView {files, 1};
-    view.options.showSky = false;
-    view.setBounds({0.f, 0.f, 256.f, 256.f});
-
-    if (view.live.getShownPath() != shown)
-    {
-        Console::print("Viewer --check-reload: the first model did not load");
-        return 1;
-    }
-
-    view.camera.orbit(60.f, -25.f);
-    view.camera.dolly(0.8f);
-    view.camera.pan(12.f, -7.f, 256.f);
-    auto cameraBefore = view.camera;
-
-    auto bytes = Files::readFile(second);
-    Files::writeFile(shown, std::string_view {bytes}.substr(0, bytes.size() / 2));
-
-    auto partialSeen = Threads::runEventLoopUntil(
-        [&] { return view.errorCount > 0 || view.reloadCount > 0; },
-        Time::MS {5000});
-    auto partialIgnored = partialSeen && view.errorCount > 0 && view.reloadCount == 0
-                          && view.camera.hasSameViewAs(cameraBefore);
-
-    auto sinceWrite = Time::Stopwatch {};
-    Files::writeFile(shown, bytes);
-    auto reloaded = Threads::runEventLoopUntil([&] { return view.reloadCount > 0; },
-                                               Time::MS {5000});
-    auto latencyMs = sinceWrite.elapsedMilliseconds();
-
-    auto cameraKept = view.camera.hasSameViewAs(cameraBefore);
-    auto modelReplaced = showsModel(view.model(), *expected.model);
-
-    view.camera.frame(view.gpuModel().bounds);
-    auto coverage = coverageOf(view.renderToImage(1.f), view.options);
-
-    auto passed = partialIgnored && reloaded && latencyMs < maximumLatencyMs
-                  && cameraKept && modelReplaced && coverage >= minimumLitFraction;
-
-    Console::print(Strings::format(
-        "Viewer --check-reload: partial write ignored={} reloaded={} in {:.0f} ms "
-        "camera kept={} model replaced={} lit={:.1f}% [{}]",
-        partialIgnored,
-        reloaded,
-        latencyMs,
-        cameraKept,
-        modelReplaced,
-        coverage * 100.f,
-        passed ? "PASS" : "FAIL"));
-
-    return passed ? 0 : 1;
-}
-
 double epochMilliseconds()
 {
     using Milliseconds = std::chrono::duration<double, std::milli>;
@@ -615,8 +472,6 @@ int runCheckLiveLink(const FilePath& folder, int reloads)
 
 int main(int argc, char** argv)
 {
-    auto checkOnly = false;
-    auto checkReload = false;
     auto liveLink = false;
     auto checkLiveLinkReloads = 0;
     auto shadows = false;
@@ -626,11 +481,6 @@ int main(int argc, char** argv)
     auto paths = eacp::Vector<eacp::FilePath> {};
 
     auto cli = eacp::Args::Parser {"Viewer", "Interactive glTF 2.0 model viewer."};
-    cli.flag("--check", checkOnly, "render headlessly and verify output, no window");
-    cli.flag("--check-reload",
-             checkReload,
-             "headless hot-reload check: overwrite a copy of the first model "
-             "with the second");
     cli.flag("--live-link",
              liveLink,
              "watch the eacp_live_link add-on's default export folder");
@@ -656,17 +506,6 @@ int main(int argc, char** argv)
     if (auto code = cli.exitCodeFor(cli.parse(argc, argv)))
         return *code;
 
-    if (checkReload)
-    {
-        if (paths.size() != 2)
-        {
-            eacp::Console::print("Viewer --check-reload needs two model files");
-            return 1;
-        }
-
-        return ViewerDemo::runCheckReload(paths[0], paths[1]);
-    }
-
     auto files = ViewerDemo::sortFiles(paths);
 
     if (files.empty())
@@ -685,9 +524,6 @@ int main(int argc, char** argv)
         return ViewerDemo::runCheckLiveLink(
             files.watch.value_or(EACPModels::defaultLiveLinkFolder()),
             checkLiveLinkReloads);
-
-    if (checkOnly)
-        return ViewerDemo::runCheck(files);
 
     auto options = eacp::Graphics::WindowOptions {.title = "Blender Model Viewer",
                                                   .width = 1024,

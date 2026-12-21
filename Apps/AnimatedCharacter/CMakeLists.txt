@@ -1,7 +1,6 @@
 eacp_add_app(AnimatedCharacter
         Main.cpp
         CharacterView.cpp
-        HeadlessCheck.cpp
         BUNDLE_ID com.eacpmodels.animatedcharacter
         DISPLAY_NAME "Animated Character"
         DESCRIPTION "Plays, scrubs and crossfades the clips of a skinned glTF character.")

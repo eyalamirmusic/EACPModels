@@ -117,22 +117,6 @@ bool LitSceneView::hasFlyThrough() const
     return camera.hasSceneCamera() && !model.animations.empty();
 }
 
-float LitSceneView::flyThroughDuration() const
-{
-    return hasFlyThrough() ? player->getClipDuration(0) : 0.f;
-}
-
-void LitSceneView::showFlyThroughAt(float seconds)
-{
-    if (!player || model.animations.empty())
-        return;
-
-    player->setTime(seconds);
-    player->pause();
-    camera.follow();
-    repaint();
-}
-
 Vector<Mat4> LitSceneView::posedWorlds() const
 {
     return player ? worldMatrices(model, player->evaluate(model))
