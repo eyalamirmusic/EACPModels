@@ -409,5 +409,6 @@ void TracedLighting::resetHistory()
     reflectionFilter.reset();
     shadowFilter.reset();
     occlusionFilter.reset();
+    frameCount = 0;
 }
 } // namespace EACPModels::Blocks

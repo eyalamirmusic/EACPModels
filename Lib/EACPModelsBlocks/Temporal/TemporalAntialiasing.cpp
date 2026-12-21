@@ -53,11 +53,9 @@ Vec2 TemporalAntialiasing::beginFrame(int widthToUse,
         height = heightToUse;
         resetHistory();
     }
-    else
-    {
-        ++frameIndex;
-    }
 
+    frameIndex = restarting ? 0 : frameIndex + 1;
+    restarting = false;
     jitter = getTemporalJitter(frameIndex, settings.jitterSampleCount);
     return jitter;
 }
@@ -86,6 +84,7 @@ void TemporalAntialiasing::resetHistory()
 {
     historyValid = false;
     frameIndex = 0;
+    restarting = true;
 }
 
 bool TemporalAntialiasing::prepare(int targetWidth, int targetHeight)

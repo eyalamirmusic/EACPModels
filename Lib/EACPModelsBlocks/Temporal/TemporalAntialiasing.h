@@ -58,7 +58,9 @@ public:
     // a start, a reset or a resize, which shows the current frame alone.
     bool didReadHistory() const;
 
-    // The next resolve ignores what came before.
+    // The next resolve ignores what came before, and the next frame restarts
+    // the jitter sequence, so the frames after a cut repeat those after the
+    // first.
     void resetHistory();
 
 private:
@@ -71,6 +73,7 @@ private:
     int frameIndex = 0;
     int latest = -1;
     bool historyValid = false;
+    bool restarting = true;
     bool readHistory = false;
     Vec2 jitter;
 };
