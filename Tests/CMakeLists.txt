@@ -37,6 +37,7 @@ nano_add_executable(EACPModelsTests
             AnimationTests.cpp
             AntialiasingTests.cpp
             BlenderTests.cpp
+            BoundedTasksTests.cpp
             Bounds.cpp
             BuildExportTests.cpp
             BundledAssetsTests.cpp
