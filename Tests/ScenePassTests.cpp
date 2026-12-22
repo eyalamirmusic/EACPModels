@@ -1,4 +1,5 @@
 #include "GoldenImages.h"
+#include "LargeShaderDevice.h"
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
@@ -9,7 +10,6 @@
 using namespace nano;
 using namespace EACPModels;
 using namespace EACPModels::Render;
-using eacp::GPU::Device;
 using eacp::GPU::Frame;
 using eacp::GPU::GPUView;
 using eacp::Graphics::Image;
@@ -153,13 +153,13 @@ void checkPrimingKeepsTheImage(bool withGlass, bool focuses)
 
 auto tPrimedWalls = test("ScenePass/primedDepthDrawsTheSameImage") = []
 {
-    if (Device::shared().isValid())
+    if (drawsLargeShaders())
         checkPrimingKeepsTheImage(false, false);
 };
 
 auto tPrimedGlass = test("ScenePass/primedDepthKeepsWhatIsBehindGlass") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     checkPrimingKeepsTheImage(true, false);
@@ -168,7 +168,7 @@ auto tPrimedGlass = test("ScenePass/primedDepthKeepsWhatIsBehindGlass") = []
 
 auto tPrimedJitter = test("ScenePass/primedDepthFollowsTheJitter") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto drawn = [](bool primed)
@@ -199,7 +199,7 @@ auto tPrimingProjections = test("ScenePass/primingNeedsAPerspectiveProjection") 
 
 auto tLightCutoff = test("ScenePass/lightCutoffBarelyChangesTheImage") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto drawn = [](float cutoff)
@@ -218,7 +218,7 @@ auto tLightCutoff = test("ScenePass/lightCutoffBarelyChangesTheImage") = []
 
 auto tLightsEnd = test("ScenePass/aLightEndsAtItsCutoff") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto drawn = [](const Vector<PunctualLight>& lights, float cutoff)

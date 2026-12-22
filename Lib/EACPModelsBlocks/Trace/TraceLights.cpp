@@ -153,10 +153,10 @@ ShaderLightRay traceLightRay(const GPU::Uniform<GPU::InputBuffer>& lights,
 
     // A point or spot light's ray ends where its emitter's sphere begins, so
     // the lamp it sits in (a bulb, a can's rim) does not shadow its own light.
-    constexpr auto farAway = 1e30f;
+    constexpr auto unboundedReach = 1e30f;
     auto emitterReach = clamp(
         1.f - size * 0.5f / max(GPU::length(localDirection), 1e-6f), 0.f, 0.999f);
     auto localReach = select(kind <= 2.5f, emitterReach, 0.999f);
-    return {direction, select(isLocal, localReach, farAway)};
+    return {direction, select(isLocal, localReach, unboundedReach)};
 }
 } // namespace EACPModels::Blocks

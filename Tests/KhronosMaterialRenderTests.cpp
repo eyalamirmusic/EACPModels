@@ -1,4 +1,5 @@
 #include "GoldenImages.h"
+#include "LargeShaderDevice.h"
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
@@ -16,7 +17,6 @@
 using namespace nano;
 using namespace EACPModels;
 using namespace EACPModels::Render;
-using eacp::GPU::Device;
 using eacp::GPU::Frame;
 using eacp::GPU::GPUView;
 using eacp::Graphics::Color;
@@ -204,7 +204,7 @@ std::optional<SampleRender> renderSample(std::string_view relativePath,
                                          std::string_view name,
                                          const SampleShot& shot = {})
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return std::nullopt;
 
     auto model = loadSample(relativePath);

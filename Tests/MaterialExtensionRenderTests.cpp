@@ -1,4 +1,5 @@
 #include "GoldenImages.h"
+#include "LargeShaderDevice.h"
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
@@ -16,7 +17,6 @@
 using namespace nano;
 using namespace EACPModels;
 using namespace EACPModels::Render;
-using eacp::GPU::Device;
 using eacp::GPU::Frame;
 using eacp::GPU::GPUView;
 using eacp::Graphics::Color;
@@ -437,7 +437,7 @@ Material blackMirror()
 
 bool hasDevice()
 {
-    return Device::shared().isValid();
+    return drawsLargeShaders();
 }
 } // namespace
 

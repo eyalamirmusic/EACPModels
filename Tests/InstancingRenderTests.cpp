@@ -1,4 +1,5 @@
 #include "GoldenImages.h"
+#include "LargeShaderDevice.h"
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
@@ -420,7 +421,7 @@ auto tKeepsDeformed = test("DrawCulling/neverCullsWhatMayLeaveItsBounds") = []
 
 auto tCullingSameImage = test("DrawCulling/drawsTheSameImage") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto options = RenderOptions {};
@@ -432,7 +433,7 @@ auto tCullingSameImage = test("DrawCulling/drawsTheSameImage") = []
 // into view with their motion read from its matrices.
 auto tCullingSameTemporalImage = test("DrawCulling/drawsTheSameTemporalImage") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto options = RenderOptions {};
