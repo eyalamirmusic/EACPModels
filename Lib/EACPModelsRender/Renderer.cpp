@@ -157,6 +157,12 @@ bool getsWet(const GpuMaterial& material, bool forceUnlit)
     return !forceUnlit && !material.unlit && !material.extensions.hasTransmission();
 }
 
+bool hasWeather(const RenderOptions& options)
+{
+    return options.wind.enabled || options.wetness.isOn()
+           || options.waterSurface.enabled;
+}
+
 // Rain runs off leaves.
 Blocks::Wetness wetnessFor(const GpuMaterial& material, const RenderOptions& options)
 {
@@ -2153,6 +2159,7 @@ int Renderer::drawScenePart(GPU::RenderPass& pass,
                 options.multiscatterSpecular && !key.features.unlit;
             key.features.tracedLighting =
                 readsTracedLighting(overTracedLayer) && !key.features.unlit;
+            key.features.weather = hasWeather(options);
 
             auto& shader = shaderFor(key);
             shader.modelMatrix = item.pose.worldMatrix;

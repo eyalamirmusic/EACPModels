@@ -51,6 +51,10 @@ struct PbrFeatures
     bool multiscatter = false;
     bool tracedLighting = false;
 
+    // Wind, wetness and the water surface's caustics together, as the frame
+    // turns any of them on: one flag, so they double the variants once.
+    bool weather = false;
+
     bool operator==(const PbrFeatures&) const = default;
 
     GPU::OverrideValues overrides() const
@@ -81,6 +85,7 @@ struct PbrFeatures
         values.set("hasParallax", parallax);
         values.set("multiscatterSpecular", multiscatter);
         values.set("hasTracedLighting", tracedLighting);
+        values.set("hasWeather", weather);
         return values;
     }
 };

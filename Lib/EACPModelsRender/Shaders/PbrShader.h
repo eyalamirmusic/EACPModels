@@ -251,8 +251,9 @@ struct PbrShader final : Blocks::ComposedProgram
     Blocks::WaterUniforms water;
 
     // The light RenderOptions::waterSurface gathers under it and mirrors over
-    // it, by a runtime branch; off without water. causticLight: the index of the sun
-    // it is made of in x. The map stands after the tables in shadingTables:
+    // it. This, the wind and the wetness are compiled into the hasWeather
+    // variant alone, by runtime branches there. causticLight: the index of
+    // the sun it is made of in x. The map stands after the tables in shadingTables:
     // the seven storage buffers here (lights, joints, morphs, shadows, scene
     // colour, shading tables, traced lighting) are all that fit on Metal.
     Blocks::CausticUniforms caustics;
@@ -427,6 +428,7 @@ struct PbrShader final : Blocks::ComposedProgram
         auto multiscatterSpecular =
             overrideConstant<Bool>("multiscatterSpecular", false);
         auto hasTracedLighting = overrideConstant<Bool>("hasTracedLighting", false);
+        auto hasWeather = overrideConstant<Bool>("hasWeather", false);
 
         auto restPosition = vertexInput(&GpuVertex::position);
         auto restNormal = vertexInput(&GpuVertex::normal);
@@ -491,9 +493,10 @@ struct PbrShader final : Blocks::ComposedProgram
             (modelMatrix
              * float4(instance.point(float3(constant(0.f), 0.f, 0.f)), 1.f))
                 .xyz();
-        auto worldPosition =
+        auto blownPosition =
             calmPosition
             + float4(wind.now(calmPosition.xyz(), windOrigin, uv1), 0.f);
+        auto worldPosition = select(hasWeather, blownPosition, calmPosition);
         setPosition(viewProjection * worldPosition);
 
         auto localBitangent = cross(normal, tangent.xyz()) * tangent.w();
@@ -813,7 +816,7 @@ struct PbrShader final : Blocks::ComposedProgram
             wetMetallic = wet.metallic;
             rainedNormal = wet.normal;
         };
-        ifThen(wetness.isOn(), soak);
+        ifThen(hasWeather, [&] { ifThen(wetness.isOn(), soak); });
 
         auto metallic = wetMetallic.get();
         auto n = rainedNormal.get();
@@ -1232,12 +1235,13 @@ struct PbrShader final : Blocks::ComposedProgram
         // What the water's surface makes of the sun's light at this point.
         auto causticSun = toUInt(causticLight.x());
         auto throughWater = var(float3(constant(1.f), 1.f, 1.f));
-        ifThen(caustics.isUnder(fragPosition),
-               [&]
-               {
-                   throughWater = caustics.slantTransmittance(fragPosition)
-                                  * caustics.lightBelow(shadingTables, fragPosition);
-               });
+        auto gatherThroughWater = [&]
+        {
+            throughWater = caustics.slantTransmittance(fragPosition)
+                           * caustics.lightBelow(shadingTables, fragPosition);
+        };
+        ifThen(hasWeather,
+               [&] { ifThen(caustics.isUnder(fragPosition), gatherThroughWater); });
 
         // A rect light through its LTC fits: the diffuse base as a clamped
         // cosine's integral over the rectangle, each specular lobe as its
@@ -1568,7 +1572,8 @@ struct PbrShader final : Blocks::ComposedProgram
                 facing * caustics.lightAbove(shadingTables, fragPosition);
             ifThen(arriving > 0.f, [&] { addMirroredSun(arriving); });
         };
-        ifThen(caustics.isOver(fragPosition), lightFromWater);
+        ifThen(hasWeather,
+               [&] { ifThen(caustics.isOver(fragPosition), lightFromWater); });
 
         auto ambientRadiance = [&](const Float3& d)
         { return max(evaluateIrradianceSH(irradianceSh, d), 0.f); };
