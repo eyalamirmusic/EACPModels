@@ -197,6 +197,7 @@ if (TARGET eacp-models-render)
                 RenderResolutionTests.cpp
                 RenderTests.cpp
                 ScenePassTests.cpp
+                SequenceTests.cpp
                 ShadowRenderTests.cpp
                 SkinningRenderTests.cpp
                 TemporalRenderTests.cpp

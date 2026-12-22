@@ -21,6 +21,12 @@ int failStill(const std::string& appName, const std::string& reason)
     return 1;
 }
 
+void setPixelBounds(GPU::GPUView& view, int width, int height)
+{
+    view.setBounds(
+        {0.f, 0.f, static_cast<float>(width), static_cast<float>(height)});
+}
+
 // Controls follow what a frame changed once it is over, on the event loop,
 // where a continuous view would also advance itself in real time.
 void letControlsCatchUp(GPU::GPUView& view)
@@ -62,6 +68,12 @@ void removeSubviews(GPU::GPUView& view)
         view.removeSubview(*subview);
 }
 
+void prepareOffscreen(GPU::GPUView& view, int width, int height)
+{
+    setPixelBounds(view, width, height);
+    removeSubviews(view);
+}
+
 int renderStill(GPU::GPUView& view,
                 const StillSettings& settings,
                 const std::string& appName)
@@ -69,13 +81,10 @@ int renderStill(GPU::GPUView& view,
     if (!GPU::Device::shared().isValid())
         return failStill(appName, "no GPU device");
 
-    view.setBounds({0.f,
-                    0.f,
-                    static_cast<float>(settings.width),
-                    static_cast<float>(settings.height)});
-
-    if (!settings.withControls)
-        removeSubviews(view);
+    if (settings.withControls)
+        setPixelBounds(view, settings.width, settings.height);
+    else
+        prepareOffscreen(view, settings.width, settings.height);
 
     auto image = eacp::Graphics::Image {};
     auto time = eacp::Threads::FrameTime {};

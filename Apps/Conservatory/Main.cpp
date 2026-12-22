@@ -12,6 +12,7 @@ int main(int argc, char** argv)
     auto file = std::optional<FilePath> {};
     auto quality = std::optional<DeviceQuality> {};
     auto still = StillSettings {};
+    auto sequence = SequenceSettings {};
     auto size = std::string {"1280x720"};
     auto tourTime = 0.f;
     auto holdTour = false;
@@ -34,7 +35,9 @@ int main(int argc, char** argv)
                frames,
                "frames to settle for --still (60); without it, time this many "
                "in the window, print a summary and quit");
-    cli.option("--size", size, "the window's or the still's size as WxH");
+    addSequenceOptions(cli, sequence);
+    cli.option(
+        "--size", size, "the window's, the still's or the sequence's size as WxH");
     cli.option("--quality", quality, "Full or Reduced");
     cli.flag("--settings-open",
              settingsOpen,
@@ -68,6 +71,18 @@ int main(int argc, char** argv)
         Console::print("Conservatory --still: "
                        + describeSceneDraws(view.renderer.lastSceneDraws()));
         return code;
+    }
+
+    if (sequence.isWanted())
+    {
+        if (!settings.renderScale && !settings.autoScale)
+            settings.renderScale = 1.f;
+
+        auto view = ConservatoryView {file, drawnQuality, settings, sequence.from};
+        sequence.to = sequence.to.value_or(view.tour.duration());
+        sequence.width = sized->width;
+        sequence.height = sized->height;
+        return renderSequence(view, sequence, "Conservatory");
     }
 
     settings.frames = frames;

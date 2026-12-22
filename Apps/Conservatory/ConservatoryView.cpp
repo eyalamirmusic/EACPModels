@@ -125,7 +125,8 @@ void ConservatoryView::startTourAt(float secondsToStart)
     if (house.hasAnimations())
     {
         auto length = std::max(house.getPlayer().getClipDuration(0), 0.001f);
-        house.getPlayer().setTime(seconds - std::floor(seconds / length) * length);
+        house.getPlayer().setTime(secondsToStart
+                                  - std::floor(secondsToStart / length) * length);
         house.refreshPose();
     }
 
@@ -149,14 +150,15 @@ SceneCamera ConservatoryView::currentCamera()
     if (!touring)
         return camera.current(house.getModel(), house.nodeWorlds());
 
-    shownStop = tour.at(
-        heldTourSeconds.value_or(seconds), house.getModel(), house.nodeWorlds());
+    shownStop = tour.at(heldTourSeconds.value_or(sceneSeconds()),
+                        house.getModel(),
+                        house.nodeWorlds());
     return cameraLookingAt(shownStop.eye, shownStop.target, shownStop.verticalFov);
 }
 
 std::string ConservatoryView::statusLine() const
 {
-    auto where = touring                ? tour.nameAt(seconds)
+    auto where = touring                ? tour.nameAt(sceneSeconds())
                  : camera.isFollowing() ? std::string {"the file's view"}
                                         : std::string {"orbit camera"};
     return Strings::format(
@@ -235,7 +237,8 @@ void ConservatoryView::update(Threads::FrameTime time)
 
 void ConservatoryView::updateScene(Threads::FrameTime time)
 {
-    auto elapsed = static_cast<float>(std::max(time.delta, 0.0));
+    auto passed = std::max(time.delta, 0.0);
+    auto elapsed = static_cast<float>(passed);
 
     if (elapsed > 0.f)
         options.autoExposure.deltaSeconds = elapsed;
@@ -245,8 +248,8 @@ void ConservatoryView::updateScene(Threads::FrameTime time)
     if (!playing)
         return;
 
-    seconds += elapsed;
-    options.timeSeconds = seconds;
+    seconds += passed;
+    options.timeSeconds = sceneSeconds();
     house.update(elapsed);
 }
 

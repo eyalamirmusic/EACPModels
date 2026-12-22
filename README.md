@@ -755,7 +755,12 @@ the picture's size and scale (the Vault takes `--width` and `--height`).
   off-screen and writes it (`renderStill`, which RallyCockpit shares), and
   `--frames 600` times that many frames in the window (`FrameBench`, which
   the Vault shares) and prints each GPU pass and the draws culled; `--hold`
-  keeps the camera at `--at` meanwhile, to time one view.
+  keeps the camera at `--at` meanwhile, to time one view. `--sequence
+  frames --size 3840x2160` renders the whole tour off-screen into numbered
+  PNGs, a fixed 1/60 s apart however long each takes (`renderSequence`;
+  `--fps`, `--from`, `--to` and `--settle` set the rest), at 100% render
+  scale unless `--render-scale` says otherwise, ready for `ffmpeg -framerate
+  60 -i frames/frame_%06d.png`.
 - **Vault**: a 36 s cinematic loop through a collector's
   vault at night, `Assets/Vault.glb`, which `Assets/src/Vault.py`
   generates and the app embeds on every platform. Five exhibits each show

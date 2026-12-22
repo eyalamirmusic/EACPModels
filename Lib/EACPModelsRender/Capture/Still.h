@@ -31,6 +31,10 @@ std::optional<StillSettings> withSize(StillSettings settings,
 // off-screen render: renderToImage composites even hidden ones.
 void removeSubviews(GPU::GPUView& view);
 
+// Sizes a view for off-screen renders of width by height pixels, and takes its
+// subviews off it.
+void prepareOffscreen(GPU::GPUView& view, int width, int height);
+
 // Renders settings.frames frames of a view off-screen, a sixtieth of a second
 // apart so that clips play, exposure settles and the temporal history
 // converges, writes the last as a PNG, prints how long the frames took (the

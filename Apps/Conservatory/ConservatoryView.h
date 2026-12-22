@@ -74,6 +74,7 @@ private:
     void useOrbitCamera();
     void toggleTour();
     void cut();
+    float sceneSeconds() const { return static_cast<float>(seconds); }
     void updateTitle();
     void updateScene(Threads::FrameTime time);
     void renderScene(GPU::Frame& frame);
@@ -90,7 +91,7 @@ private:
     FrameBench bench;
     CameraStop shownStop;
     Vector<Blocks::ParticleField> particles;
-    float seconds = 0.f;
+    double seconds = 0.0;
 
     // Where the tour's camera stays while the scene moves on, to time one view.
     std::optional<float> heldTourSeconds;

@@ -4,6 +4,8 @@
 #include "Analysis/ImageAnalysis.h"
 #include "Analysis/ImageComparison.h"
 #include "Bench/FrameBench.h"
+#include "Capture/FixedStepClock.h"
+#include "Capture/Sequence.h"
 #include "Capture/Still.h"
 #include "Deformation.h"
 #include "DeviceQuality.h"

@@ -5,6 +5,8 @@ target_sources(eacp-models-render PRIVATE
         Analysis/ImageAnalysis.cpp
         Analysis/ImageComparison.cpp
         Bench/FrameBench.cpp
+        Capture/FixedStepClock.cpp
+        Capture/Sequence.cpp
         Capture/Still.cpp
         Deformation.cpp
         DeviceQuality.cpp
