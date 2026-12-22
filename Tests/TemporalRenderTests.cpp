@@ -327,7 +327,7 @@ auto tReappearingMotion = test("GBuffer/whatReappearsHasNoMotionOfItsOwn") = []
 
 auto tTemporalEdges = test("Temporal/antialiasesEdgesOverFrames") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto model = quadModel(flatMaterial(), 0.3f);
@@ -373,7 +373,7 @@ auto tTemporalEdges = test("Temporal/antialiasesEdgesOverFrames") = []
 
 auto tTemporalSharpen = test("Temporal/sharpeningSteepensEdgesWithoutHalos") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto model = quadModel(flatMaterial(), 0.3f);
@@ -420,7 +420,7 @@ auto tTemporalSharpen = test("Temporal/sharpeningSteepensEdgesWithoutHalos") = [
 
 auto tTemporalWithBloom = test("Temporal/worksBesideBloomMsaaAndExposure") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto material = flatMaterial();
