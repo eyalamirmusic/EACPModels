@@ -2,6 +2,8 @@
 
 #include "Renderer.h"
 
+#include <EACPModelsBlocks/Trace/TracedLighting.h>
+
 #include <string_view>
 
 namespace EACPModels::Render
@@ -22,15 +24,33 @@ DeviceQuality qualityForThisDevice();
 
 Blocks::RayTracingProfile rayTracingProfileFor(DeviceQuality quality);
 
-// True only at Full quality. Reduced is the web's, a phone's and a software
-// rasteriser's: there traced lighting runs on eacp's compute fallback, whose
-// per-pixel buffers and passes a phone's memory and a software rasteriser's
-// time cannot spare, so a demo starts with it off there.
-bool rayTracingIsAffordable(DeviceQuality quality = qualityForThisDevice());
-
 // About 1280 x 720: what a Reduced frame draws before temporal upscaling
 // fills the screen, where a phone's drawable can hold ten times as many.
-inline constexpr auto reducedRenderPixelBudget = 1280.0 * 720.0;
+inline constexpr auto reducedRenderWidth = 1280;
+inline constexpr auto reducedRenderHeight = 720;
+inline constexpr auto reducedRenderPixelBudget =
+    static_cast<double>(reducedRenderWidth) * reducedRenderHeight;
+
+// The traced lighting a demo asks for at this quality, everything the tier
+// allows on: at Reduced, the blocks' Mobile profile (no ambient occlusion, the
+// grid held to Blocks::mobileTraceMemoryBudget).
+Blocks::TracedLightingSettings tracedLightingFor(DeviceQuality quality);
+
+// The trace grid and its tracedLightingBytes for a Reduced frame of
+// reducedRenderWidth x reducedRenderHeight; empty where the budget cannot
+// hold a sensible grid.
+Blocks::TraceGridSize reducedTraceGrid();
+std::int64_t reducedTraceBytes();
+
+// Full quality always affords ray tracing. Reduced (the web, phones) affords
+// it on eacp's compute fallback at the Mobile profile, when its memory budget
+// holds a grid for a Reduced frame, but never on a software rasteriser, whose
+// time it cannot spare.
+bool rayTracingIsAffordable(DeviceQuality quality, bool softwareRasteriser);
+
+// The same for this device. A budgeted tier prints its grid and memory when
+// it first traces (Blocks::TracedLighting::render).
+bool rayTracingIsAffordable(DeviceQuality quality = qualityForThisDevice());
 
 // The pixels a frame draws at this quality before upscaling: about
 // Blocks::defaultRenderPixelBudget at Full, reducedRenderPixelBudget at

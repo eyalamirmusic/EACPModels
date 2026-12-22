@@ -1,5 +1,8 @@
 #include "TracedLighting.h"
 
+#include <eacp/Core/Utils/Console.h>
+#include <eacp/Core/Utils/Strings.h>
+
 #include <algorithm>
 
 namespace EACPModels::Blocks
@@ -118,6 +121,108 @@ void TracedLighting::Layer::reset()
     frameCount = 0;
 }
 
+TracedLightingSettings
+    tracedSettingsWithinTier(const TracedLightingSettings& settings)
+{
+    auto allowed = settings;
+    allowed.occlusion = settings.occlusion && settings.tier.occlusion;
+    return allowed;
+}
+
+std::int64_t TracedLightingBufferBytes::scratch() const
+{
+    return rays + hits + visibility + radiance;
+}
+
+std::int64_t TracedLightingBufferBytes::layer() const
+{
+    return surfaces + reflectionSignal + shadowSignal + occlusionSignal + traced
+           + denoisers;
+}
+
+TracedLightingBufferBytes
+    tracedLightingBufferBytes(const TraceGridSize& grid,
+                              const TracedLightingSettings& settings)
+{
+    auto bytes = TracedLightingBufferBytes {};
+    auto pixels = static_cast<std::int64_t>(grid.pixels());
+
+    if (pixels <= 0 || !settings.anyEnabled())
+        return bytes;
+
+    auto buffer = [](bool needed, std::int64_t size)
+    { return needed ? std::max(size, traceRecordBytes) : std::int64_t {0}; };
+    auto denoiser = [&](bool on)
+    { return on ? traceDenoiserBytes(grid.width, grid.height) : 0; };
+
+    const auto& tier = settings.tier;
+    auto reflectionRays = pixels * atLeastOne(tier.reflectionRaysPerPixel);
+    auto shadowRays = settings.shadows ? pixels * maxTracedShadowLights
+                                             * atLeastOne(tier.shadowRaysPerPixel)
+                                       : 0;
+    auto occlusionRays =
+        settings.occlusion ? pixels * atLeastOne(tier.occlusionRaysPerPixel) : 0;
+    auto tracedReflections = settings.reflections ? reflectionRays : 0;
+    auto mostRays = std::max({tracedReflections, shadowRays, occlusionRays});
+    auto mostVisibilityRays = std::max(shadowRays, occlusionRays);
+
+    bytes.rays = buffer(true, mostRays * traceRayBytes);
+    bytes.hits = buffer(
+        settings.reflections,
+        traceResultBytes(TraceQuery::ClosestHit, static_cast<int>(reflectionRays)));
+    bytes.visibility = buffer(
+        mostVisibilityRays > 0,
+        traceResultBytes(TraceQuery::AnyHit, static_cast<int>(mostVisibilityRays)));
+    bytes.radiance = buffer(settings.reflections, reflectionRays * traceRecordBytes);
+
+    bytes.surfaces =
+        buffer(true, pixels * traceSurfaceRecordCount * traceRecordBytes);
+    bytes.reflectionSignal = buffer(settings.reflections, pixels * traceRecordBytes);
+    bytes.shadowSignal = buffer(settings.shadows, pixels * traceRecordBytes);
+    bytes.occlusionSignal = buffer(settings.occlusion, pixels * traceRecordBytes);
+    bytes.traced =
+        buffer(true, pixels * tracedLightingRecordCount * traceRecordBytes);
+    bytes.denoisers = denoiser(settings.reflections) + denoiser(settings.shadows)
+                      + denoiser(settings.occlusion);
+    return bytes;
+}
+
+std::int64_t tracedLightingBytes(const TraceGridSize& grid,
+                                 const TracedLightingSettings& settings)
+{
+    auto allowed = tracedSettingsWithinTier(settings);
+    auto opaque = tracedLightingBufferBytes(grid, allowed);
+    auto overlay = tracedLightingBufferBytes(grid, overlaySettingsFor(allowed));
+
+    auto scratch = std::max(opaque.rays, overlay.rays)
+                   + std::max(opaque.hits, overlay.hits)
+                   + std::max(opaque.visibility, overlay.visibility)
+                   + std::max(opaque.radiance, overlay.radiance);
+    return scratch + opaque.layer() + overlay.layer();
+}
+
+TraceGridSize
+    tracedLightingGrid(int width, int height, const TracedLightingSettings& settings)
+{
+    const auto& tier = settings.tier;
+    auto grid = fitTraceGrid(traceGridSize(width, height, tier), tier);
+
+    if (tier.memoryBudgetBytes <= 0)
+        return grid;
+
+    auto bytesOf = [&](const TraceGridSize& size)
+    { return tracedLightingBytes(size, settings); };
+    auto fitted = shrinkTraceGrid(grid, bytesOf, tier.memoryBudgetBytes);
+
+    auto shrunkTooFar =
+        fitted != grid && fitted.pixels() < minimumBudgetedTracePixels;
+
+    if (shrunkTooFar || bytesOf(fitted) > tier.memoryBudgetBytes)
+        return {};
+
+    return fitted;
+}
+
 TracedLighting::TracedLighting() = default;
 TracedLighting::~TracedLighting() = default;
 TracedLighting::TracedLighting(TracedLighting&&) noexcept = default;
@@ -167,15 +272,50 @@ void TracedLighting::setEnvironment(const TraceEnvironment& environmentToUse)
     environment = environmentToUse;
 }
 
-GPU::Buffer& TracedLighting::sizedBuffer(std::optional<GPU::Buffer>& buffer,
-                                         std::int64_t bytes)
+void TracedLighting::sizedBuffer(std::optional<GPU::Buffer>& buffer,
+                                 std::int64_t bytes)
 {
-    auto wanted = std::max<std::int64_t>(bytes, traceRecordBytes);
+    if (bytes <= 0)
+        return;
 
-    if (!buffer.has_value() || !buffer->isValid() || buffer->size() < wanted)
-        buffer = GPU::Device::shared().makeBuffer(wanted, GPU::BufferUsage::Storage);
+    if (!buffer.has_value() || !buffer->isValid() || buffer->size() < bytes)
+        buffer = GPU::Device::shared().makeBuffer(bytes, GPU::BufferUsage::Storage);
+}
 
-    return *buffer;
+void TracedLighting::reportBudgetedGrid(const TraceGridSize& size,
+                                        const TracedLightingSettings& settings)
+{
+    auto budget = settings.tier.memoryBudgetBytes;
+
+    if (budget <= 0)
+        return;
+
+    constexpr auto megabyte = 1024.0 * 1024.0;
+    auto bytes = static_cast<double>(tracedLightingBytes(size, settings));
+    eacp::Console::print(eacp::Strings::format(
+        "Traced lighting: {}x{} grid, about {:.1f} MB of a {:.0f} MB "
+        "budget",
+        size.width,
+        size.height,
+        bytes / megabyte,
+        static_cast<double>(budget) / megabyte));
+}
+
+std::int64_t TracedLighting::gridBufferBytes() const
+{
+    auto bytesOf = [](const std::optional<GPU::Buffer>& buffer)
+    { return buffer.has_value() ? buffer->size() : std::int64_t {0}; };
+    auto layerBytes = [&](const Layer& layer)
+    {
+        return bytesOf(layer.surfaces) + bytesOf(layer.reflectionSignal)
+               + bytesOf(layer.shadowSignal) + bytesOf(layer.occlusionSignal)
+               + bytesOf(layer.traced) + layer.reflectionFilter.allocatedBytes()
+               + layer.shadowFilter.allocatedBytes()
+               + layer.occlusionFilter.allocatedBytes();
+    };
+
+    return bytesOf(rays) + bytesOf(hits) + bytesOf(visibility) + bytesOf(radiance)
+           + layerBytes(opaque) + layerBytes(overlay);
 }
 
 bool TracedLighting::canTrace(const TracedLightingSettings& settings) const
@@ -184,13 +324,9 @@ bool TracedLighting::canTrace(const TracedLightingSettings& settings) const
 }
 
 bool TracedLighting::prepare(Layer& layer,
-                             const GPU::Texture& surfaceImage,
+                             const TraceGridSize& size,
                              const TracedLightingSettings& settings)
 {
-    const auto& tier = settings.tier;
-    auto size = fitTraceGrid(
-        traceGridSize(surfaceImage.width(), surfaceImage.height(), tier), tier);
-
     if (size.pixels() <= 0)
         return false;
 
@@ -206,25 +342,17 @@ bool TracedLighting::prepare(Layer& layer,
     if (!lights.has_value())
         setLights({});
 
-    auto pixels = static_cast<std::int64_t>(size.pixels());
-    auto reflectionRays = pixels * atLeastOne(tier.reflectionRaysPerPixel);
-    auto shadowRays =
-        pixels * maxTracedShadowLights * atLeastOne(tier.shadowRaysPerPixel);
-    auto occlusionRays = pixels * atLeastOne(tier.occlusionRaysPerPixel);
-    auto mostRays = std::max({reflectionRays, shadowRays, occlusionRays});
+    auto bytes = tracedLightingBufferBytes(size, settings);
+    sizedBuffer(rays, bytes.rays);
+    sizedBuffer(hits, bytes.hits);
+    sizedBuffer(visibility, bytes.visibility);
+    sizedBuffer(radiance, bytes.radiance);
 
-    sizedBuffer(rays, mostRays * traceRayBytes);
-    sizedBuffer(
-        hits,
-        traceResultBytes(TraceQuery::ClosestHit, static_cast<int>(reflectionRays)));
-    sizedBuffer(visibility, std::max(shadowRays, occlusionRays) * 4);
-    sizedBuffer(radiance, reflectionRays * traceRecordBytes);
-
-    sizedBuffer(layer.surfaces, pixels * traceSurfaceRecordCount * traceRecordBytes);
-    sizedBuffer(layer.reflectionSignal, pixels * traceRecordBytes);
-    sizedBuffer(layer.shadowSignal, pixels * traceRecordBytes);
-    sizedBuffer(layer.occlusionSignal, pixels * traceRecordBytes);
-    sizedBuffer(layer.traced, pixels * tracedLightingRecordCount * traceRecordBytes);
+    sizedBuffer(layer.surfaces, bytes.surfaces);
+    sizedBuffer(layer.reflectionSignal, bytes.reflectionSignal);
+    sizedBuffer(layer.shadowSignal, bytes.shadowSignal);
+    sizedBuffer(layer.occlusionSignal, bytes.occlusionSignal);
+    sizedBuffer(layer.traced, bytes.traced);
 
     auto resized = [&](bool on, TraceDenoiser& filter)
     { return !on || filter.resize(size.width, size.height); };
@@ -262,12 +390,19 @@ bool TracedLighting::render(GPU::Frame& frame,
                             const GPU::Texture& surfaceImage,
                             const GPU::Texture& motionImage,
                             const TraceCamera& camera,
-                            const TracedLightingSettings& settings)
+                            const TracedLightingSettings& requested)
 {
     opaque.hasResult = false;
+    auto settings = tracedSettingsWithinTier(requested);
+    auto grid =
+        tracedLightingGrid(surfaceImage.width(), surfaceImage.height(), settings);
+    auto gridChanged = grid != opaque.grid;
 
-    if (!canTrace(settings) || !prepare(opaque, surfaceImage, settings))
+    if (!canTrace(settings) || !prepare(opaque, grid, settings))
         return false;
+
+    if (gridChanged)
+        reportBudgetedGrid(grid, settings);
 
     tracer->prepare(frame);
     auto pass = frame.beginCompute("Traced lighting");
@@ -288,10 +423,12 @@ bool TracedLighting::renderOverlay(GPU::Frame& frame,
                                    const TracedLightingSettings& settings)
 {
     overlay.hasResult = false;
-    auto overlaySettings = overlaySettingsFor(settings);
+    auto allowed = tracedSettingsWithinTier(settings);
+    auto overlaySettings = overlaySettingsFor(allowed);
+    auto grid =
+        tracedLightingGrid(frontSurface.width(), frontSurface.height(), allowed);
 
-    if (!canTrace(overlaySettings)
-        || !prepare(overlay, frontSurface, overlaySettings))
+    if (!canTrace(overlaySettings) || !prepare(overlay, grid, overlaySettings))
         return false;
 
     tracer->prepare(frame);

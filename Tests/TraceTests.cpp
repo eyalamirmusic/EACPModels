@@ -339,6 +339,79 @@ auto tFittedGrid = test("RayTracingTier/theGridFitsTheSmallestBinding") = []
           < 0.01f);
 };
 
+TracedLightingSettings everythingAt(RayTracingProfile profile)
+{
+    auto settings = TracedLightingSettings {};
+    settings.reflections = true;
+    settings.shadows = true;
+    settings.occlusion = true;
+    settings.tier = makeRayTracingTier(profile);
+    return settings;
+}
+
+auto tMobileTier = test("RayTracingTier/aPhoneTracesWithinItsBudget") = []
+{
+    auto mobile = makeRayTracingTier(RayTracingProfile::Mobile);
+    check(!mobile.occlusion && mobile.memoryBudgetBytes == mobileTraceMemoryBudget);
+    check(makeRayTracingTier(RayTracingProfile::Full).memoryBudgetBytes == 0);
+    check(makeRayTracingTier(RayTracingProfile::Reduced).memoryBudgetBytes == 0);
+    check(!tracedSettingsWithinTier(everythingAt(RayTracingProfile::Mobile))
+               .occlusion);
+
+    auto settings = everythingAt(RayTracingProfile::Mobile);
+    auto grid = tracedLightingGrid(1280, 720, settings);
+    auto bytes = tracedLightingBytes(grid, settings);
+    check(bytes <= mobileTraceMemoryBudget, "within the budget");
+    check(bytes > mobileTraceMemoryBudget * 9 / 10, "using most of it");
+    check(grid.width >= 320 && grid.width <= 640, "a quarter to half the width");
+    check(std::abs(static_cast<float>(grid.width) / grid.height - 16.f / 9.f)
+          < 0.01f);
+
+    auto before = everythingAt(RayTracingProfile::Reduced);
+    check(tracedLightingBytes({1576, 886}, before) > std::int64_t {800} << 20,
+          "the old phone grid took over 800 MB");
+};
+
+auto tBudgetTooSmall =
+    test("RayTracingTier/noTracingWhereTheBudgetHoldsTooLittle") = []
+{
+    auto settings = everythingAt(RayTracingProfile::Mobile);
+    settings.tier.memoryBudgetBytes = std::int64_t {1} << 20;
+    check(tracedLightingGrid(1280, 720, settings).pixels() == 0);
+
+    auto small = tracedLightingGrid(64, 36, everythingAt(RayTracingProfile::Mobile));
+    check(small == TraceGridSize {32, 18}, "a small grid within the budget stays");
+};
+
+auto tDesktopGrid = test("RayTracingTier/theDesktopGridIsUnbudgeted") = []
+{
+    auto settings = everythingAt(RayTracingProfile::Full);
+    check(tracedLightingGrid(1280, 720, settings) == TraceGridSize {1280, 720});
+
+    auto bindingLimited = fitTraceGrid({1920, 1080}, settings.tier);
+    check(tracedLightingGrid(1920, 1080, settings) == bindingLimited);
+    check(tracedSettingsWithinTier(settings).occlusion);
+};
+
+auto tEstimateParts = test("TracedLighting/theEstimateCountsOnlyWhatIsEnabled") = []
+{
+    auto grid = TraceGridSize {100, 50};
+    auto pixels = std::int64_t {5000};
+    auto settings = everythingAt(RayTracingProfile::Full);
+    settings.occlusion = false;
+    settings.shadows = false;
+
+    auto parts = tracedLightingBufferBytes(grid, settings);
+    check(parts.shadowSignal == 0 && parts.occlusionSignal == 0
+          && parts.visibility == 0);
+    check(parts.rays == pixels * 32 && parts.hits == pixels * 32);
+    check(parts.denoisers == traceDenoiserBytes(100, 50));
+    check(traceDenoiserBytes(100, 50) == pixels * (6 * 16 + 8) + 8);
+
+    auto opaqueAndOverlay = parts.scratch() + 2 * parts.layer();
+    check(tracedLightingBytes(grid, settings) == opaqueAndOverlay);
+};
+
 auto tChosenLights = test("TraceLights/rectLightsAndCastersAreTraced") = []
 {
     auto lights = Vector<PunctualLight> {};

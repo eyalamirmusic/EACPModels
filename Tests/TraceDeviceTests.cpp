@@ -1018,3 +1018,48 @@ auto tOverlayReflects = test("TraceDevice/overlayReflectsWhatIsBehindTheViewer")
             check(inactive > 0 && neutral == inactive,
                   "and nothing where nothing was drawn over");
         });
+
+auto tTracedBytes = test("TraceDevice/tracedLightingAllocatesWhatItEstimates") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    namespace Overlay = TracedOverlayScene;
+
+    auto allocatesTheEstimate = [](const TracedLightingSettings& settings)
+    {
+        auto traced = TracedLighting {};
+        auto materials = Overlay::wallMaterials();
+        check(traced.setScene(Overlay::wallBehindTheViewer(), materials));
+
+        auto gBuffers = Overlay::GBuffers {};
+        auto opaqueRendered = false;
+        auto view = Overlay::FrameView {};
+        view.setBounds({0.f, 0.f, 4.f, 4.f});
+        view.draw = [&](eacp::GPU::Frame& frame)
+        {
+            opaqueRendered = traced.render(frame,
+                                           gBuffers.frontSurface,
+                                           gBuffers.frontMotion,
+                                           Overlay::camera(),
+                                           settings);
+        };
+        view.renderToImage(1.f);
+        check(opaqueRendered, "the opaque layer");
+        check(Overlay::renderOverlay(traced, gBuffers, settings), "the overlay");
+
+        auto grid = tracedLightingGrid(Overlay::side, Overlay::side, settings);
+        check(traced.gridSize() == grid && traced.overlayGridSize() == grid);
+        check(traced.gridBufferBytes() == tracedLightingBytes(grid, settings),
+              "allocated as estimated");
+    };
+
+    auto everything = Overlay::reflectionsOnly();
+    everything.shadows = true;
+    everything.occlusion = true;
+    allocatesTheEstimate(everything);
+
+    auto mobile = everything;
+    mobile.tier = makeRayTracingTier(RayTracingProfile::Mobile);
+    allocatesTheEstimate(mobile);
+};

@@ -26,12 +26,44 @@ DeviceQuality qualityForThisDevice()
 Blocks::RayTracingProfile rayTracingProfileFor(DeviceQuality quality)
 {
     return quality == DeviceQuality::Full ? Blocks::RayTracingProfile::Full
-                                          : Blocks::RayTracingProfile::Reduced;
+                                          : Blocks::RayTracingProfile::Mobile;
+}
+
+Blocks::TracedLightingSettings tracedLightingFor(DeviceQuality quality)
+{
+    auto settings = Blocks::TracedLightingSettings {};
+    settings.reflections = true;
+    settings.shadows = true;
+    settings.occlusion = true;
+    settings.tier = Blocks::makeRayTracingTier(rayTracingProfileFor(quality));
+    return Blocks::tracedSettingsWithinTier(settings);
+}
+
+Blocks::TraceGridSize reducedTraceGrid()
+{
+    return Blocks::tracedLightingGrid(reducedRenderWidth,
+                                      reducedRenderHeight,
+                                      tracedLightingFor(DeviceQuality::Reduced));
+}
+
+std::int64_t reducedTraceBytes()
+{
+    return Blocks::tracedLightingBytes(reducedTraceGrid(),
+                                       tracedLightingFor(DeviceQuality::Reduced));
+}
+
+bool rayTracingIsAffordable(DeviceQuality quality, bool softwareRasteriser)
+{
+    if (quality == DeviceQuality::Full)
+        return true;
+
+    return !softwareRasteriser && reducedTraceGrid().pixels() > 0;
 }
 
 bool rayTracingIsAffordable(DeviceQuality quality)
 {
-    return quality == DeviceQuality::Full;
+    auto software = quality == DeviceQuality::Reduced && drawsOnSoftwareRasteriser();
+    return rayTracingIsAffordable(quality, software);
 }
 
 double renderPixelBudgetFor(DeviceQuality quality)
@@ -50,16 +82,16 @@ void enableRayTracedLighting(RenderOptions& options,
                              DeviceQuality quality,
                              float aoRadius)
 {
-    setRayTracedLighting(options, true);
-    options.rtAoRadius = aoRadius;
     options.rayTracingTier =
         Blocks::makeRayTracingTier(rayTracingProfileFor(quality));
+    options.rtAoRadius = aoRadius;
+    setRayTracedLighting(options, true);
 }
 
 void setRayTracedLighting(RenderOptions& options, bool on)
 {
     options.rtReflections = on;
     options.rtShadows = on;
-    options.rtAo = on;
+    options.rtAo = on && options.rayTracingTier.occlusion;
 }
 } // namespace EACPModels::Render

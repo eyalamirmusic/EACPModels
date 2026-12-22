@@ -11,12 +11,18 @@ RayTracingTier makeRayTracingTier(RayTracingProfile profile)
 {
     auto tier = RayTracingTier {};
 
-    if (profile == RayTracingProfile::Reduced)
+    if (profile == RayTracingProfile::Full)
+        return tier;
+
+    tier.resolutionScale = 0.5f;
+    tier.occlusionRaysPerPixel = 1;
+    tier.reflectionRoughnessCutoff = 0.4f;
+    tier.denoiserIterations = 2;
+
+    if (profile == RayTracingProfile::Mobile)
     {
-        tier.resolutionScale = 0.5f;
-        tier.occlusionRaysPerPixel = 1;
-        tier.reflectionRoughnessCutoff = 0.4f;
-        tier.denoiserIterations = 2;
+        tier.occlusion = false;
+        tier.memoryBudgetBytes = mobileTraceMemoryBudget;
     }
 
     return tier;
@@ -76,14 +82,24 @@ TraceGridSize fitTraceGrid(const TraceGridSize& grid,
                            std::int64_t maxBytes)
 {
     auto perPixel = largestTraceBytesPerPixel(tier);
-    auto pixels = static_cast<std::int64_t>(grid.pixels());
+    auto bytesOf = [perPixel](const TraceGridSize& size)
+    { return static_cast<std::int64_t>(size.pixels()) * perPixel; };
+    return shrinkTraceGrid(grid, bytesOf, maxBytes);
+}
 
-    if (pixels <= 0 || pixels * perPixel <= maxBytes)
+TraceGridSize
+    shrinkTraceGrid(const TraceGridSize& grid,
+                    const std::function<std::int64_t(const TraceGridSize&)>& bytesOf,
+                    std::int64_t maxBytes)
+{
+    auto bytes = bytesOf(grid);
+
+    if (grid.pixels() <= 0 || bytes <= maxBytes)
         return grid;
 
     auto fitted = grid;
-    auto shrink = std::sqrt(static_cast<double>(maxBytes)
-                            / static_cast<double>(pixels * perPixel));
+    auto shrink = std::sqrt(static_cast<double>(std::max<std::int64_t>(maxBytes, 0))
+                            / static_cast<double>(bytes));
 
     while (true)
     {
@@ -92,8 +108,7 @@ TraceGridSize fitTraceGrid(const TraceGridSize& grid,
         fitted.height =
             std::max(static_cast<int>(static_cast<double>(grid.height) * shrink), 1);
 
-        if (static_cast<std::int64_t>(fitted.pixels()) * perPixel <= maxBytes
-            || (fitted.width == 1 && fitted.height == 1))
+        if (bytesOf(fitted) <= maxBytes || (fitted.width == 1 && fitted.height == 1))
             return fitted;
 
         shrink *= 0.99;
