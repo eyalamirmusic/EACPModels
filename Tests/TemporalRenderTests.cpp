@@ -294,6 +294,37 @@ auto tGBufferMotion = test("GBuffer/motionIsHowFarTheCameraMovedThePoint") = []
     check(std::abs(afterReset.x) < 1e-4f, "a reset forgets the last frame");
 };
 
+auto tReappearingMotion = test("GBuffer/whatReappearsHasNoMotionOfItsOwn") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto options = flatOptions();
+    options.gBuffer = true;
+    auto view = TemporalView {quadModel(flatMaterial()), options};
+    auto& world = view.gpuModel.instances[0].worldMatrix;
+    auto shown = world;
+    auto offCentre = viewSize / 2 + viewSize / 8;
+
+    auto offCentreMotion = [&]
+    {
+        view.renderFrame();
+        const auto& motion = *view.renderer.gBuffer().getMotion();
+        return texelAt(readTexels(motion), motion, offCentre, offCentre);
+    };
+
+    world = shown * Mat4::scale({1e-4f, 1e-4f, 1e-4f});
+    check(offCentreMotion().w == 0.f, "vanished");
+
+    world = shown;
+    auto returned = offCentreMotion();
+    check(returned.w == 1.f, "back");
+    check(std::abs(returned.x) < 1e-4f && std::abs(returned.y) < 1e-4f);
+
+    world = shown * Mat4::scale({0.9f, 0.9f, 0.9f});
+    check(std::abs(offCentreMotion().x) > 1e-3f, "one still drawn keeps its own");
+};
+
 auto tTemporalEdges = test("Temporal/antialiasesEdgesOverFrames") = []
 {
     if (!Device::shared().isValid())

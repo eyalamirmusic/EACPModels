@@ -98,6 +98,13 @@ void cullInto(const ShadowViewVolume& volume,
 
     const auto& primitive = *drawn.primitive;
 
+    if (isVanished(primitive, deformed, drawn.worldMatrix, drawn.instances))
+    {
+        drawn.culled = drawn.count;
+        drawn.count = 0;
+        return;
+    }
+
     if (!volume.cullCasters || !staysInsideBounds(primitive, deformed))
         return;
 

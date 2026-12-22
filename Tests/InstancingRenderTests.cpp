@@ -419,6 +419,82 @@ auto tKeepsDeformed = test("DrawCulling/neverCullsWhatMayLeaveItsBounds") = []
     check(gathered.transforms.size() == 3 && gathered.numCulled == 0);
 };
 
+auto tVanished = test("DrawCulling/leavesOutOnlyWhatShrankToNothing") = []
+{
+    auto cube = unitCubeBounds();
+    auto scaled = [](const Vec3& scale)
+    { return Mat4::fromTRS({300.f, 5.f, -200.f}, {}, scale); };
+    auto evenly = [&](float scale) { return scaled({scale, scale, scale}); };
+
+    check(isVanished(cube, false, evenly(1e-4f)));
+    check(isVanished(cube, false, evenly(0.f)));
+    check(!isVanished(cube, false, evenly(0.001f)), "from millimetres");
+    check(!isVanished(cube, false, evenly(0.01f)), "from centimetres");
+    check(!isVanished(cube, false, scaled({1.f, 0.f, 1.f})), "flat");
+    check(!isVanished(cube, false, scaled({1e-4f, 1.f, 1e-4f})), "a line");
+
+    auto speck = GpuPrimitive {};
+    speck.bounds.include(Vec3 {});
+    speck.bounds.include(Vec3 {1e-4f, 1e-4f, 1e-4f});
+    check(!isVanished(speck, false, Mat4 {}), "small but real");
+    check(!isVanished(speck, false, evenly(0.001f)), "small and converted");
+
+    auto huge = GpuPrimitive {};
+    huge.bounds.include(Vec3 {-5000.f, -5000.f, -5000.f});
+    huge.bounds.include(Vec3 {5000.f, 5000.f, 5000.f});
+    check(!isVanished(huge, false, evenly(1e-4f)), "a metre across once scaled");
+
+    check(!isVanished(cube, true, evenly(1e-4f)), "skinned");
+    check(!isVanished(GpuPrimitive {}, false, evenly(1e-4f)), "without bounds");
+
+    auto batch = batchAlongX({-1.f, 0.f, 1.f});
+    check(isVanished(cube, false, evenly(1e-4f), &batch));
+    check(!isVanished(cube, false, Mat4 {}, &batch));
+    batch.matrices[0] = evenly(1e-4f);
+    check(!isVanished(cube, false, Mat4 {}, &batch), "two of three are left");
+};
+
+auto tVanishedDraws = test("DrawCulling/drawsNothingForAVanishedNode") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    auto model = wideScene();
+    auto draw = [&](float instancedScale, float singleScale, bool culls)
+    {
+        auto view = InstancedView {model, frontCamera()};
+        view.options.frustumCulling = culls;
+
+        for (const auto& node: model.nodes)
+            view.nodeWorldMatrices.add(Mat4::fromTRS(
+                node.local.translation, node.local.rotation, node.local.scale));
+
+        auto shrink = [&](int node, float scale)
+        {
+            view.nodeWorldMatrices[node] =
+                view.nodeWorldMatrices[node] * Mat4::scale({scale, scale, scale});
+        };
+        shrink(0, instancedScale);
+        shrink(1, instancedScale);
+        shrink(2, singleScale);
+        view.renderAt(imageSize);
+        return view.renderer.lastSceneDraws();
+    };
+
+    auto whole = draw(1.f, 1.f, false);
+    check(whole.culledDraws == 0);
+
+    auto withoutSingle = draw(1.f, 1e-4f, false);
+    check(withoutSingle.draws == whole.draws - 1);
+    check(withoutSingle.culledDraws == 1 && withoutSingle.culledInstances == 1);
+
+    auto onlySingles = draw(1e-4f, 1.f, false);
+    check(onlySingles.draws == 2 && onlySingles.instances == 2);
+    check(onlySingles.instances + onlySingles.culledInstances == whole.instances);
+
+    check(draw(1e-4f, 1e-4f, true).draws == 0, "the other is out of view");
+};
+
 auto tCullingSameImage = test("DrawCulling/drawsTheSameImage") = []
 {
     if (!drawsLargeShaders())

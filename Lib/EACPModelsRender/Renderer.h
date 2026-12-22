@@ -53,7 +53,8 @@ struct RenderOptions
     // the scene and G-buffer passes (SceneDraws counts them). Skinned and
     // morphed primitives are always drawn. Ray tracing sees the whole scene,
     // and each shadow map is culled to its own volume
-    // (ShadowSettings::cullCasters).
+    // (ShadowSettings::cullCasters). What has shrunk to nothing (isVanished)
+    // is left out of all of these passes and counted, culling or not.
     bool frustumCulling = true;
 
     // Linear HDR radiance behind the model when the sky is hidden.

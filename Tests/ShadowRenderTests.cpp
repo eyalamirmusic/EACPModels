@@ -372,11 +372,12 @@ struct ShadowStage
 
     const ShadowDraws& counts() const { return view.renderer.shadowFrame().counts; }
 
-    void place(int node, const Vec3& position)
+    void place(int node, const Vec3& position, float scale = 1.f)
     {
         for (auto& instance: view.gpuModel.instances)
             if (instance.nodeIndex == node)
-                instance.worldMatrix = Mat4::translation(position);
+                instance.worldMatrix =
+                    Mat4::fromTRS(position, {}, {scale, scale, scale});
     }
 
     // What the same frame looks like with every caster in every map and no map
@@ -492,6 +493,45 @@ auto tFollowsCasters =
     auto gone = stage.render();
     check(stage.counts().mapsDrawn == 1);
     checkSameImage(gone, stage.renderAfresh(), "and left");
+};
+
+auto tFollowsVanishing =
+    test("ShadowReuse/aCasterThatVanishesAndReturnsRefreshesItsMaps") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    auto model = makeGroundAndCube();
+    auto blinker = addCube(model, {-0.3f, 0.3f, -0.9f});
+    auto stage = ShadowStage {model};
+
+    auto scaleTo = [&](float scale)
+    {
+        stage.place(blinker, {-0.3f, 0.3f, -0.9f}, scale);
+        return stage.render();
+    };
+
+    auto shown = scaleTo(1.f);
+    check(stage.counts().mapsDrawn == everyMap);
+
+    auto hidden = scaleTo(1e-4f);
+    check(stage.counts().mapsDrawn > 0, "the maps that held it");
+    check(imagesDiffer(hidden, shown));
+    checkSameImage(hidden, stage.renderAfresh(), "vanished");
+
+    scaleTo(5e-5f);
+    check(stage.counts().mapsReused == everyMap, "still nothing to draw");
+
+    auto returned = scaleTo(1.f);
+    check(stage.counts().mapsDrawn > 0, "the maps it came back to");
+    checkSameImage(returned, shown, "returned");
+
+    stage.view.options.shadows.cullCasters = false;
+    stage.view.options.shadows.reuseMaps = false;
+    scaleTo(1.f);
+    auto shownDraws = stage.counts().draws;
+    scaleTo(1e-4f);
+    check(stage.counts().draws == shownDraws - everyMap, "in no map at all");
 };
 
 auto tFollowsLights = test("ShadowReuse/lightsAndSettingsDrawTheirMapsAgain") = []

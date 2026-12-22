@@ -1,5 +1,7 @@
 #include "DrawCulling.h"
 
+#include <algorithm>
+
 namespace EACPModels::Render
 {
 Blocks::Frustum localFrustum(const Mat4& viewProjection, const Mat4& worldMatrix)
@@ -19,6 +21,30 @@ bool isDrawInView(const Blocks::Frustum& frustum,
 {
     return !staysInsideBounds(primitive, skinned)
            || frustum.containsBox(primitive.bounds);
+}
+
+bool isVanished(const GpuPrimitive& primitive,
+                bool skinned,
+                const Mat4& worldMatrix,
+                const InstanceBatch* batch)
+{
+    if (!staysInsideBounds(primitive, skinned))
+        return false;
+
+    auto diagonal = length(primitive.bounds.size());
+    auto vanishesAt = [diagonal](const Mat4& matrix)
+    {
+        auto scale = Blocks::largestAxisScale(matrix);
+        return scale <= vanishedScale && diagonal * scale <= vanishedSize;
+    };
+
+    if (batch == nullptr)
+        return vanishesAt(worldMatrix);
+
+    return std::all_of(batch->matrices.begin(),
+                       batch->matrices.end(),
+                       [&](const Mat4& local)
+                       { return vanishesAt(worldMatrix * local); });
 }
 
 void gatherInstancesInView(const Blocks::Frustum& frustum,
