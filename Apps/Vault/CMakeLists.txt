@@ -6,7 +6,7 @@ eacp_add_app(Vault
         VaultView.cpp
         BUNDLE_ID com.eacpmodels.vault
         DISPLAY_NAME "The Vault"
-        DESCRIPTION "A cinematic loop through a collector's vault at night: layered materials, an area light, soft shadows, TAA, auto-exposure and bloom.")
+        DESCRIPTION "A cinematic loop through a collector's vault at night: layered materials, an area light, soft shadows, TAA, auto-exposure and bloom. ${EACP_MODELS_TOUCH_HINT}")
 
 target_link_libraries(Vault PRIVATE eacp-models-render)
 set_target_properties(Vault PROPERTIES MACOSX_BUNDLE TRUE)

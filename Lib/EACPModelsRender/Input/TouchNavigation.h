@@ -5,6 +5,7 @@
 #include <eacp/Graphics/Window/Display.h>
 
 #include <functional>
+#include <string>
 #include <utility>
 
 namespace EACPModels::Render
@@ -12,7 +13,8 @@ namespace EACPModels::Render
 namespace Graphics = eacp::Graphics;
 
 // Where TouchNavigation sends the mouse gestures it makes. Each does nothing
-// until set.
+// until set. moveForward takes the points two fingers moved up the screen
+// (down is negative).
 struct MouseGestureTarget
 {
     using Handler = std::function<void(const Graphics::MouseEvent&)>;
@@ -21,15 +23,28 @@ struct MouseGestureTarget
     Handler mouseDragged = [](const Graphics::MouseEvent&) {};
     Handler mouseUp = [](const Graphics::MouseEvent&) {};
     Handler mouseMagnify = [](const Graphics::MouseEvent&) {};
+    std::function<void(float)> moveForward = [](float) {};
 };
 
-// The target that calls the view's own mouse handlers.
+// The target that calls the view's own mouse handlers. It moves forward as a
+// magnify of forwardMagnifyScale, so every view that dollies on a pinch moves
+// on a two-finger drag too.
 MouseGestureTarget mouseGestureTargetFor(Graphics::View& view);
 
+// The magnify that moving pointsUp up a view viewHeight tall stands for: a
+// swipe the whole height up brings the camera three times closer.
+float forwardMagnifyScale(float pointsUp, float viewHeight);
+
+// statusLine with how to move by touch after it, where a finger is the
+// primary pointer, and statusLine alone elsewhere.
+std::string withTouchNavigationHint(const std::string& statusLine);
+
 // Fingers as the mouse gestures OrbitControls answers: one finger drags with
-// the left button (orbit) and a double tap is a double click (reframe); two
-// pinch, as a trackpad's magnify (dolly), and move together as a right-button
-// drag (pan).
+// the left button (orbit) and a double tap is a double click (reframe). Two
+// fingers make one gesture each time they touch, chosen by how they first
+// move: spreading or closing pinches, as a trackpad's magnify (dolly); moving
+// together up or down moves forward or back; moving together sideways is a
+// right-button drag (pan).
 class TouchNavigation
 {
 public:
@@ -49,14 +64,30 @@ private:
         Graphics::Point pos;
     };
 
+    enum class TwoFingerGesture
+    {
+        Undecided,
+        Pinch,
+        Pan,
+        Move
+    };
+
     Finger* findFinger(int id);
+    void startTwoFingerGesture();
     void dragWithOneFinger(const Graphics::TouchEvent& event,
                            Graphics::Point previous);
-    void pinchWithTwoFingers(Graphics::Point previousFirst,
-                             Graphics::Point previousSecond);
+    void moveTwoFingers(Graphics::Point previousFirst,
+                        Graphics::Point previousSecond);
+    TwoFingerGesture chooseTwoFingerGesture() const;
+    void pinch(Graphics::Point previousFirst, Graphics::Point previousSecond);
+    void pan(Graphics::Point previousCentre);
+    void moveForward(Graphics::Point previousCentre);
 
     MouseGestureTarget target;
     eacp::Vector<Finger> fingers;
+    TwoFingerGesture twoFingerGesture = TwoFingerGesture::Undecided;
+    Graphics::Point firstStart;
+    Graphics::Point secondStart;
 };
 
 // A view that takes touches as TouchNavigation's gestures wherever a finger is

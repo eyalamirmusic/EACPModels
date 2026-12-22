@@ -234,7 +234,7 @@ std::string CockpitView::statusLine() const
 
 void CockpitView::updateTitle()
 {
-    auto title = statusLine();
+    auto title = withTouchNavigationHint(statusLine());
 
     if (title == shownTitle)
         return;

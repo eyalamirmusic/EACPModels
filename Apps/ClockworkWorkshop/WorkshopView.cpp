@@ -252,7 +252,7 @@ std::string WorkshopView::statusLine() const
 
 void WorkshopView::updateTitle()
 {
-    auto title = statusLine();
+    auto title = withTouchNavigationHint(statusLine());
 
     if (title == shownTitle)
         return;
