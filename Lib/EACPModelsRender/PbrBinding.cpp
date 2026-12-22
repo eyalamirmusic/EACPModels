@@ -340,7 +340,7 @@ void bindEnvironment(PbrShader& shader,
     auto high = Array<float, 16> {};
     for (int i = 0; i < 4; ++i)
         setColumn(high.data(), i, scaledCoefficient(sh, 4 + i, intensity), 0.f);
-    high[3] = intensity;
+    high[3] = environment.specularIntensity();
     shader.irradianceShB = high;
 
     shader.specularEnvironment =

@@ -1,3 +1,5 @@
+#include "LargeShaderDevice.h"
+
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
 
@@ -270,7 +272,7 @@ auto tPbrDefaultRig = test("PbrRender/defaultRigWhenTheModelHasNoLights") = []
 
 auto tPbrPointLight = test("PbrRender/pointLightInFrontLightsTheQuad") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto front = quadModel(greyMaterial());
@@ -295,7 +297,7 @@ auto tPbrPointLight = test("PbrRender/pointLightInFrontLightsTheQuad") = []
 
 auto tPbrSpotCone = test("PbrRender/spotLightLightsOnlyInsideItsCone") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto spot = pointLight(20.f);
@@ -319,7 +321,7 @@ auto tPbrSpotCone = test("PbrRender/spotLightLightsOnlyInsideItsCone") = []
 
 auto tPbrEmissive = test("PbrRender/emissiveShowsWithoutLight") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto material = greyMaterial();
@@ -341,7 +343,7 @@ auto tPbrEmissive = test("PbrRender/emissiveShowsWithoutLight") = []
 
 auto tPbrUvTransform = test("PbrRender/textureTransformPicksTheTexel") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto leftHalf = TextureTransform {};
@@ -361,7 +363,7 @@ auto tPbrUvTransform = test("PbrRender/textureTransformPicksTheTexel") = []
 
 auto tPbrUv1 = test("PbrRender/texCoordOneReadsTheSecondSet") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto identity = TextureTransform {};
@@ -377,7 +379,7 @@ auto tPbrUv1 = test("PbrRender/texCoordOneReadsTheSecondSet") = []
 
 auto tPbrNormalMap = test("PbrRender/normalMapTiltsTheShading") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto tilted =
@@ -392,7 +394,7 @@ auto tPbrNormalMap = test("PbrRender/normalMapTiltsTheShading") = []
 
 auto tPbrTwoChannelNormals = test("PbrRender/twoChannelNormalMapRebuildsZ") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto tilted = renderQuad(normalMappedQuad({218, 128, 0, 255}), withoutAmbient());
@@ -411,7 +413,7 @@ auto tPbrTwoChannelNormals = test("PbrRender/twoChannelNormalMapRebuildsZ") = []
 
 auto tPbrCompressedBaseColour = test("PbrRender/blockCompressedBaseColourDraws") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto material = greyMaterial();
@@ -480,7 +482,7 @@ void saveBloomRender(const Image& image, std::string_view name)
 
 auto tPbrBloom = test("PbrRender/bloomGlowsAroundABrightEmitter") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto material = greyMaterial();
@@ -523,7 +525,7 @@ auto tPbrBloom = test("PbrRender/bloomGlowsAroundABrightEmitter") = []
 
 auto tPbrBloomOff = test("PbrRender/bloomIsOffByDefault") = []
 {
-    if (!Device::shared().isValid())
+    if (!drawsLargeShaders())
         return;
 
     auto view = PbrRenderView {quadModel(greyMaterial()), clampedOptions()};

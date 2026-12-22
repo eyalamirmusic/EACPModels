@@ -83,7 +83,10 @@ void ReflectionShadingKernel::define()
     { return sampleLevel(environment, along, roughness * maxLevel).xyz() * tint; };
 
     auto leftRoughness = surfaces.read4(pixel * 2u + 1u).w();
-    auto colour = var(sky(direction, clamp(leftRoughness, 0.f, 1.f) * 0.5f));
+    auto colour = var(float3(constant(0.f), 0.f, 0.f));
+
+    auto shadeSky = [&]
+    { colour = sky(direction, clamp(leftRoughness, 0.f, 1.f) * 0.5f); };
 
     auto shadeHit = [&]
     {
@@ -114,10 +117,11 @@ void ReflectionShadingKernel::define()
         auto ambient = sky(normal, constant(1.f)) * diffuseColour
                        + sky(reflect(direction, normal), roughness) * f0;
         auto shaded = direct.get() + ambient + material.emissive;
+        ifThen(material.coverage < 1.f, shadeSky);
         colour = mix(colour.get(), shaded, material.coverage);
     };
 
-    ifThen(found, shadeHit);
+    ifThen(active, [&] { ifThen(found, shadeHit, shadeSky); });
 
     write(radiance,
           ray,

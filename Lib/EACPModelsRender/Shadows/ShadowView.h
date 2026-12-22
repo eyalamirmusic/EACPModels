@@ -2,6 +2,7 @@
 
 #include "../GpuModel.h"
 
+#include <EACPModelsBlocks/Wind/Wind.h>
 #include <eacp/GPU/GPU.h>
 
 #include <cstdint>
@@ -22,6 +23,9 @@ struct ShadowCaster
     // An instanced node's batch, drawn at worldMatrix by one instanced draw;
     // null for a single draw.
     const InstanceBatch* instances = nullptr;
+
+    // RenderOptions::wind, where the material sways; still otherwise.
+    Blocks::WindValues wind;
 };
 
 // What one shadow map is drawn from, apart from its casters: a map drawn from
@@ -58,6 +62,7 @@ public:
         const InstanceBatch* instances = nullptr;
         Mat4 worldMatrix;
         Vector<float> cutout;
+        Blocks::WindValues wind;
     };
 
     // Works out what each caster draws into the volume, testing again only
@@ -67,6 +72,9 @@ public:
 
     // Whether the last update was for this very volume.
     bool isFor(const ShadowViewVolume& volume) const;
+
+    // Whether it was for the same map and model, seen from anywhere.
+    bool isForMapOf(const ShadowViewVolume& volume) const;
 
     // Makes the next update return true.
     void forget() { drawnVolume.reset(); }

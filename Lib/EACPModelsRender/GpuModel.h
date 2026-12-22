@@ -157,6 +157,11 @@ struct GpuMaterial
     float alphaCutoff = 0.5f;
     bool doubleSided = false;
     bool unlit = false;
+
+    // Moved by RenderOptions::wind, reading each vertex's sway and phase from
+    // uv1 (letSway).
+    bool sways = false;
+
     GpuMaterialExtensions extensions;
 
     // Casts no shadow, in the maps or traced: blended surfaces, and glass and
@@ -257,6 +262,14 @@ struct GpuModel
     static GpuModel upload(const Model& model);
     bool isValid() const;
 };
+
+// Changes a material's emission (its strength included) after upload, in the
+// scene and in its ray-traced reflections. Those know a texture by its average,
+// which is dim for bright marks on a dark ground: reflectedScale brightens it.
+void setEmissiveFactor(GpuModel& model,
+                       int materialIndex,
+                       const Vec3& factor,
+                       float reflectedScale = 1.f);
 
 bool hasTexture(const GpuModel& model, const GpuTextureSlot& slot);
 

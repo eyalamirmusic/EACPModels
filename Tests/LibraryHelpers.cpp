@@ -385,6 +385,37 @@ auto tExpandInstances = test("SceneBuilding/expandInstancesMakesAChildEach") = [
     check(sceneBounds(expanded) == sceneBounds(model));
 };
 
+auto tInstanceRepeats =
+    test("SceneBuilding/repeatedNodesBecomeOneInstancedNode") = []
+{
+    auto model = modelWithScene();
+    addMeshNode(model, {1.f, 0.f, 0.f});
+
+    for (auto x: {3.f, 5.f, 9.f})
+    {
+        auto node = model.nodes[0];
+        node.local.translation.x = x;
+        node.name = x > 8.f ? "Kept" : "Quad";
+        node.local.scale = {-1.f, 2.f, 1.f};
+        model.nodes.add(node);
+        model.scenes[0].roots.add(model.nodes.size() - 1);
+    }
+
+    auto merged = instanceRepeatedNodes(
+        model, [](const Node& node) { return node.name != "Kept"; });
+
+    check(merged.nodes.size() == 5);
+    check(merged.nodes[0].meshIndex == -1 && merged.nodes[1].meshIndex == -1);
+    check(merged.nodes[3].meshIndex == 0, "the one refused still draws itself");
+    check(merged.nodes[4].instances.size() == 3);
+    check(merged.scenes[0].roots.contains(4));
+
+    auto bounds = sceneBounds(merged);
+    auto before = sceneBounds(model);
+    check(nearVec3(bounds.minimum, before.minimum)
+          && nearVec3(bounds.maximum, before.maximum));
+};
+
 auto tFirstCamera = test("SceneCamera/firstCameraNodeAndCameraAtNode") = []
 {
     auto model = modelWithScene();

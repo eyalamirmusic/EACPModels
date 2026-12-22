@@ -8,6 +8,8 @@
 
 #include <EACPModelsBlocks/GBuffer/GBufferEncoding.h>
 #include <EACPModelsBlocks/Shading/Parallax.h>
+#include <EACPModelsBlocks/Shading/Wetness.h>
+#include <EACPModelsBlocks/Wind/Wind.h>
 #include <eacp/GPU/GPU.h>
 
 namespace EACPModels::Render
@@ -64,6 +66,16 @@ struct GBufferShader final : Blocks::ComposedProgram
     // RenderOptions::water's ripples on its surfaces, in the same way.
     Blocks::WaterUniforms water;
 
+    // RenderOptions::wind, this frame's and last frame's, so that the motion
+    // follows it.
+    Blocks::WindUniforms wind;
+
+    // RenderOptions::wetness as PbrShader shades it, so that puddles are
+    // smooth and level for the reflections traced from here. The buffer is
+    // the one PbrShader reads as its shadingTables.
+    Blocks::WetnessUniforms wetness;
+    GPU::Uniform<GPU::InputBuffer> shelterHeights;
+
     void reflectMembers(eacp::GPU::ShaderVisitor& visitor) override
     {
         EACP_GPU_FIELDS(visitor,
@@ -89,6 +101,9 @@ struct GBufferShader final : Blocks::ComposedProgram
                         cameraPosition)
         rain.visit(visitor);
         water.visit(visitor);
+        wind.visit(visitor);
+        wetness.visit(visitor);
+        EACP_GPU_FIELDS(visitor, shelterHeights)
     }
 
     GBufferShader()
@@ -194,9 +209,22 @@ struct GBufferShader final : Blocks::ComposedProgram
                 .xyz();
         auto normal = select(hasSkinning, skinnedNormal, morphedNormal);
 
-        auto world = modelMatrix * float4(instance.point(position), 1.f);
-        auto previousWorld =
+        auto calmWorld = modelMatrix * float4(instance.point(position), 1.f);
+        auto previousCalmWorld =
             previousModelMatrix * float4(instance.point(previousPosition), 1.f);
+        auto windOrigin = instance.point(float3(constant(0.f), 0.f, 0.f));
+        auto world = calmWorld
+                     + float4(wind.now(calmWorld.xyz(),
+                                       (modelMatrix * float4(windOrigin, 1.f)).xyz(),
+                                       uv1),
+                              0.f);
+        auto previousWorld =
+            previousCalmWorld
+            + float4(
+                wind.before(previousCalmWorld.xyz(),
+                            (previousModelMatrix * float4(windOrigin, 1.f)).xyz(),
+                            uv1),
+                0.f);
         setPosition(viewProjection * world);
 
         auto currentClip = varying(currentViewProjection * world);
@@ -317,8 +345,35 @@ struct GBufferShader final : Blocks::ComposedProgram
                        normalize(writtenNormal.get()), fragPosition, waterPixel);
                });
 
+        auto writtenRoughness = var(roughness);
+        auto ringing = var(constant(0.f));
+        auto footprint = max(length(dfdx(fragPosition)), length(dfdy(fragPosition)));
+        auto soak = [&]
+        {
+            auto uv = uvFor(heightRow0, heightRow1);
+            auto mapped =
+                sampleGrad(heightMaps, uv, heightLayer, heightUvX, heightUvY).x();
+            auto height = select(heightRow1.w() > -0.5f, mapped, 0.5f);
+            auto dry = Blocks::Shading::WetSurface {float3(constant(0.f), 0.f, 0.f),
+                                                    roughness,
+                                                    constant(0.f),
+                                                    normalize(writtenNormal.get()),
+                                                    constant(0.f)};
+            auto wet = wetness.applyTo(dry,
+                                       shelterHeights,
+                                       fragPosition,
+                                       geometricNormal,
+                                       height,
+                                       footprint);
+            writtenRoughness = wet.roughness;
+            writtenNormal = wet.normal;
+            ringing = wet.puddle * wetness.weather.z();
+        };
+        ifThen(wetness.isOn(), soak);
+
         auto texels = Blocks::makeGBufferTexels(
-            writtenNormal.get(), roughness, currentClip, previousClip);
+            writtenNormal.get(), writtenRoughness.get(), currentClip, previousClip);
+        texels.motion = Blocks::withResponsiveness(texels.motion, ringing.get());
         Blocks::writeGBufferTexels(*this, texels);
     }
 };

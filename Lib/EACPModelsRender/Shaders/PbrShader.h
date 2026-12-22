@@ -13,9 +13,12 @@
 #include <EACPModelsBlocks/Shading/RainOnGlass.h>
 #include <EACPModelsBlocks/Shading/SceneUniforms.h>
 #include <EACPModelsBlocks/Shading/Shading.h>
+#include <EACPModelsBlocks/Shading/Wetness.h>
 #include <EACPModelsBlocks/Shadows/CascadedShadowReceiver.h>
 #include <EACPModelsBlocks/Shadows/LocalShadowReceivers.h>
+#include <EACPModelsBlocks/Water/CausticSampling.h>
 #include <EACPModelsBlocks/Water/Water.h>
+#include <EACPModelsBlocks/Wind/Wind.h>
 #include <eacp/GPU/GPU.h>
 
 #include <numbers>
@@ -211,7 +214,8 @@ struct PbrShader final : Blocks::ComposedProgram
 
     // The LTC tables rect lights are shaded with and the sheen albedo
     // (EACPModels::shadingTableRecords), a storage buffer for want of a
-    // texture slot, filtered by hand.
+    // texture slot, filtered by hand. With water it is the caustics' buffer,
+    // which leads with the same tables.
     GPU::Uniform<GPU::InputBuffer> shadingTables;
 
     // Ray-traced lighting (the hasTracedLighting variant): the records
@@ -220,9 +224,11 @@ struct PbrShader final : Blocks::ComposedProgram
     // under the fragment with a depth-aware bilinear filter. tracedGrid: the
     // trace grid's width and height, then one over the target's width and
     // height. tracedLights: the light each of the three visibility channels
-    // holds, -1 for none. tracedView: the view direction in xyz, which the
-    // fragment's depth is measured along, and in w 1 where the records hold
-    // traced global illumination, which replaces the irradiance's.
+    // holds, -1 for none, and in w 1 where the shadow maps hold casters the
+    // tracer leaves out (TraceGeometry::shadowMapsHoldMore). tracedView: the
+    // view direction in xyz, which the fragment's depth is measured along, and
+    // in w 1 where the records hold traced global illumination, which replaces
+    // the irradiance's.
     GPU::Uniform<GPU::InputBuffer> traced;
     GPU::Uniform<GPU::Float4> tracedGrid;
     GPU::Uniform<GPU::Float4> tracedLights;
@@ -244,11 +250,29 @@ struct PbrShader final : Blocks::ComposedProgram
     // lights on what lies below it.
     Blocks::WaterUniforms water;
 
+    // The light RenderOptions::waterSurface gathers under it and mirrors over
+    // it. This, the wind and the wetness are compiled into the hasWeather
+    // variant alone, by runtime branches there. causticLight: the index of
+    // the sun it is made of in x. The map stands after the tables in shadingTables:
+    // the seven storage buffers here (lights, joints, morphs, shadows, scene
+    // colour, shading tables, traced lighting) are all that fit on Metal.
+    Blocks::CausticUniforms caustics;
+    GPU::Uniform<GPU::Float4> causticLight;
+
+    // RenderOptions::wind, moving the vertices of the materials that sway.
+    Blocks::WindUniforms wind;
+
+    // RenderOptions::wetness on what is lit and not glass, by a runtime
+    // branch. Its shelter's heights stand after the tables in shadingTables
+    // too, ahead of the caustics.
+    Blocks::WetnessUniforms wetness;
+
     // EACP_SHADER's list stops at 27 members, so the reflection is written
     // out as lists, the shadow members after the rest, then the material
     // extensions and the scene colour, then the layered materials, then the
     // traced lighting, then the height map's matrix, then the fog, then the
-    // rain, then the water, so every slot the others had stays where it was.
+    // rain, then the water, then the caustics, then the wind, then the wetness,
+    // so every slot the others had stays where it was.
     void reflectMembers(eacp::GPU::ShaderVisitor& visitor) override
     {
         reflectSurfaceMembers(visitor);
@@ -274,6 +298,10 @@ struct PbrShader final : Blocks::ComposedProgram
         haze.visit(visitor);
         rain.visit(visitor);
         water.visit(visitor);
+        caustics.visit(visitor);
+        EACP_GPU_FIELDS(visitor, causticLight)
+        wind.visit(visitor);
+        wetness.visit(visitor);
     }
 
     void reflectSurfaceMembers(eacp::GPU::ShaderVisitor& visitor) {
@@ -400,6 +428,7 @@ struct PbrShader final : Blocks::ComposedProgram
         auto multiscatterSpecular =
             overrideConstant<Bool>("multiscatterSpecular", false);
         auto hasTracedLighting = overrideConstant<Bool>("hasTracedLighting", false);
+        auto hasWeather = overrideConstant<Bool>("hasWeather", false);
 
         auto restPosition = vertexInput(&GpuVertex::position);
         auto restNormal = vertexInput(&GpuVertex::normal);
@@ -459,7 +488,15 @@ struct PbrShader final : Blocks::ComposedProgram
             select(hasSkinning, skinDirection(morphedTangent), morphedTangent),
             restTangent.w());
 
-        auto worldPosition = modelMatrix * float4(instance.point(position), 1.f);
+        auto calmPosition = modelMatrix * float4(instance.point(position), 1.f);
+        auto windOrigin =
+            (modelMatrix
+             * float4(instance.point(float3(constant(0.f), 0.f, 0.f)), 1.f))
+                .xyz();
+        auto blownPosition =
+            calmPosition
+            + float4(wind.now(calmPosition.xyz(), windOrigin, uv1), 0.f);
+        auto worldPosition = select(hasWeather, blownPosition, calmPosition);
         setPosition(viewProjection * worldPosition);
 
         auto localBitangent = cross(normal, tangent.xyz()) * tangent.w();
@@ -620,7 +657,7 @@ struct PbrShader final : Blocks::ComposedProgram
                    sample(metallicRoughnessTexture, metallicRoughnessSampler, mrUv),
                    white);
         auto materialRoughness = clampedRoughness(roughnessFactor * mrSample.y());
-        auto metallic = clamp(metallicFactor * mrSample.z(), 0.f, 1.f);
+        auto materialMetallic = clamp(metallicFactor * mrSample.z(), 0.f, 1.f);
 
         auto occlusionUv = uvFor(uvRow0s[3], uvRow1s[3]);
         auto occlusionSample =
@@ -749,6 +786,39 @@ struct PbrShader final : Blocks::ComposedProgram
                        water.bend(rainedNormal.get(), fragPosition, waterPixel);
                });
         auto underWater = water.covers(fragPosition);
+
+        // The rain on the surface itself, before anything is worked out from
+        // its colour, roughness and normal.
+        auto wetColour = var(base.xyz());
+        auto wetRoughness = var(materialRoughness);
+        auto wetMetallic = var(materialMetallic);
+        auto wetFootprint =
+            max(length(dfdx(fragPosition)), length(dfdy(fragPosition)));
+        auto soak = [&]
+        {
+            auto uv = uvFor(heightRow0, heightRow1);
+            auto mapped =
+                sampleGrad(materialMaps, uv, heightLayer, heightUvX, heightUvY).x();
+            auto height = select(hasMap(MaterialMap::height), mapped, 0.5f);
+            auto dry = Blocks::Shading::WetSurface {wetColour.get(),
+                                                    wetRoughness.get(),
+                                                    wetMetallic.get(),
+                                                    rainedNormal.get(),
+                                                    constant(0.f)};
+            auto wet = wetness.applyTo(dry,
+                                       shadingTables,
+                                       fragPosition,
+                                       geometricNormal,
+                                       height,
+                                       wetFootprint);
+            wetColour = wet.colour;
+            wetRoughness = wet.roughness;
+            wetMetallic = wet.metallic;
+            rainedNormal = wet.normal;
+        };
+        ifThen(hasWeather, [&] { ifThen(wetness.isOn(), soak); });
+
+        auto metallic = wetMetallic.get();
         auto n = rainedNormal.get();
 
         auto antialiasing = materialParameters[3];
@@ -758,7 +828,7 @@ struct PbrShader final : Blocks::ComposedProgram
             return Blocks::Shading::antialiasedRoughness(
                 surfaceRoughness, normal, antialiasing.y(), antialiasing.z());
         };
-        auto roughness = antialiased(materialRoughness, n);
+        auto roughness = antialiased(wetRoughness.get(), n);
 
         auto nDotV = clamp(dot(n, v), 1e-4f, 1.f);
 
@@ -797,7 +867,7 @@ struct PbrShader final : Blocks::ComposedProgram
         auto specularWeight =
             select(hasSpecularExtension, specularStrength, constant(1.f));
 
-        auto baseRgb = base.xyz();
+        auto baseRgb = wetColour.get();
         auto diffuseColour = baseRgb * (1.f - metallic);
         auto dielectricF0 = min(splat(iorF0) * specularTint, 1.f) * specularWeight;
         auto f0 = dielectricF0 * (1.f - metallic) + baseRgb * metallic;
@@ -1044,7 +1114,7 @@ struct PbrShader final : Blocks::ComposedProgram
         };
         auto shadowHeader = [&] { return recordAt(ShadowRecords::header); };
 
-        auto cascadeShadow = [&]
+        auto cascadeShadowAt = [&](const Float3& position, const Float3& normal)
         {
             auto header = shadowHeader();
             auto forward = recordAt(ShadowRecords::cameraForward).xyz();
@@ -1057,7 +1127,7 @@ struct PbrShader final : Blocks::ComposedProgram
             auto lookup = Blocks::CascadedShadowLookup {
                 .maps = cascadeShadowMaps,
                 .clipInCascade = clipInCascade,
-                .viewDepth = dot(fragPosition - cameraPosition, forward),
+                .viewDepth = dot(position - cameraPosition, forward),
                 .farDistances = recordAt(ShadowRecords::cascadeFarDistances),
                 .blendStartDistances = recordAt(ShadowRecords::cascadeFarDistances),
                 .texelWorldSizes = recordAt(ShadowRecords::cascadeTexelSizes),
@@ -1067,7 +1137,7 @@ struct PbrShader final : Blocks::ComposedProgram
                 .fadesIntoNextCascade = false,
             };
             return Blocks::sampleCascadedShadow(
-                *this, lookup, pbrShadowFilter, fragPosition, geometricNormal);
+                *this, lookup, pbrShadowFilter, position, normal);
         };
 
         // A spot light with a size (its spotSoftShadows record's z) reads a
@@ -1145,7 +1215,8 @@ struct PbrShader final : Blocks::ComposedProgram
             auto visibility = var(constant(1.f));
 
             ifThen(kind > 0.5f && kind < 1.5f,
-                   [&] { visibility = cascadeShadow(); });
+                   [&]
+                   { visibility = cascadeShadowAt(fragPosition, geometricNormal); });
             ifThen(kind > 1.5f && kind < 2.5f,
                    [&] { visibility = spotShadow(slot.y(), origin, axis); });
             ifThen(kind > 2.5f, [&] { visibility = pointShadow(origin); });
@@ -1160,6 +1231,17 @@ struct PbrShader final : Blocks::ComposedProgram
         auto directSheen = var(float3(constant(0.f), 0.f, 0.f));
         auto directFlakes = var(float3(constant(0.f), 0.f, 0.f));
         auto lightIndex = var(0u);
+
+        // What the water's surface makes of the sun's light at this point.
+        auto causticSun = toUInt(causticLight.x());
+        auto throughWater = var(float3(constant(1.f), 1.f, 1.f));
+        auto gatherThroughWater = [&]
+        {
+            throughWater = caustics.slantTransmittance(fragPosition)
+                           * caustics.lightBelow(shadingTables, fragPosition);
+        };
+        ifThen(hasWeather,
+               [&] { ifThen(caustics.isUnder(fragPosition), gatherThroughWater); });
 
         // A rect light through its LTC fits: the diffuse base as a clamped
         // cosine's integral over the rectangle, each specular lobe as its
@@ -1272,7 +1354,11 @@ struct PbrShader final : Blocks::ComposedProgram
 
             auto diffuse = (1.f - fresnel) * diffuseColour * (1.f / pi);
             auto specular = fresnel * specularLobe.get() * energyCompensation;
-            auto radiance = light.colour * (light.intensity * attenuation);
+            auto surfaceGathers = select(lightIndex.get() == causticSun,
+                                         throughWater.get(),
+                                         float3(constant(1.f), 1.f, 1.f));
+            auto radiance =
+                light.colour * (light.intensity * attenuation) * surfaceGathers;
             auto shadowing = var(constant(1.f));
 
             ifThen(hasShadows,
@@ -1282,7 +1368,12 @@ struct PbrShader final : Blocks::ComposedProgram
                            lightIndex.get(), light.position, light.direction);
                    });
 
-            // A traced shadow replaces the map's.
+            // What stands between a light and the far side of a leaf, the
+            // leaf itself left out: known only where the tracer leaves it out.
+            auto behindShadowing = var(constant(1.f));
+
+            // A traced shadow replaces the map's, or joins it where the
+            // tracer leaves out some of what casts (tracedLights.w is 1).
             ifThen(hasTracedLighting,
                    [&]
                    {
@@ -1290,9 +1381,15 @@ struct PbrShader final : Blocks::ComposedProgram
                        auto isTraced = index == tracedLights.x()
                                        || index == tracedLights.y()
                                        || index == tracedLights.z();
-                       shadowing = select(isTraced,
-                                          tracedVisibilityOf(lightIndex.get()),
-                                          shadowing.get());
+                       auto mapped = select(
+                           tracedLights.w() > 0.5f, shadowing.get(), constant(1.f));
+                       shadowing =
+                           select(isTraced,
+                                  min(tracedVisibilityOf(lightIndex.get()), mapped),
+                                  shadowing.get());
+                       behindShadowing = select(isTraced && tracedLights.w() > 0.5f,
+                                                tracedVisibilityOf(lightIndex.get()),
+                                                constant(1.f));
                    });
 
             auto focus = var(constant(1.f));
@@ -1303,15 +1400,15 @@ struct PbrShader final : Blocks::ComposedProgram
             auto diffuseLight = var(arriving * diffuse);
 
             // Light from behind reaches a diffusely transmitting surface
-            // through its far side; one behind it is not shadowed, as the
-            // surface's own shadow would hide it.
+            // through its far side; one behind it is not shadowed by the map,
+            // as the surface's own shadow would hide it.
             ifThen(hasDiffuseTransmission,
                    [&]
                    {
                        auto behindCosine = clamp(dot(backNormal, l), 0.f, 1.f);
                        auto lightInFront = dot(geometricNormal, l) > 0.f;
-                       auto through =
-                           select(lightInFront, shadowing.get(), constant(1.f));
+                       auto through = select(
+                           lightInFront, shadowing.get(), behindShadowing.get());
                        auto transmitted = radiance * (behindCosine * through)
                                           * (1.f - fresnel) * diffuseThroughColour
                                           * (1.f / pi);
@@ -1446,6 +1543,37 @@ struct PbrShader final : Blocks::ComposedProgram
         };
 
         loop(lightIndex.get() < lightCount, shadeLight);
+
+        // The sun mirrored off the water, from below, where the sun reaches
+        // the water it comes from.
+        auto addMirroredSun = [&](const Float& arriving)
+        {
+            auto sun = lights[causticSun];
+            auto visibility = var(constant(1.f));
+            auto isShadowed = [&]
+            {
+                auto slot = shadowRecord(unsignedInteger(ShadowRecords::lightSlots)
+                                         + causticSun);
+                auto readShadow = [&]
+                {
+                    visibility = cascadeShadowAt(caustics.mirroredFrom(fragPosition),
+                                                 float3(constant(0.f), 1.f, 0.f));
+                };
+                ifThen(slot.x() > 0.5f && slot.x() < 1.5f, readShadow);
+            };
+            ifThen(hasShadows, isShadowed);
+            direct += sun.colour * (sun.intensity * arriving * visibility.get())
+                      * diffuseColour * (1.f / pi);
+        };
+        auto lightFromWater = [&]
+        {
+            auto facing = clamp(dot(n, caustics.towardMirroredSun()), 0.f, 1.f);
+            auto arriving =
+                facing * caustics.lightAbove(shadingTables, fragPosition);
+            ifThen(arriving > 0.f, [&] { addMirroredSun(arriving); });
+        };
+        ifThen(hasWeather,
+               [&] { ifThen(caustics.isOver(fragPosition), lightFromWater); });
 
         auto ambientRadiance = [&](const Float3& d)
         { return max(evaluateIrradianceSH(irradianceSh, d), 0.f); };

@@ -151,6 +151,11 @@ public:
     // The geometry and each instance's material (by TraceInstance::id).
     bool setScene(const TraceScene& scene, Span<const TraceMaterial> materials);
 
+    // The same materials with other colours or emission, such as a lamp
+    // dimming: uploaded where any changed, so it may be called every frame.
+    // Ignored unless there are as many as setScene had.
+    void updateMaterials(Span<const TraceMaterial> materials);
+
     // The scene's instances moved: refitted, not rebuilt.
     bool updateInstances(Span<const TraceInstance> instances);
 
@@ -161,7 +166,7 @@ public:
     void setEnvironment(const TraceEnvironment& environment);
 
     // Traces what the settings ask for over the G-buffer's surfaces at the
-    // tier's resolution, in a compute pass of its own. False, leaving no
+    // tier's resolution, in compute passes of its own. False, leaving no
     // result, with nothing enabled, no scene, no device or no G-buffer.
     bool render(GPU::Frame& frame,
                 const GBufferTargets& gBuffer,
@@ -208,7 +213,7 @@ public:
     // The denoised signals of the last render, null for an effect that was
     // off: the mean reflected radiance, the three lights' visibility, the
     // occlusion, the bounced irradiance over pi (the last two on the tier's
-    // softLightingGrid).
+    // softLightingGrid). Read resultBuffer(): they make no result() texture.
     const TraceDenoiser& reflectionDenoiser() const;
     const TraceDenoiser& shadowDenoiser() const;
     const TraceDenoiser& occlusionDenoiser() const;
@@ -265,15 +270,16 @@ private:
     bool prepare(Layer& layer,
                  const TraceGridSize& size,
                  const TracedLightingSettings& settings);
-    void traceLayer(GPU::ComputePass& pass,
+    void traceLayer(GPU::Frame& frame,
                     Layer& layer,
+                    std::string_view name,
                     const GPU::Texture& motionImage,
                     const TraceCamera& camera,
                     const TracedLightingSettings& settings);
+    // Up to the resolved signal, leaving it to be denoised.
     void traceGlobalIllumination(GPU::ComputePass& pass,
-                                 Layer& layer,
+                                 const Layer& layer,
                                  const TraceTarget& target,
-                                 const GPU::Texture& motionImage,
                                  const TracedLightingSettings& settings);
 
     // A soft effect's denoised signal at the layer's grid.
@@ -298,6 +304,7 @@ private:
     OwningPointer<Kernels> kernels;
     bool sceneSet = false;
     int materialCount = 0;
+    Vector<TraceMaterial> currentMaterials;
     int lightCount = 0;
     Array<int, maxTracedShadowLights> shadowChannels {-1, -1, -1};
     TraceEnvironment environment;

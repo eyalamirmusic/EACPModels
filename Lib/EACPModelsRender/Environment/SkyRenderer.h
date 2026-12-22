@@ -33,6 +33,20 @@ struct SkyOptions
     Vec3 eye;
 };
 
+// What a sky's pipeline depends on, and that pipeline: at the far plane,
+// testing depth and never writing it.
+struct SkyPipelineKey
+{
+    GPU::RenderPipelineDescriptor descriptor() const;
+
+    bool operator==(const SkyPipelineKey&) const = default;
+
+    GPU::PixelFormat colorFormat = GPU::PixelFormat::RGBA16Float;
+    int sampleCount = 1;
+    bool depth = true;
+    bool reversedZ = false;
+};
+
 // Draws EnvironmentLighting's environment behind a scene, in linear radiance.
 class SkyRenderer
 {
@@ -51,23 +65,13 @@ public:
     static Mat4 inverseSkyViewProjection(const Mat4& view, const Mat4& projection);
 
 private:
-    struct PipelineKey
-    {
-        GPU::PixelFormat colorFormat = GPU::PixelFormat::RGBA16Float;
-        int sampleCount = 1;
-        bool depth = true;
-        bool reversedZ = false;
-
-        bool operator==(const PipelineKey&) const = default;
-    };
-
     struct PipelineEntry
     {
-        PipelineKey key;
+        SkyPipelineKey key;
         OwningPointer<SkyShader> shader;
     };
 
-    SkyShader& shaderFor(const PipelineKey& key);
+    SkyShader& shaderFor(const SkyPipelineKey& key);
 
     Vector<PipelineEntry> pipelines;
 };

@@ -106,7 +106,8 @@ struct ShadowRayKernel final : GPU::ComputeProgram
 
     SurfaceRayUniforms common;
     GPU::Uniform<GPU::InputBuffer> lights;
-    // The light each lane traces toward, -1 for none (as floats).
+    // xyz: the light each lane traces toward, -1 for none (as floats); w: the
+    // lanes a pixel has, 0 for all maxTracedShadowLights.
     GPU::Uniform<GPU::Float4> lightIndices;
 };
 

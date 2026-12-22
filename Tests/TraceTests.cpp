@@ -308,6 +308,27 @@ auto tGrid = test("RayTracingTier/theGridScalesWithTheTier") = []
     check(traceGridSize(1, 1, tier) == TraceGridSize {1, 1});
 };
 
+auto tCoarserGrids = test("RayTracingTier/occlusionAndTheOverlayTraceCoarser") = []
+{
+    auto settings = TracedLightingSettings {};
+    settings.reflections = true;
+    settings.occlusion = true;
+    settings.tier = makeRayTracingTier(RayTracingProfile::Full);
+    auto full = tracedLightingBytes({100, 50}, settings);
+    check(tracedLightingBufferBytes({100, 50}, settings).softSurfaces == 0);
+
+    settings.tier.softLightingScale = 0.5f;
+    settings.tier.overlayScale = 0.5f;
+    check(softLightingGrid({100, 50}, settings.tier) == TraceGridSize {50, 25});
+    check(overlayGrid({100, 50}, settings.tier) == TraceGridSize {50, 25});
+
+    auto parts = tracedLightingBufferBytes({100, 50}, settings);
+    check(parts.softSurfaces == 50 * 25 * 32);
+    check(parts.softOcclusionSignal == 50 * 25 * 16);
+    check(parts.softBouncedSignal == 0);
+    check(tracedLightingBytes({100, 50}, settings) < full);
+};
+
 auto tPhoneGrid = test("RayTracingTier/aReducedPhoneTracesAtHalfItsDrawable") = []
 {
     auto reduced = makeRayTracingTier(RayTracingProfile::Reduced);
@@ -409,8 +430,10 @@ auto tEstimateParts = test("TracedLighting/theEstimateCountsOnlyWhatIsEnabled") 
     check(parts.shadowSignal == 0 && parts.occlusionSignal == 0
           && parts.visibility == 0);
     check(parts.rays == pixels * 32 && parts.hits == pixels * 32);
-    check(parts.denoisers == traceDenoiserBytes(100, 50));
+    check(parts.denoisers
+          == traceDenoiserBytes(100, 50, TraceDenoiserOutput::Buffer));
     check(traceDenoiserBytes(100, 50) == pixels * (6 * 16 + 8) + 8);
+    check(parts.denoisers == pixels * (6 * 16) + 8, "no texture nobody reads");
 
     auto opaqueAndOverlay = parts.scratch() + 2 * parts.layer();
     check(tracedLightingBytes(grid, settings) == opaqueAndOverlay);
@@ -454,7 +477,8 @@ auto tBalancedTier = test("RayTracingTier/balancedTracesSoftLightingCoarser") = 
     check(parts.softOcclusionSignal == softPixels * 16);
     check(parts.softBouncedSignal == softPixels * 16);
     check(parts.denoisers
-          == 2 * traceDenoiserBytes(1200, 675) + 2 * traceDenoiserBytes(800, 450));
+          == 2 * traceDenoiserBytes(1200, 675, TraceDenoiserOutput::Buffer)
+                 + 2 * traceDenoiserBytes(800, 450, TraceDenoiserOutput::Buffer));
 
     auto full = everythingAt(RayTracingProfile::Full);
     full.globalIllumination = true;
@@ -480,7 +504,8 @@ auto tBouncedEstimate =
     check(parts.hits == pixels * 32 && parts.visibility == pixels * 4);
     check(parts.radiance == pixels * 32 && parts.bouncedSignal == pixels * 16);
     check(parts.reflectionSignal == 0 && parts.occlusionSignal == 0);
-    check(parts.denoisers == traceDenoiserBytes(100, 50));
+    check(parts.denoisers
+          == traceDenoiserBytes(100, 50, TraceDenoiserOutput::Buffer));
     check(tracedLightingBytes(grid, alone) == parts.scratch() + parts.layer(),
           "the overlay has none");
 
@@ -491,7 +516,8 @@ auto tBouncedEstimate =
     check(before.lightRays == 0 && before.bouncedSignal == 0);
     // Light rays, a second radiance record per ray, the signal, its denoiser.
     check(tracedLightingBytes(grid, with) - tracedLightingBytes(grid, without)
-          == pixels * (32 + 16 + 16) + traceDenoiserBytes(100, 50));
+          == pixels * (32 + 16 + 16)
+                 + traceDenoiserBytes(100, 50, TraceDenoiserOutput::Buffer));
 };
 
 auto tChosenLights = test("TraceLights/rectLightsAndCastersAreTraced") = []

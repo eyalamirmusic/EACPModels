@@ -94,7 +94,7 @@ struct CascadedShadowReceiverUniforms final
     }
 
     // No cascades: everything is lit. standIn is any depth 2D array, bound
-    // but not read.
+    // but not read (makeShadowTarget with one layer).
     void setUnshadowed(const GPU::Texture& standIn)
     {
         for (auto& viewProjection: viewProjections)

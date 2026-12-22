@@ -8,10 +8,14 @@ target_sources(eacp-models-render PRIVATE
         Capture/FixedStepClock.cpp
         Capture/Sequence.cpp
         Capture/Still.cpp
+        Culling/InstanceCuller.cpp
         Deformation.cpp
         DeviceQuality.cpp
         DrawCulling.cpp
+        Environment/AtmosphereBackground.cpp
+        Environment/AtmosphereLighting.cpp
         Environment/EnvironmentLighting.cpp
+        Environment/KeyLight.cpp
         Environment/SkyRenderer.cpp
         FlyThroughCamera.cpp
         GBufferBinding.cpp
@@ -32,7 +36,9 @@ target_sources(eacp-models-render PRIVATE
         SkeletonOverlay.cpp
         Tonemap.cpp
         Tracing/TracedScene.cpp
-        Transmission/SceneColour.cpp)
+        Transmission/SceneColour.cpp
+        Water/WaterRenderer.cpp
+        Wind/SwayingMaterials.cpp)
 
 target_include_directories(eacp-models-render PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 

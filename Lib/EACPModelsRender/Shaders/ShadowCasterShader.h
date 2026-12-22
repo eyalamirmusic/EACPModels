@@ -4,6 +4,7 @@
 #include "../GpuModel.h"
 #include "PbrShader.h"
 
+#include <EACPModelsBlocks/Wind/Wind.h>
 #include <eacp/GPU/GPU.h>
 
 namespace EACPModels::Render
@@ -27,14 +28,22 @@ struct ShadowCasterShader final : Blocks::ComposedProgram
     GPU::Uniform<GPU::Float4x4> lightViewProjection;
     GPU::Uniform<GPU::Float4x4> parameters;
 
-    EACP_SHADER(baseColourSampler,
-                baseColourTexture,
-                jointMatrices,
-                morphDeltas,
-                morphWeights,
-                modelMatrix,
-                lightViewProjection,
-                parameters)
+    // RenderOptions::wind, as PbrShader moves the same mesh.
+    Blocks::WindUniforms wind;
+
+    void reflectMembers(eacp::GPU::ShaderVisitor& visitor) override
+    {
+        EACP_GPU_FIELDS(visitor,
+                        baseColourSampler,
+                        baseColourTexture,
+                        jointMatrices,
+                        morphDeltas,
+                        morphWeights,
+                        modelMatrix,
+                        lightViewProjection,
+                        parameters)
+        wind.visit(visitor);
+    }
 
     ShadowCasterShader() { compile(); }
 
@@ -95,8 +104,13 @@ struct ShadowCasterShader final : Blocks::ComposedProgram
                            .xyz();
         auto position = select(hasSkinning, skinned, morphed);
 
+        auto world = modelMatrix * float4(instance.point(position), 1.f);
+        auto origin =
+            (modelMatrix
+             * float4(instance.point(float3(constant(0.f), 0.f, 0.f)), 1.f))
+                .xyz();
         setPosition(lightViewProjection
-                    * (modelMatrix * float4(instance.point(position), 1.f)));
+                    * (world + float4(wind.now(world.xyz(), origin, uv1), 0.f)));
 
         auto row0 = parameters[1];
         auto row1 = parameters[2];

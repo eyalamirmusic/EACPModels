@@ -10,6 +10,12 @@ target_sources(eacp-models-blocks PRIVATE
         Blur/MotionBlurPrograms.cpp
         Culling/Frustum.cpp
         Culling/ScreenFootprint.cpp
+        Effects/EffectPrograms.cpp
+        Effects/EffectUniforms.cpp
+        Effects/Flames.cpp
+        Effects/LightningBolt.cpp
+        Effects/SceneEffect.cpp
+        Effects/Waterfall.cpp
         Exposure/AutoExposure.cpp
         Exposure/ExposurePrograms.cpp
         Exposure/ExposureSettings.cpp
@@ -23,11 +29,20 @@ target_sources(eacp-models-blocks PRIVATE
         Lens/LensStreakProgram.cpp
         Mesh/GpuMesh.cpp
         Mesh/MeshVertices.cpp
+        Particles/ParticleClock.cpp
         Particles/ParticleField.cpp
+        Particles/ParticleKernel.cpp
+        Particles/ParticlePresets.cpp
+        Particles/ParticleProgram.cpp
         Particles/ParticlePrograms.cpp
+        Particles/ParticleRandom.cpp
         Particles/Particles.cpp
+        Particles/ParticleSettings.cpp
+        Particles/ParticleSystem.cpp
+        Particles/RainHits.cpp
         Present/ScaledTarget.cpp
         Present/UpscaleProgram.cpp
+        Program/PipelinePrograms.cpp
         Quality/DeviceLimits.cpp
         Quality/QualityGovernor.cpp
         Quality/ResolutionSetting.cpp
@@ -35,6 +50,9 @@ target_sources(eacp-models-blocks PRIVATE
         Shading/Parallax.cpp
         Shading/RainOnGlass.cpp
         Shading/Shading.cpp
+        Shading/Wetness.cpp
+        Shelter/ShelterMap.cpp
+        Shelter/ShelterSampling.cpp
         Shadows/CascadedShadowMap.cpp
         Shadows/CascadedShadowReceiver.cpp
         Shadows/LocalShadowReceivers.cpp
@@ -44,6 +62,11 @@ target_sources(eacp-models-blocks PRIVATE
         Shadows/ShadowReceiver.cpp
         Shadows/ShadowTargets.cpp
         Shadows/SpotShadowMaps.cpp
+        Sky/Atmosphere.cpp
+        Sky/AtmosphereScattering.cpp
+        Sky/AtmosphereSkyProgram.cpp
+        Sky/AtmosphereTextures.cpp
+        Sky/CloudNoise.cpp
         Sky/GradientSkyProgram.cpp
         Temporal/TemporalAntialiasing.cpp
         Temporal/TemporalJitter.cpp
@@ -68,6 +91,16 @@ target_sources(eacp-models-blocks PRIVATE
         Trace/Tracer.cpp
         Volumetrics/LightShafts.cpp
         Volumetrics/LightShaftPrograms.cpp
+        Water/CausticKernels.cpp
+        Water/CausticMaths.cpp
+        Water/CausticSampling.cpp
+        Water/RippleKernels.cpp
+        Water/RippleMaths.cpp
+        Water/RippleSampling.cpp
+        Water/RippleSimulation.cpp
+        Water/WaterCaustics.cpp
+        Water/WaterOptics.cpp
+        Water/WindWaves.cpp
         Focus/DepthOfField.cpp
         Focus/DepthOfFieldPrograms.cpp
         Focus/FocusMaths.cpp
@@ -93,17 +126,27 @@ eacp_add_precompiled_shaders(eacp-models-blocks
             Bloom/BloomPrograms.cpp
             Blur/MotionBlurMaths.cpp
             Blur/MotionBlurPrograms.cpp
+            Effects/EffectPrograms.cpp
+            Effects/EffectUniforms.cpp
             Exposure/ExposurePrograms.cpp
             GBuffer/DepthPrimingProgram.cpp
             Lens/LensStreakProgram.cpp
+            Particles/ParticleKernel.cpp
+            Particles/ParticleProgram.cpp
             Particles/ParticlePrograms.cpp
             Present/UpscaleProgram.cpp
             Shading/Parallax.cpp
             Shading/RainOnGlass.cpp
             Shading/Shading.cpp
+            Shelter/ShelterSampling.cpp
             Shadows/CascadedShadowReceiver.cpp
             Shadows/LocalShadowReceivers.cpp
             Shadows/ShadowReceiver.cpp
+            Sky/Atmosphere.cpp
+            Sky/AtmosphereScattering.cpp
+            Sky/AtmosphereSkyProgram.cpp
+            Sky/AtmosphereTextures.cpp
+            Sky/CloudNoise.cpp
             Sky/GradientSkyProgram.cpp
             Temporal/TemporalResolveProgram.cpp
             Temporal/TemporalSharpenProgram.cpp
@@ -119,6 +162,11 @@ eacp_add_precompiled_shaders(eacp-models-blocks
             Trace/TraceSampling.cpp
             Trace/TraceSurfaces.cpp
             Volumetrics/LightShaftPrograms.cpp
+            Water/CausticKernels.cpp
+            Water/CausticSampling.cpp
+            Water/RippleKernels.cpp
+            Water/RippleSampling.cpp
+            Water/WindWaves.cpp
             Focus/DepthOfFieldPrograms.cpp
             Focus/FocusMaths.cpp
             Water/Water.cpp

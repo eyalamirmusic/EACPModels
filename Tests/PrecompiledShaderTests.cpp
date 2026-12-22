@@ -1,4 +1,5 @@
 #include <EACPModelsRender/EACPModelsRender.h>
+#include <EACPModelsRender/Environment/AtmosphereBackgroundShaders.h>
 #include <EACPModelsRender/Environment/IblShaders.h>
 #include <EACPModelsRender/Environment/SkyShader.h>
 #include <EACPModelsRender/Shaders/GBufferShader.h>
@@ -10,6 +11,7 @@
 #include <EACPModelsRender/Shaders/ShadowCasterShader.h>
 #include <EACPModelsRender/Shaders/TonemapShader.h>
 #include <EACPModelsRender/Transmission/SceneColourKernels.h>
+#include <EACPModelsRender/Water/WaterShaders.h>
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/GPU/GPU.h>
@@ -124,11 +126,18 @@ auto tEveryShader = test("PrecompiledShaders/everyRendererShaderIsPrecompiled") 
     check(isPreparedPrecompiled<ShadowCasterShader>());
     check(isPreparedPrecompiled<TonemapShader>());
     check(isPreparedPrecompiled<SkyShader>());
+    check(isPreparedPrecompiled<AtmosphereBackgroundShader>());
     check(isPreparedPrecompiled<EquirectToCubeShader>());
     check(isPreparedPrecompiled<CubeDownsampleShader>());
     check(isPreparedPrecompiled<PrefilterShader>());
     check(isPreparedPrecompiled<BrdfLutShader>());
     check(isPreparedPrecompiled<OverlayShader>());
+    check(isPreparedPrecompiled<WaterShader>());
+    check(isPreparedPrecompiled<WaterVolumeShader>());
+
+    auto waterGBuffer = WaterGBufferShader {};
+    waterGBuffer.prepare(EACPModels::Blocks::GBufferTargets::makePipeline());
+    check(waterGBuffer.pipeline().isValid() && waterGBuffer.isPrecompiled({}));
 };
 
 template <typename Kernel>

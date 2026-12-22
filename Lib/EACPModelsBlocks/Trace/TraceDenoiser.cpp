@@ -62,18 +62,17 @@ UInt clampedIndex(const auto& p,
     return toUInt(y) * width + toUInt(x);
 }
 
-// The signal at p, dimmed where enabled to the brightest of its neighbours on
-// a surface when it is brighter than all of them: a lone sample, not a
-// highlight several pixels share.
-Float4 dimFirefly(const auto& signal,
-                  const auto& guide,
-                  const auto& guideStride,
-                  const auto& p,
-                  const UInt& width,
-                  const UInt& height,
-                  const Bool& enabled)
+// What dims the signal at p to the brightest of its neighbours on a surface
+// when it is brighter than all of them: a lone sample, not a highlight several
+// pixels share. 1 for any other.
+Float fireflyScale(const auto& signal,
+                   const auto& guide,
+                   const auto& guideStride,
+                   const auto& p,
+                   const UInt& width,
+                   const UInt& height,
+                   const Float3& read)
 {
-    auto read = signal.read4(p.y * width + p.x);
     auto neighbourLuminance = [&](int dx, int dy)
     {
         auto index = clampedIndex(p, width, height, dx, dy);
@@ -89,11 +88,9 @@ Float4 dimFirefly(const auto& signal,
                 brightestNeighbour =
                     max(brightestNeighbour, neighbourLuminance(dx, dy));
 
-    auto luminance = luminanceOf(read.xyz());
-    auto isFirefly =
-        enabled && brightestNeighbour >= 0.f && luminance > brightestNeighbour;
-    auto scale = select(isFirefly, brightestNeighbour / max(luminance, 1e-6f), 1.f);
-    return float4(read.xyz() * scale, read.w());
+    auto luminance = luminanceOf(read);
+    auto isFirefly = brightestNeighbour >= 0.f && luminance > brightestNeighbour;
+    return select(isFirefly, brightestNeighbour / max(luminance, 1e-6f), 1.f);
 }
 } // namespace
 
@@ -110,8 +107,15 @@ void TemporalAccumulationKernel::define()
     auto width = gridWidth();
     auto height = gridHeight();
     auto index = p.y * width + p.x;
-    auto current = dimFirefly(
-        signal, guide, guideStride, p, width, height, suppressFireflies > 0.5f);
+    auto read = signal.read4(index);
+    auto dimming = var(constant(1.f));
+    ifThen(suppressFireflies > 0.5f && read.w() > 0.f,
+           [&]
+           {
+               dimming = fireflyScale(
+                   signal, guide, guideStride, p, width, height, read.xyz());
+           });
+    auto current = float4(read.xyz() * dimming.get(), read.w());
     auto surface = guide.read4(index * guideStride);
 
     auto size = float2(toFloat(width), toFloat(height));
@@ -132,8 +136,11 @@ void TemporalAccumulationKernel::define()
         && abs(surface.w() - previous.w()) <= limits.z() * surface.w();
     auto count = select(sameSurface, min(past.w() + 1.f, limits.x()), 1.f);
     auto mean = past.xyz() + (current.xyz() - past.xyz()) / count;
+    auto hasSamples = current.w() > 0.f;
 
-    write(history, index, float4(mean, count));
+    write(history,
+          index,
+          select(hasSamples, float4(mean, count), float4(current.xyz(), 0.f)));
     write(historyGuide, index, surface);
 }
 
@@ -147,16 +154,24 @@ void AtrousKernel::define()
     { return clampedIndex(p, width, height, step * dx, step * dy); };
 
     auto surface = guide.read4(index * guideStride);
-    auto centre =
-        dimFirefly(source, guide, guideStride, p, width, height, stops.w() > 0.5f);
+    auto read = source.read4(index);
+    auto dimming = var(constant(1.f));
+    ifThen(stops.w() > 0.5f,
+           [&]
+           {
+               dimming = fireflyScale(
+                   source, guide, guideStride, p, width, height, read.xyz());
+           });
+    auto centre = float4(read.xyz() * dimming.get(), read.w());
     auto kept = var(centre.xyz());
 
     auto filter = [&]
     {
         auto centreLuminance = luminanceOf(centre.xyz());
-        auto luminanceSigma = stops.z() / sqrt(max(centre.w(), 1.f)) + 1e-4f;
+        auto perLuminance = 1.f / (stops.z() / sqrt(max(centre.w(), 1.f)) + 1e-4f);
+        auto depthSigma = stops.y() * abs(surface.w()) * toFloat(step);
 
-        auto sum = float4(constant(0.f), 0.f, 0.f, 0.f);
+        auto sum = float3(constant(0.f), 0.f, 0.f);
         auto weights = constant(0.f);
 
         for (int dy = -2; dy <= 2; ++dy)
@@ -169,29 +184,49 @@ void AtrousKernel::define()
                     dx == 0 && dy == 0 ? centre : source.read4(neighbourIndex);
                 auto neighbourSurface = guide.read4(neighbourIndex * guideStride);
 
-                auto normalWeight =
-                    pow(max(dot(surface.xyz(), neighbourSurface.xyz()), 1e-4f),
-                        stops.x());
-                auto depthScale =
-                    stops.y() * abs(surface.w()) * toFloat(step) * distance + 1e-4f;
-                auto depthWeight =
-                    exp(-abs(surface.w() - neighbourSurface.w()) / depthScale);
-                auto luminanceWeight =
-                    exp(-abs(luminanceOf(neighbour.xyz()) - centreLuminance)
-                        / luminanceSigma);
+                // The product of the three edge stops, as one exponent.
+                auto normalStop =
+                    stops.x()
+                    * log(max(dot(surface.xyz(), neighbourSurface.xyz()), 1e-4f));
+                auto depthStop = abs(surface.w() - neighbourSurface.w())
+                                 / (depthSigma * distance + 1e-4f);
+                auto luminanceStop =
+                    abs(luminanceOf(neighbour.xyz()) - centreLuminance)
+                    * perLuminance;
                 auto weight =
                     select(neighbourSurface.w() >= 0.f,
-                           normalWeight * depthWeight * luminanceWeight * tap,
+                           exp(normalStop - depthStop - luminanceStop) * tap,
                            0.f);
 
-                sum = sum + neighbour * weight;
+                sum = sum + neighbour.xyz() * weight;
                 weights = weights + weight;
             }
 
-        kept = sum.xyz() / max(weights, 1e-6f);
+        kept = sum / max(weights, 1e-6f);
     };
 
-    ifThen(surface.w() >= 0.f, filter);
+    // Visibility is the same all around most pixels, wholly lit or wholly
+    // dark, and an average of equals changes nothing.
+    auto isFlat = var(constant(0.f));
+    ifThen(leavesFlat > 0.5f,
+           [&]
+           {
+               auto furthest = constant(0.f);
+
+               for (int dy = -2; dy <= 2; dy += 2)
+                   for (int dx = -2; dx <= 2; dx += 2)
+                       if (dx != 0 || dy != 0)
+                       {
+                           auto apart = abs(source.read4(indexAt(dx, dy)).xyz()
+                                            - centre.xyz());
+                           furthest = max(furthest,
+                                          max(apart.x(), max(apart.y(), apart.z())));
+                       }
+
+               isFlat = select(furthest < 1e-4f, constant(1.f), 0.f);
+           });
+
+    ifThen(surface.w() >= 0.f && centre.w() > 0.f && isFlat.get() < 0.5f, filter);
     write(target, index, float4(kept.get(), centre.w()));
 }
 
@@ -222,13 +257,16 @@ bool TraceDenoiser::prepareKernels()
     return temporal->isValid() && atrous->isValid() && toTexture->isValid();
 }
 
-bool TraceDenoiser::resize(int width, int height)
+bool TraceDenoiser::resize(int width, int height, TraceDenoiserOutput output)
 {
     if (!Device::shared().isValid() || width <= 0 || height <= 0
         || !prepareKernels())
         return false;
 
-    if (width == currentWidth && height == currentHeight && texture.has_value())
+    auto withTexture = output == TraceDenoiserOutput::BufferAndTexture;
+
+    if (width == currentWidth && height == currentHeight && !histories.empty()
+        && texture.has_value() == withTexture)
         return true;
 
     currentWidth = width;
@@ -250,12 +288,17 @@ bool TraceDenoiser::resize(int width, int height)
 
     latestHistory = 0;
 
-    auto descriptor = TextureDescriptor {};
-    descriptor.width = width;
-    descriptor.height = height;
-    descriptor.format = TextureFormat::RGBA16Float;
-    descriptor.computeWrite = true;
-    texture = Device::shared().makeTexture(descriptor);
+    texture.reset();
+
+    if (withTexture)
+    {
+        auto descriptor = TextureDescriptor {};
+        descriptor.width = width;
+        descriptor.height = height;
+        descriptor.format = TextureFormat::RGBA16Float;
+        descriptor.computeWrite = true;
+        texture = Device::shared().makeTexture(descriptor);
+    }
 
     if (!stillMotion.has_value())
     {
@@ -268,7 +311,7 @@ bool TraceDenoiser::resize(int width, int height)
     }
 
     return allValid(histories) && allValid(historyGuides) && allValid(scratch)
-           && texture->isValid() && stillMotion->isValid();
+           && (!withTexture || texture->isValid()) && stillMotion->isValid();
 }
 
 void TraceDenoiser::reset()
@@ -298,6 +341,7 @@ void TraceDenoiser::denoise(ComputePass& pass,
 
     auto stride = static_cast<std::uint32_t>(guideStride);
     const auto* current = &signal;
+    const auto* edges = &guide;
 
     if (settings.temporal)
     {
@@ -320,16 +364,21 @@ void TraceDenoiser::denoise(ComputePass& pass,
         pass.dispatch(*temporal, currentWidth, currentHeight);
         current = &histories[next];
         latestHistory = next;
+
+        // The same guide, packed one record a pixel.
+        edges = &historyGuides[next];
+        stride = 1u;
     }
 
     for (int i = 0; i < settings.iterations; ++i)
     {
         auto& target = scratch[i % 2];
         atrous->source = *current;
-        atrous->guide = guide;
+        atrous->guide = *edges;
         atrous->target = target;
         atrous->guideStride = stride;
         atrous->step = 1 << i;
+        atrous->leavesFlat = settings.leavesFlat ? 1.f : 0.f;
         auto clampsFireflies =
             i == 0 && settings.suppressFireflies && !settings.temporal;
         atrous->stops = Vec4 {settings.normalPower,
@@ -341,12 +390,16 @@ void TraceDenoiser::denoise(ComputePass& pass,
     }
 
     lastResult = current;
+
+    if (result() == nullptr)
+        return;
+
     toTexture->source = *current;
     toTexture->target = *texture;
     pass.dispatch(*toTexture, currentWidth, currentHeight);
 }
 
-std::int64_t traceDenoiserBytes(int width, int height)
+std::int64_t traceDenoiserBytes(int width, int height, TraceDenoiserOutput output)
 {
     auto pixels =
         static_cast<std::int64_t>(std::max(width, 0)) * std::max(height, 0);
@@ -355,7 +408,8 @@ std::int64_t traceDenoiserBytes(int width, int height)
         return 0;
 
     auto records = pixels * recordBytes * buffersOfEachKind * bufferKinds;
-    return records + pixels * resultTexelBytes + resultTexelBytes;
+    auto textures = output == TraceDenoiserOutput::BufferAndTexture ? pixels + 1 : 1;
+    return records + textures * resultTexelBytes;
 }
 
 std::int64_t TraceDenoiser::allocatedBytes() const

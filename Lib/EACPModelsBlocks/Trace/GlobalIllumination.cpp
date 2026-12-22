@@ -1,5 +1,6 @@
 #include "GlobalIllumination.h"
 
+#include "../Program/ShaderHelpers.h"
 #include "HitShading.h"
 #include "TraceLights.h"
 #include "TraceSampling.h"
@@ -14,11 +15,6 @@ namespace
 {
 constexpr auto lightChoiceStream = 4u;
 constexpr auto emitterStream = 5u;
-
-Float luminanceOf(const Float3& colour)
-{
-    return colour.x() * 0.2126f + colour.y() * 0.7152f + colour.z() * 0.0722f;
-}
 } // namespace
 
 GlobalIlluminationShadingKernel::GlobalIlluminationShadingKernel()

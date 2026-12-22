@@ -2,6 +2,7 @@
 
 #include "../Model/Model.h"
 
+#include <functional>
 #include <optional>
 #include <string_view>
 
@@ -39,4 +40,16 @@ Bounds meshBoundsWithPrefix(const Model& model,
 // per instance: for renderers without instancing, and as the reference
 // instanced draws are compared against.
 Model expandInstances(Model model);
+
+// The same scene with the nodes that draw one mesh again and again drawn as
+// the instances of one new node, a draw call each mesh in place of one each
+// node. The old nodes stay where they are, without their mesh. Left alone are
+// skinned nodes, those with morph weights or instances of their own, any the
+// caller says no to (what it finds or moves by node), and any whose place
+// is not a translation, a rotation and a scale. Nodes that animate must be
+// refused by the caller.
+Model instanceRepeatedNodes(
+    Model model,
+    const std::function<bool(const Node&)>& mayMerge = [](const Node&)
+    { return true; });
 } // namespace EACPModels

@@ -32,7 +32,8 @@ struct ShadowSettings
 
     // Leaves out of each map the casters outside its volume: a cascade's box
     // up to the light's side of the scene, a spot light's pyramid and each
-    // face of a point light's to its range. Skinned and morphed casters are
+    // face of a point light's to its range. Casters the wind sways are tested
+    // with room for how far it moves them. Skinned and morphed casters are
     // always drawn.
     bool cullCasters = true;
 
@@ -42,15 +43,22 @@ struct ShadowSettings
 
     // Keeps a map from the frame before when its light, every caster in its
     // volume and these settings are as they were. A skinned or morphed caster
-    // has its maps drawn every frame.
+    // has its maps drawn every frame, and so has one swaying in the wind.
     bool reuseMaps = true;
 
     // Draws the third and fourth cascades only every so many frames, by
     // turns, while the camera stays inside what they covered (they are fitted
-    // 5% wider to leave it room, so their texels are that much larger).
+    // 5% wider to leave it room, so their texels are that much larger) and the
+    // sun turns by no more than half a degree a frame.
     // Moving casters' shadows in them then lag by up to that many frames less
     // one. 1 draws them whenever they change; needs reuseMaps.
     int farCascadeInterval = 1;
+
+    // How many of the point light's six faces a frame may draw, by turns, the
+    // others held as they were drawn while the light keeps its range and
+    // moves by no more than a flame shakes. 6 draws them whenever they
+    // change; needs reuseMaps.
+    int pointFacesPerFrame = 6;
 
     bool operator==(const ShadowSettings&) const = default;
 };

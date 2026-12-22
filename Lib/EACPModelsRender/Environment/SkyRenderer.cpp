@@ -18,7 +18,19 @@ Mat4 SkyRenderer::inverseSkyViewProjection(const Mat4& view, const Mat4& project
     return (projection * rotationOnly).inverted();
 }
 
-SkyShader& SkyRenderer::shaderFor(const PipelineKey& key)
+GPU::RenderPipelineDescriptor SkyPipelineKey::descriptor() const
+{
+    auto descriptor = GPU::RenderPipelineDescriptor {};
+    descriptor.colorFormat = colorFormat;
+    descriptor.sampleCount = sampleCount;
+    descriptor.depth = depth;
+    descriptor.depthWrite = false;
+    descriptor.depthCompare =
+        reversedZ ? GPU::DepthCompare::GreaterEqual : GPU::DepthCompare::LessEqual;
+    return descriptor;
+}
+
+SkyShader& SkyRenderer::shaderFor(const SkyPipelineKey& key)
 {
     for (auto& entry: pipelines)
         if (entry.key == key)
@@ -26,15 +38,7 @@ SkyShader& SkyRenderer::shaderFor(const PipelineKey& key)
 
     auto shader = makeOwned<SkyShader>();
     shader->setVertices(fullscreenTriangle);
-
-    auto descriptor = GPU::RenderPipelineDescriptor {};
-    descriptor.colorFormat = key.colorFormat;
-    descriptor.sampleCount = key.sampleCount;
-    descriptor.depth = key.depth;
-    descriptor.depthWrite = false;
-    descriptor.depthCompare = key.reversedZ ? GPU::DepthCompare::GreaterEqual
-                                            : GPU::DepthCompare::LessEqual;
-    shader->prepare(descriptor);
+    shader->prepare(key.descriptor());
 
     auto* pointer = shader.get();
     pipelines.add(PipelineEntry {key, std::move(shader)});
@@ -50,7 +54,7 @@ void SkyRenderer::draw(GPU::RenderPass& pass,
     if (!environment.isValid() || !environment.isBaked())
         return;
 
-    auto key = PipelineKey {
+    auto key = SkyPipelineKey {
         options.colorFormat, options.sampleCount, options.depth, options.reversedZ};
     auto& shader = shaderFor(key);
     auto blur = std::clamp(options.blur, 0.f, 1.f);

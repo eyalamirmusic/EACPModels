@@ -1094,6 +1094,97 @@ auto tOverlayReflects = test("TraceDevice/overlayReflectsWhatIsBehindTheViewer")
                   "and nothing where nothing was drawn over");
         });
 
+auto tMaterialsChange = test("TraceDevice/reflectedEmissionFollowsItsMaterial") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    namespace Overlay = TracedOverlayScene;
+
+    auto traced = TracedLighting {};
+    auto materials = Overlay::wallMaterials();
+    check(traced.setScene(Overlay::wallBehindTheViewer(), materials));
+    materials[0].emissive = {0.f, 0.f, 1.f};
+    traced.updateMaterials(materials);
+
+    auto gBuffers = Overlay::GBuffers {};
+    check(Overlay::renderOverlay(traced, gBuffers, Overlay::reflectionsOnly()));
+
+    if (traced.overlayResult() == nullptr)
+        return;
+
+    auto grid = traced.overlayGridSize();
+    auto records = Overlay::recordsOf(*traced.overlayResult(),
+                                      grid.pixels() * tracedLightingRecordCount);
+    auto pixel = grid.height / 2 * grid.width + grid.width / 4;
+    const auto& reflection = records[pixel * tracedLightingRecordCount];
+    check(reflection.z > 0.5f && reflection.x < 0.1f * reflection.z,
+          "the wall turned blue");
+};
+
+auto tComposedNeighbours =
+    test("TraceDevice/aPixelTooRoughToReflectBorrowsFromItsNeighbours") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    constexpr auto side = 8;
+    constexpr auto pixels = side * side;
+
+    // The left half smooth and reflecting, the right half too rough to.
+    auto surfaceRecords = Vector<Vec4> {};
+    auto reflectionRecords = Vector<Vec4> {};
+
+    for (int i = 0; i < pixels; ++i)
+    {
+        auto smooth = i % side < side / 2;
+        surfaceRecords.add(Vec4 {0.f, 0.f, 1.f, 2.f});
+        surfaceRecords.add(Vec4 {0.f, 0.f, -2.f, smooth ? 0.f : 1.f});
+        reflectionRecords.add(smooth ? Vec4 {0.5f, 0.5f, 0.5f, 1.f} : Vec4 {});
+    }
+
+    auto surfaces = storageOf(surfaceRecords);
+    auto reflections = storageOf(reflectionRecords);
+    auto bounced = storageOf(filled(pixels, Vec4 {0.25f, 0.25f, 0.25f, 1.f}));
+    auto traced = storageOf(filled(pixels * tracedLightingRecordCount, Vec4 {}));
+
+    auto kernel = TracedLightingComposeKernel {};
+    kernel.prepare();
+    check(kernel.isValid());
+    kernel.surfaces = surfaces;
+    kernel.reflections = reflections;
+    kernel.shadows = surfaces;
+    kernel.occlusion = surfaces;
+    kernel.bounced = bounced;
+    kernel.traced = traced;
+    kernel.effects = Vec4 {1.f, 0.f, 0.f, 0.6f};
+    kernel.bouncedOn = 1.f;
+
+    // MSVC 14.52 crashes on a constexpr extent in this lambda.
+    auto extent = side;
+    recordAndWait([&](eacp::GPU::ComputePass& pass)
+                  { pass.dispatch(kernel, extent, extent); });
+
+    auto records = readBack<Vec4>(traced, pixels * tracedLightingRecordCount);
+    auto right = 0;
+
+    for (int i = 0; i < pixels; ++i)
+    {
+        auto column = i % side;
+        const auto& reflection = records[i * tracedLightingRecordCount];
+        const auto& visibility = records[i * tracedLightingRecordCount + 1];
+        const auto& light = records[i * tracedLightingRecordCount + 2];
+        auto expected = column <= side / 2 ? 0.5f : 0.f;
+        auto weight = column < side / 2 ? 1.f : 0.f;
+        auto matches = std::abs(reflection.x - expected) < 1e-3f
+                       && std::abs(reflection.w - weight) < 1e-3f
+                       && visibility.w == 1.f && std::abs(light.y - 0.25f) < 1e-3f;
+        right += matches ? 1 : 0;
+    }
+
+    check(right == pixels, "its own weight stays 0, so it is only blended from");
+};
+
 auto tTracedBytes = test("TraceDevice/tracedLightingAllocatesWhatItEstimates") = []
 {
     if (!drawsLargeShaders())
@@ -1141,6 +1232,12 @@ auto tTracedBytes = test("TraceDevice/tracedLightingAllocatesWhatItEstimates") =
     auto balanced = everything;
     balanced.tier = makeRayTracingTier(RayTracingProfile::Balanced);
     allocatesTheEstimate(balanced);
+
+    auto coarser = everything;
+    coarser.globalIllumination = false;
+    coarser.tier.softLightingScale = 0.5f;
+    coarser.tier.overlayScale = 0.5f;
+    allocatesTheEstimate(coarser);
 
     auto mobile = everything;
     mobile.tier = makeRayTracingTier(RayTracingProfile::Mobile);

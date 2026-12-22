@@ -37,6 +37,10 @@ struct LightShaftSettings
 
     int steps = 24;
 
+    // Smooths the march over its neighbours. With few steps their offsets
+    // show as a diagonal hatching that a temporal resolve cannot average away.
+    bool smooth = false;
+
     // The march's size per axis, as a share of the scene's.
     float resolutionScale = 0.5f;
 
@@ -45,6 +49,19 @@ struct LightShaftSettings
 
     // Scales what is added to the scene.
     float intensity = 1.f;
+
+    // The same medium under the water that throws LightShaftLights::caustics,
+    // seen only from inside it: density and anisotropy scale the haze's own,
+    // and contrast, 0 to below 1, is how much of the even light between the
+    // beams is left out, so that dense beams do not veil the view.
+    struct UnderWater
+    {
+        float density = 1.f;
+        float anisotropy = 1.f;
+        float contrast = 0.f;
+    };
+
+    UnderWater underWater;
 };
 
 struct LightShaftSun
@@ -83,6 +100,10 @@ struct LightShaftLights
     std::optional<LightShaftSun> sun;
     Array<LightShaftSpot, maxLightShaftSpots> spots;
     int numSpots = 0;
+
+    // The web of light water throws (WaterCaustics::getField), which breaks
+    // the sun's light under its surface into beams; off by default.
+    CausticField caustics;
 };
 
 class LightShafts final
@@ -119,6 +140,7 @@ private:
     std::optional<GPU::Texture> scattering;
     std::optional<GPU::Texture> result;
     std::optional<GPU::Texture> standInMaps;
+    std::optional<GPU::Buffer> standInCaustics;
     int frameIndex = 0;
     bool hasResult = false;
 };

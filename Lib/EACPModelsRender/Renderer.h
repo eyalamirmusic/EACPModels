@@ -1,7 +1,9 @@
 #pragma once
 
+#include "Culling/InstanceCuller.h"
 #include "Deformation.h"
-#include "DrawCulling.h"
+#include "Environment/AtmosphereBackground.h"
+#include "Environment/AtmosphereLighting.h"
 #include "Environment/EnvironmentLighting.h"
 #include "Environment/SkyRenderer.h"
 #include "GpuModel.h"
@@ -12,24 +14,32 @@
 #include "Shadows/ShadowSettings.h"
 #include "Tonemap.h"
 #include "Transmission/SceneColour.h"
+#include "Water/WaterRenderer.h"
+#include "Water/WaterSurface.h"
 
+#include <EACPModels/Lighting/ShadingTables.h>
 #include <EACPModels/Scene/SceneCamera.h>
 #include <EACPModelsBlocks/Bloom/Bloom.h>
 #include <EACPModelsBlocks/Blur/MotionBlur.h>
+#include <EACPModelsBlocks/Effects/SceneEffect.h>
 #include <EACPModelsBlocks/Exposure/AutoExposure.h>
 #include <EACPModelsBlocks/Focus/DepthOfField.h>
 #include <EACPModelsBlocks/GBuffer/DepthPriming.h>
 #include <EACPModelsBlocks/GBuffer/GBufferTargets.h>
 #include <EACPModelsBlocks/Grading/ColourGrading.h>
 #include <EACPModelsBlocks/Lens/LensSettings.h>
+#include <EACPModelsBlocks/Particles/ParticleSystem.h>
 #include <EACPModelsBlocks/Particles/Particles.h>
 #include <EACPModelsBlocks/Shading/Haze.h>
 #include <EACPModelsBlocks/Shading/RainOnGlass.h>
+#include <EACPModelsBlocks/Shading/Wetness.h>
 #include <EACPModelsBlocks/Temporal/TemporalAntialiasing.h>
 #include <EACPModelsBlocks/Temporal/TemporalUpscaling.h>
+#include <EACPModelsBlocks/Wind/Wind.h>
 #include <EACPModelsBlocks/Trace/TracedLighting.h>
 #include <EACPModelsBlocks/Volumetrics/LightShafts.h>
 #include <EACPModelsBlocks/Water/Water.h>
+#include <EACPModelsBlocks/Water/WaterCaustics.h>
 #include <eacp/GPU/GPU.h>
 #include <eacp/Graphics/Graphics.h>
 
@@ -233,7 +243,7 @@ struct RenderOptions
     // default.
     Blocks::RainOnGlass rainOnGlass;
 
-    // The blocks' rippling water: its waves and rings tilt the normal of the
+    // The blocks' rippling water:its waves and rings tilt the normal of the
     // surfaces drawn with waterMaterials, and it casts caustics from the
     // punctual lights (not rect ones, and only direct light) onto every
     // other surface below its level and inside its rectangle, animated by
@@ -256,8 +266,49 @@ struct RenderOptions
     // leaves them out.
     Vector<Blocks::ParticleField> particles;
 
-    // The scene's clock, which animates the rain, the water, the particles
-    // and the lens's grain; 0 keeps a frame the same every time it is drawn.
+    // A rectangle of water over the scene (WaterSurface), drawn between what
+    // is opaque and the glass by render() alone, not drawScene, for a pool
+    // the model has no surface for; `water` above ripples one it has. It
+    // turns the G-buffer on. Glass under the water is hidden by it. Off by
+    // default.
+    WaterSurface waterSurface;
+
+    // The wind through the materials letSway names, alike in the scene, its
+    // shadows and its motion, animated by timeSeconds. Off by default.
+    Blocks::Wind wind;
+
+    // Simulated particles to draw in the scene (`particles` above are worked
+    // out from the time alone), the caller's: it calls simulate() on
+    // them before render(), which prepares and draws them over the finished
+    // scene, lit by the first directional light, the first few point lights
+    // and the environment. They turn the G-buffer on, whose depth hides them
+    // behind the scene and, from either side, behind the water's surface.
+    // They are drawn after temporal antialiasing or upscaling, at the output
+    // size, so rain leaves no trail, and before depth of field, exposure and
+    // bloom. Not drawn by drawScene. Null for none.
+    Blocks::ParticleSystem* particleSystem = nullptr;
+
+    // Falling water, flames and lightning (Blocks::SceneEffect), the caller's,
+    // drawn in this order where and as particleSystem is, and under it.
+    // Their time is timeSeconds unless effectSeconds is set. Null ones are
+    // skipped.
+    Vector<Blocks::SceneEffect*> effects;
+    std::optional<float> effectSeconds;
+
+    bool drawsOverScene() const
+    {
+        return particleSystem != nullptr || !effects.empty();
+    }
+
+    // Rain on every lit surface but glass (Blocks::Wetness): dark, shining
+    // stone and puddles, dry under wetness.shelter. Ray-traced reflections
+    // show in the puddles. The materials letSway names, being leaves, get half
+    // as wet and hold no puddles. Off by default.
+    Blocks::Wetness wetness;
+
+    // The scene's clock, which animates the rain, the puddles' rings, both
+    // waters, the wind, the particles and the lens's grain; 0 keeps a frame
+    // the same every time it is drawn.
     float timeSeconds = 0.f;
 
     bool anyRayTracing() const
@@ -327,6 +378,9 @@ Graphics::Color displayedBackground(const RenderOptions& options);
 // one it overlaps draws a layer earlier, and each layer after the first sees
 // a fresh copy holding the layers before it, up to maxTransmissionLayers
 // copies. Without overlapping transmissive draws there is one copy.
+//
+// With options.waterSurface on, it is drawn over a copy of its own after the
+// opaque draws and the sky, and before the transmissive and blended ones.
 struct Renderer
 {
     static constexpr auto hdrFormat = GPU::TextureFormat::RGBA16Float;
@@ -341,6 +395,23 @@ struct Renderer
     void setEnvironment(EnvironmentLighting environmentToUse);
     EnvironmentLighting& environment();
     bool hasEnvironment() const;
+
+    // Lights the scene from a live atmosphere in place of environment(), and
+    // draws it as the sky with options.showSky: call it before every render()
+    // the atmosphere changed for. AtmosphereLighting says how the work is
+    // spread; its lights are KeyLight's to put on the model. After a jump in
+    // time setAtmosphereNow() finishes at once, and resetTemporalHistory()
+    // keeps the old light out of the new. options.skyBlur does not apply.
+    void setAtmosphere(const Blocks::Atmosphere& atmosphere);
+    void setAtmosphereNow(const Blocks::Atmosphere& atmosphere);
+    void clearAtmosphere();
+
+    // Sizes and sample counts for setAtmosphere, before its first call: a
+    // phone may want a smaller cube.
+    void setAtmosphereSettings(const AtmosphereLightingSettings& settings);
+
+    // Null without an atmosphere.
+    const AtmosphereLighting* atmosphereLighting() const;
 
     // deformation is this frame's skin palettes, morph weights and node
     // matrices (see ModelDeformation); empty renders the rest pose.
@@ -510,7 +581,13 @@ private:
         Mat4 viewProjection;
         Vector<Mat4> worldMatrices;
         Vector<Vector<Mat4>> palettes;
+        float timeSeconds = 0.f;
+        Blocks::WindMoment wind;
     };
+
+    // What the wind is to a draw of this material, now and the frame before.
+    Blocks::WindValues windFor(const GpuMaterial& material,
+                               const RenderOptions& options) const;
 
     PbrShader& shaderFor(const PipelineKey& key);
     GBufferShader& gBufferShaderFor(const GBufferKey& key);
@@ -522,14 +599,6 @@ private:
     const GPU::Texture& expandedScene(GPU::Frame& frame, const GPU::Texture& target);
     PbrEnvironment pbrEnvironment(const RenderOptions& options) const;
     GPU::BufferRange streamPalette(Span<const Mat4> palette);
-
-    // The batch's instances the camera sees, streamed when some are culled;
-    // the whole batch without a view-projection to cull with.
-    VisibleInstances visibleInstances(const GpuPrimitive& primitive,
-                                      bool skinned,
-                                      const InstanceBatch& batch,
-                                      const Mat4& nodeWorld,
-                                      const std::optional<Mat4>& cullViewProjection);
     Vector<ShadowCaster> shadowCasters(const GpuModel& model,
                                        const ModelDeformation& deformation);
 
@@ -554,7 +623,46 @@ private:
     void rememberFrame(const GpuModel& model,
                        const SceneCamera& camera,
                        const ModelDeformation& deformation,
-                       float aspect);
+                       float aspect,
+                       float timeSeconds);
+
+    WaterFrame waterFrameFor(const SceneCamera& camera,
+                             const RenderOptions& options,
+                             int width,
+                             int height) const;
+
+    std::optional<WaterSun> waterSunOf(const GpuModel& model);
+
+    // The light the water throws this frame, in a compute pass of its own;
+    // none while options.waterSurface is off or has no caustics.
+    void renderCaustics(GPU::Frame& frame,
+                        const GpuModel& model,
+                        const RenderOptions& options);
+
+    // The water over a copy of what target holds so far, in a pass of its own.
+    void drawWater(GPU::Frame& frame,
+                   const GPU::Texture& target,
+                   const GpuModel& model,
+                   const SceneCamera& camera,
+                   const RenderOptions& options);
+
+    // The scene with options.effects and particleSystem over it, in a target
+    // of their own as the scene's may be the temporal history.
+    const GPU::Texture& effectsOver(GPU::Frame& frame,
+                                    const GPU::Texture& scene,
+                                    const GpuModel& model,
+                                    const SceneCamera& camera,
+                                    const RenderOptions& options,
+                                    float aspect);
+
+    // Puts the shelter's heights after the shading tables for this frame's
+    // draws; free while the shelter stays the same.
+    void prepareShelter(const RenderOptions& options);
+
+    // The shading tables with the shelter after them, or the model's own.
+    const GPU::Buffer& shadingTablesFor(const GpuModel& model) const;
+
+    ResolveExpandShader& preparedExpandShader();
 
     Mat4 jitteredProjection(const SceneCamera& camera, float aspect) const;
 
@@ -616,9 +724,12 @@ private:
     std::array<TonemapEntry, 2> tonemapShaders;
     std::optional<EnvironmentLighting> environmentLighting;
     SkyRenderer sky;
+    AtmosphereLightingSettings atmosphereSettings;
+    std::optional<AtmosphereLighting> atmosphereLight;
+    AtmosphereBackground atmosphereBackground;
     OwningPointer<GPU::StreamingBuffers> jointPalettes;
-    OwningPointer<GPU::StreamingBuffers> culledTransforms;
-    GatheredTransforms gatheredTransforms;
+    // What the camera sees, for the G-buffer's draws and the scene's.
+    InstanceCuller culler;
     ShadowRenderer shadowMaps;
     SceneColourPyramid sceneColourPyramid;
     Blocks::Bloom bloomChain;
@@ -658,7 +769,21 @@ private:
     // thin glass, which depth of field reads so it focuses past the glass.
     bool focusSeesPastGlass = false;
     Blocks::Particles particles;
-    // The same for the particles, whatever made the snapshot.
+    // The same for the particles, whatever made the snapshot, but not past a
+    // water surface, which hides them.
     bool particlesSeePastGlass = false;
+
+    WaterRenderer waterRenderer;
+    // Its buffer leads with the shading tables, which PbrShader then reads
+    // from it.
+    Blocks::WaterCaustics waterCaustics {shadingTableRecords()};
+    // Whether this frame's G-buffer holds the water, over a snapshot of what
+    // lies behind it.
+    bool waterDrawnThisFrame = false;
+
+    std::optional<GPU::Texture> particleTexture;
+    // The shelter both buffers of shading tables hold now, 0 for none.
+    std::uint64_t shelterRevision = 0;
+    std::optional<GPU::Buffer> shelteredTables;
 };
 } // namespace EACPModels::Render

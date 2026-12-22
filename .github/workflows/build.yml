@@ -49,24 +49,27 @@ jobs:
             cache-key: linux-clang
             vulkan: true
             cmake-flags: '-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++'
+          # The Windows runners' WARP device loads DXIL, and DXBC takes about
+          # ten times as long to compile, so only the Clang ARM64 lane
+          # compiles both.
           - name: Windows MSVC
             os: windows-latest
             cache-key: windows-msvc-x64
             msvc-arch: x64
-            cmake-flags: ''
+            cmake-flags: '-DEACP_PRECOMPILE_SHADER_BACKENDS=dxil'
           - name: Windows Clang
             os: windows-latest
             cache-key: windows-clang-x64
             msvc-arch: x64
             clang-cl: x64
-            cmake-flags: ''
+            cmake-flags: '-DEACP_PRECOMPILE_SHADER_BACKENDS=dxil'
           # eacp's ARM64 lanes pass -DEACP_BUILD_WEBVIEW=OFF; this project
           # turns the WebView off on every lane already.
           - name: Windows MSVC ARM64
             os: windows-11-arm
             cache-key: windows-msvc-arm64
             msvc-arch: arm64
-            cmake-flags: ''
+            cmake-flags: '-DEACP_PRECOMPILE_SHADER_BACKENDS=dxil'
           - name: Windows Clang ARM64
             os: windows-11-arm
             cache-key: windows-clang-arm64

@@ -117,6 +117,32 @@ inline eacp::Vector<PbrFeatures> conservatoryVariants()
     return variants;
 }
 
+inline PbrFeatures withWeather(PbrFeatures features)
+{
+    features.weather = true;
+    return features;
+}
+
+// The Sunken Temple's draws: its stone, its glyphs and its leaves, one by one
+// and instanced, all under its wind, its rain and its water's light.
+inline eacp::Vector<PbrFeatures> templeVariants()
+{
+    auto stone = vaultTextured({});
+    auto glyphs = vaultTextured({.emissiveTexture = true});
+    auto leaves = withoutParallax(
+        vaultTextured({.specularExtension = true, .diffuseTransmission = true}));
+    auto variants = eacp::Vector<PbrFeatures> {};
+
+    for (const auto& drawn:
+         {stone, withoutParallax(stone), glyphs, withoutParallax(glyphs), leaves})
+    {
+        variants.add(withWeather(drawn));
+        variants.add(withWeather(withInstances(drawn)));
+    }
+
+    return variants;
+}
+
 inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
 {
     auto variants = eacp::Vector<PbrFeatures> {
@@ -227,6 +253,22 @@ inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
          .transmission = true,
          .volume = true,
          .tracedLighting = true},
+
+        {.specularEnvironment = true, .weather = true},
+        {.specularEnvironment = true, .shadows = true, .weather = true},
+        {.specularEnvironment = true,
+         .shadows = true,
+         .instances = true,
+         .weather = true},
+        {.specularEnvironment = true, .tracedLighting = true, .weather = true},
+        {.specularEnvironment = true,
+         .shadows = true,
+         .tracedLighting = true,
+         .weather = true},
+        {.emissiveTexture = true,
+         .specularEnvironment = true,
+         .tracedLighting = true,
+         .weather = true},
     };
 
     // The Vault draws each both ways: ray traced, as it starts, and without
@@ -243,9 +285,16 @@ inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
         variants.add(withTracedLighting(conservatory));
     }
 
+    for (const auto& temple: templeVariants())
+    {
+        variants.add(temple);
+        variants.add(withTracedLighting(temple));
+    }
+
     return variants;
 }
 
+// The solid caster, then the Conservatory's and the temple's leaves.
 inline eacp::Vector<ShadowCasterFeatures> precompiledShadowCasterVariants()
 {
     return {{.instances = true},

@@ -1,13 +1,32 @@
 #include "DrawCulling.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace EACPModels::Render
 {
-Blocks::Frustum localFrustum(const Mat4& viewProjection, const Mat4& worldMatrix)
+Blocks::Frustum localFrustum(const Mat4& viewProjection,
+                             const Mat4& worldMatrix,
+                             Blocks::FrustumPlanes planes)
 {
-    return Blocks::Frustum::fromViewProjection(
-        viewProjection * worldMatrix, Blocks::FrustumPlanes::SidesNearAndFar);
+    return Blocks::Frustum::fromViewProjection(viewProjection * worldMatrix, planes);
+}
+
+float localReachOf(const Mat4& worldMatrix, float worldReach)
+{
+    if (worldReach <= 0.f)
+        return 0.f;
+
+    auto toLocal = worldMatrix.inverted();
+    auto squares = 0.f;
+
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        auto column = toLocal.column(axis);
+        squares += column.x * column.x + column.y * column.y + column.z * column.z;
+    }
+
+    return worldReach * std::sqrt(squares);
 }
 
 bool staysInsideBounds(const GpuPrimitive& primitive, bool skinned)
@@ -17,10 +36,17 @@ bool staysInsideBounds(const GpuPrimitive& primitive, bool skinned)
 
 bool isDrawInView(const Blocks::Frustum& frustum,
                   const GpuPrimitive& primitive,
-                  bool skinned)
+                  bool skinned,
+                  float reach)
 {
-    return !staysInsideBounds(primitive, skinned)
-           || frustum.containsBox(primitive.bounds);
+    if (!staysInsideBounds(primitive, skinned))
+        return true;
+
+    auto margin = Vec3 {reach, reach, reach};
+    auto bounds = primitive.bounds;
+    bounds.minimum = bounds.minimum - margin;
+    bounds.maximum = bounds.maximum + margin;
+    return frustum.containsBox(bounds);
 }
 
 bool isVanished(const GpuPrimitive& primitive,
@@ -51,16 +77,23 @@ void gatherInstancesInView(const Blocks::Frustum& frustum,
                            const GpuPrimitive& primitive,
                            bool skinned,
                            const InstanceBatch& batch,
-                           GatheredTransforms& gathered)
+                           GatheredTransforms& gathered,
+                           float reach)
 {
+    gathered.clear();
+    auto culls = staysInsideBounds(primitive, skinned);
     auto sphere = Blocks::boundingSphereOf(primitive.bounds);
-    const auto* cullWith =
-        staysInsideBounds(primitive, skinned) ? &frustum : nullptr;
+    const auto& placed = batch.placements.instancesOf(0);
 
-    Blocks::gatherVisibleInstances(batch.placements,
-                                   Span<const Blocks::BoundingSphere>(&sphere, 1),
-                                   cullWith,
-                                   Blocks::InstanceData::TransformsOnly,
-                                   gathered);
+    for (int i = 0; i < placed.transforms.size(); ++i)
+    {
+        auto centre = transformPoint(batch.matrices[i], sphere.centre);
+        auto radius = sphere.radius * placed.boundingScales[i] + reach;
+
+        if (culls && !frustum.containsSphere(centre, radius))
+            ++gathered.numCulled;
+        else
+            gathered.transforms.add(placed.transforms[i]);
+    }
 }
 } // namespace EACPModels::Render

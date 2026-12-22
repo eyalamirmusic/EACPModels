@@ -21,7 +21,8 @@ inline constexpr auto gBufferSurfaceTarget = 0;
 // Target 1: the motion in uv in xy (getMotionInUv: this frame's position
 // minus last frame's, x right and y down), the view depth (the clip w, which
 // for a perspective projection is the distance along the view axis) in z,
-// and 1 in w where something was drawn.
+// and 1 in w where something was drawn, up to 2 where the temporal resolve
+// should lean less on its history (withResponsiveness).
 inline constexpr auto gBufferMotionTarget = 1;
 
 // What the motion target is cleared to: no motion, and a depth past anything
@@ -56,6 +57,16 @@ inline GBufferTexels makeGBufferTexels(const GPU::Float3& worldNormal,
     auto unit = normalize(worldNormal);
     return {float4(unit, roughness),
             float4(motionInUv(currentClip, previousClip), currentClip.w(), 1.f)};
+}
+
+// The motion texel of a surface whose look changes apart from its own motion,
+// as moving water's does: 0 trusts the history as any surface, 1 as little as
+// TemporalResolveProgram goes. Otherwise the texel reads as drawn all the same.
+inline GPU::Float4 withResponsiveness(const GPU::Float4& motion,
+                                      const GPU::Float& responsiveness)
+{
+    using namespace eacp::GPU;
+    return float4(motion.xyz(), 1.f + clamp(responsiveness, 0.f, 1.f));
 }
 
 template <typename Program>

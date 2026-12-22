@@ -183,6 +183,7 @@ if (TARGET eacp-models-render)
     nano_add_executable(EACPModelsRenderTests
             SOURCES
                 AnimatedRenderTests.cpp
+                CullingRenderTests.cpp
                 EnvironmentRenderTests.cpp
                 GoldenImages.cpp
                 GoldenRenderTests.cpp
@@ -192,6 +193,7 @@ if (TARGET eacp-models-render)
                 KhronosMaterialRenderTests.cpp
                 LensRenderTests.cpp
                 LibraryRenderHelpers.cpp
+                LiveSkyRenderTests.cpp
                 MaterialExtensionRenderTests.cpp
                 ParticleRenderTests.cpp
                 PbrRenderTests.cpp
@@ -207,6 +209,9 @@ if (TARGET eacp-models-render)
                 TracedRenderTests.cpp
                 TransmissionRenderTests.cpp
                 WaterRenderTests.cpp
+                WaterSurfaceRenderTests.cpp
+                WeatherRenderTests.cpp
+                WindRenderTests.cpp
             TARGETS eacp-models-render eacp-test-support)
 
     if (EACP_MODELS_FETCH_SAMPLE_ASSETS)
@@ -239,12 +244,21 @@ endif ()
 if (TARGET eacp-models-blocks)
     nano_add_executable(EACPModelsBlocksTests
             SOURCES
+                AtmosphereRenderTests.cpp
+                AtmosphereTests.cpp
                 BlocksTests.cpp
                 BlocksRenderTests.cpp
                 BlocksTextureTests.cpp
+                CausticTests.cpp
+                EffectTests.cpp
+                ParticleSystemRenderTests.cpp
+                ParticleTests.cpp
+                RippleRenderTests.cpp
                 ScaledTargetTests.cpp
+                ShelterTests.cpp
                 TemporalTests.cpp
                 TraceTests.cpp
+                WaterTests.cpp
                 "${PROJECT_SOURCE_DIR}/Apps/BlocksScene/BlocksSceneView.cpp"
                 "${PROJECT_SOURCE_DIR}/Apps/BlocksScene/SceneSurfaceProgram.cpp"
             TARGETS eacp-models-blocks)

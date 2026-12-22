@@ -90,6 +90,60 @@ void cullInstances(const ShadowViewVolume& volume,
         drawn.transforms.clear();
 }
 
+// The wind moves a caster in world units whatever its scale, so it is tested
+// where it stands rather than in its own space.
+void cullSwaying(const ShadowViewVolume& volume,
+                 const Blocks::BoundingSphere& sphere,
+                 float longestShift,
+                 ShadowView::Caster& drawn)
+{
+    auto frustum = Blocks::Frustum::fromViewProjection(
+        volume.viewProjection, Blocks::FrustumPlanes::SidesNearAndFar);
+    auto isInView = [&](const Blocks::BoundingSphere& placed)
+    {
+        return placed.radius >= volume.smallestRadius
+               && frustum.containsSphere(placed.centre,
+                                         placed.radius + longestShift);
+    };
+
+    if (drawn.instances == nullptr)
+    {
+        if (!isInView(Blocks::transformedSphere(sphere, drawn.worldMatrix)))
+        {
+            drawn.count = 0;
+            drawn.culled = 1;
+        }
+
+        return;
+    }
+
+    const auto& placements = drawn.instances->placements.instancesOf(0);
+
+    for (const auto& transform: placements.transforms)
+    {
+        auto inNode = Blocks::transformedSphere(sphere, transform.modelMatrix());
+
+        if (isInView(Blocks::transformedSphere(inNode, drawn.worldMatrix)))
+            drawn.transforms.add(transform);
+    }
+
+    drawn.culled = drawn.count - drawn.transforms.size();
+    drawn.count = drawn.transforms.size();
+
+    if (drawn.culled == 0)
+        drawn.transforms.clear();
+}
+
+// Whether two winds move a caster to the same place in a shadow map, which
+// has no use for the last frame's moment.
+bool sameWind(const Blocks::WindValues& a, const Blocks::WindValues& b)
+{
+    auto still = a.moments.x == 0.f && b.moments.x == 0.f;
+    return still
+           || (a.air == b.air && a.moments.x == b.moments.x
+               && a.moments.y == b.moments.y);
+}
+
 void cullInto(const ShadowViewVolume& volume,
               bool deformed,
               ShadowView::Caster& drawn)
@@ -108,8 +162,13 @@ void cullInto(const ShadowViewVolume& volume,
     if (!volume.cullCasters || !staysInsideBounds(primitive, deformed))
         return;
 
-    auto frustum = localFrustum(volume.viewProjection, drawn.worldMatrix);
     auto sphere = Blocks::boundingSphereOf(primitive.bounds);
+    auto longestShift = Blocks::longestWindShift(drawn.wind);
+
+    if (longestShift > 0.f)
+        return cullSwaying(volume, sphere, longestShift, drawn);
+
+    auto frustum = localFrustum(volume.viewProjection, drawn.worldMatrix);
     auto scale = Blocks::largestAxisScale(drawn.worldMatrix);
 
     if (drawn.instances != nullptr)
@@ -122,6 +181,14 @@ void cullInto(const ShadowViewVolume& volume,
 bool ShadowView::isFor(const ShadowViewVolume& volume) const
 {
     return drawnVolume == volume;
+}
+
+bool ShadowView::isForMapOf(const ShadowViewVolume& volume) const
+{
+    return drawnVolume.has_value()
+           && drawnVolume->mapGeneration == volume.mapGeneration
+           && drawnVolume->modelUpload == volume.modelUpload
+           && drawnVolume->cullCasters == volume.cullCasters;
 }
 
 bool ShadowView::update(const ShadowViewVolume& volume,
@@ -145,7 +212,8 @@ bool ShadowView::update(const ShadowViewVolume& volume,
         auto same = !testsAll && !deformed && kept.primitive == caster.primitive
                     && kept.instances == caster.instances
                     && kept.worldMatrix == caster.worldMatrix
-                    && sameCutout(kept.cutout, cutout);
+                    && sameCutout(kept.cutout, cutout)
+                    && sameWind(kept.wind, caster.wind);
 
         if (same)
             continue;
@@ -155,6 +223,7 @@ bool ShadowView::update(const ShadowViewVolume& volume,
         kept.instances = caster.instances;
         kept.worldMatrix = caster.worldMatrix;
         kept.cutout = cutout;
+        kept.wind = caster.wind;
         cullInto(volume, deformed, kept);
         changed = changed || wasDrawn || kept.count > 0;
     }

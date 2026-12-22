@@ -696,6 +696,29 @@ bool GpuModel::isValid() const
            && defaultSampler.isValid();
 }
 
+void setEmissiveFactor(GpuModel& model,
+                       int materialIndex,
+                       const Vec3& factor,
+                       float reflectedScale)
+{
+    if (materialIndex < 0 || materialIndex >= model.materials.size())
+        return;
+
+    model.materials[materialIndex].emissiveFactor = factor;
+
+    auto& traced = model.traceGeometry;
+
+    if (materialIndex >= traced.emissiveAverages.size())
+        return;
+
+    auto reflected =
+        factor * traced.emissiveAverages[materialIndex] * reflectedScale;
+
+    for (int i = 0; i < traced.sourceMaterials.size(); ++i)
+        if (traced.sourceMaterials[i] == materialIndex)
+            traced.materials[i].emissive = reflected;
+}
+
 bool hasTexture(const GpuModel& model, const GpuTextureSlot& slot)
 {
     return slot.texture >= 0 && slot.texture < model.textures.size()

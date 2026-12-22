@@ -42,6 +42,11 @@ struct RayTracingTier
     // The denoiser's a-trous passes.
     int denoiserIterations = 3;
 
+    // Drops a pass for each halving of softLightingScale and overlayScale on
+    // the grids they shrink: each pass doubles the filter's reach, so the
+    // coarser grid blurs about as much of the picture for less.
+    bool fewerPassesOnCoarserGrids = false;
+
     // Whether ambient occlusion is traced at all: off, a request for it is
     // ignored and its buffers are not made.
     bool occlusion = true;

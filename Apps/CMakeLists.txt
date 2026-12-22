@@ -13,7 +13,7 @@ set(apps BlocksScene)
 # leave out.
 if (TARGET eacp-models-render)
     list(APPEND apps AnimatedCharacter ClockworkWorkshop Conservatory LitScene
-            MaterialShowcase RallyCockpit Vault Viewer)
+            MaterialShowcase RallyCockpit SunkenTemple Vault Viewer)
 endif ()
 
 set(EACP_MODELS_TOUCH_HINT "On a touch screen, drag two fingers up or down to move forward and back, and pinch to zoom.")
