@@ -171,6 +171,8 @@ void LightShaftMarchProgram::define()
                   * spotShadow.get());
     };
 
+    auto waterPhase =
+        henyeyGreenstein(dot(sunTravel, -rayDirection), underWater.y());
     auto scattered = var(float3(constant(0.f), 0.f, 0.f));
     auto transmittance = var(constant(1.f));
     auto step = var(constant(0.f));
@@ -186,7 +188,23 @@ void LightShaftMarchProgram::define()
         auto fromSun =
             sunRadiance.xyz() * (sunRadiance.w() * sunPhase * sunShadow.get());
 
+        // Under water the sun comes in beams, dimmed by the way down and by
+        // the way on to the eye.
         auto lit = var(fromSun);
+        auto breakIntoBeams = [&]
+        {
+            const auto& water = caustics.water;
+            auto toEye = exp(-water.medium.xyz() * (length(through) * t));
+            auto leftOut = underWater.z();
+            auto light = max(water.lightBelow(caustics.map, world) - leftOut, 0.f)
+                         / (1.f - leftOut);
+            auto beams =
+                sunRadiance.xyz()
+                * (sunRadiance.w() * waterPhase * sunShadow.get() * underWater.x())
+                * water.transmittance(world) * toEye * light;
+            lit = mix(fromSun, beams, water.presence());
+        };
+        ifThen(caustics.water.isUnder(world), breakIntoBeams);
 
         for (const auto& spot: spots)
             ifThen(spot.radiance.w() > 0.5f,
@@ -218,7 +236,26 @@ void LightShaftCompositeProgram::define()
 
     auto uv = fragmentCoordinate().xy() * texelSize.xy();
     auto scene = sampleLevel(sceneImage, uv, 0.f);
-    auto scattering = sampleLevel(scatteringImage, uv, 0.f).xyz();
-    setFragment(float4(scene.xyz() + scattering * strength.x(), scene.w()));
+    auto scattering = var(sampleLevel(scatteringImage, uv, 0.f).xyz());
+
+    // Nine neighbours of the interleaved noise stand evenly along the march
+    // between them: their mean has none of its pattern left.
+    ifThen(strength.w() > 0.5f,
+           [&]
+           {
+               auto sum = float3(constant(0.f), 0.f, 0.f);
+
+               for (auto y: {-1.f, 0.f, 1.f})
+                   for (auto x: {-1.f, 0.f, 1.f})
+                   {
+                       auto aside = float2(strength.y() * x, strength.z() * y);
+                       sum =
+                           sum + sampleLevel(scatteringImage, uv + aside, 0.f).xyz();
+                   }
+
+               scattering = sum * (1.f / 9.f);
+           });
+
+    setFragment(float4(scene.xyz() + scattering.get() * strength.x(), scene.w()));
 }
 } // namespace EACPModels::Blocks

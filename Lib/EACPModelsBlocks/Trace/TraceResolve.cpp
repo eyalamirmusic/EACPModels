@@ -31,11 +31,12 @@ void VisibilityResolveKernel::define()
     auto second = meanOfLane(1);
     auto third = meanOfLane(2);
     auto single = lastLane == 0u;
+    auto lit = restIsLit > 0u;
     write(signal,
           pixel,
           float4(first,
-                 select(single, first, second),
-                 select(single, first, third),
+                 select(lit && lastLane < 1u, 1.f, select(single, first, second)),
+                 select(lit && lastLane < 2u, 1.f, select(single, first, third)),
                  1.f));
 }
 
@@ -56,7 +57,32 @@ void RadianceResolveKernel::define()
     loop(sample.get() < count, add);
 
     auto total = sum.get();
-    write(signal, pixel, float4(total.xyz() / max(total.w(), 1e-6f), 1.f));
+    write(signal,
+          pixel,
+          float4(total.xyz() / max(total.w(), 1e-6f), min(total.w(), 1.f)));
+}
+
+// The mean of the reflections traced around this pixel, for one too rough for
+// its own: a reader blending the two then darkens neither.
+Float3 TracedLightingComposeKernel::nearbyReflection()
+{
+    auto p = threadPosition();
+    auto last = float2(toFloat(gridWidth()), toFloat(gridHeight())) - 1.f;
+    auto sum = float4(constant(0.f), 0.f, 0.f, 0.f);
+
+    for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx)
+        {
+            if (dx == 0 && dy == 0)
+                continue;
+
+            auto x = clamp(toFloat(p.x) + static_cast<float>(dx), 0.f, last.x());
+            auto y = clamp(toFloat(p.y) + static_cast<float>(dy), 0.f, last.y());
+            auto near = reflections.read4(toUInt(y) * gridWidth() + toUInt(x));
+            sum = sum + float4(near.xyz(), 1.f) * select(near.w() > 0.f, 1.f, 0.f);
+        }
+
+    return sum.xyz() / max(sum.w(), 1.f);
 }
 
 void TraceUpsampleKernel::define()
@@ -128,10 +154,12 @@ void TracedLightingComposeKernel::define()
     auto cutoff = max(effects.w(), 1e-3f);
     auto fade = 1.f - smoothstep(cutoff * 0.75f, cutoff, roughness);
     auto reflectionOn = effects.x() > 0.5f && present;
-    auto reflected = reflections.read4(pixel);
+    auto reflected = var(reflections.read4(pixel).xyz());
+    ifThen(reflectionOn && roughness > cutoff,
+           [&] { reflected = nearbyReflection(); });
     auto weight = select(reflectionOn, fade, 0.f);
     auto reflection = select(reflectionOn,
-                             float4(reflected.xyz(), weight),
+                             float4(reflected.get(), weight),
                              float4(weight, 0.f, 0.f, 0.f));
 
     auto shadowed = shadows.read4(pixel).xyz();

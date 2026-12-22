@@ -1,13 +1,11 @@
 #include "EnvironmentLighting.h"
-#include "IblShaders.h"
+#include "IblPasses.h"
 
-#include <EACPModels/Lighting/Directions.h>
 #include <EACPModels/Lighting/NeutralEnvironment.h>
 
 #include <algorithm>
 #include <cmath>
 #include <optional>
-#include <span>
 
 namespace EACPModels::Render
 {
@@ -37,56 +35,6 @@ Vector<std::uint16_t> halfRgba(const HdrImage& image)
     return pixels;
 }
 
-GPU::TextureDescriptor cubeTarget(int size, int levels)
-{
-    auto descriptor = GPU::TextureDescriptor {};
-    descriptor.width = size;
-    descriptor.height = size;
-    descriptor.format = GPU::TextureFormat::RGBA16Float;
-    descriptor.kind = GPU::TextureType::Cube;
-    descriptor.renderTarget = true;
-    descriptor.mipLevels = levels;
-    return descriptor;
-}
-
-GPU::SamplerDescriptor linearClamped(GPU::SamplerMipFilter mipFilter)
-{
-    auto descriptor = GPU::SamplerDescriptor {};
-    descriptor.minFilter = GPU::SamplerFilter::Linear;
-    descriptor.magFilter = GPU::SamplerFilter::Linear;
-    descriptor.mipFilter = mipFilter;
-    return descriptor;
-}
-
-template <typename Shader>
-void setFace(Shader& shader, int face)
-{
-    auto basis = cubeFaceBasis(face);
-    shader.faceForward = basis.forward;
-    shader.faceRight = basis.right;
-    shader.faceDown = basis.down;
-}
-
-template <typename Shader>
-OwningPointer<Shader> preparedFor(GPU::TextureFormat format)
-{
-    auto shader = makeOwned<Shader>();
-    shader->setVertices(fullscreenTriangle);
-
-    auto descriptor = GPU::RenderPipelineDescriptor {};
-    descriptor.colorFormat = GPU::pixelFormatFor(format);
-    shader->prepare(descriptor);
-    return shader;
-}
-
-GPU::RenderPass
-    beginFacePass(GPU::Frame& frame, const GPU::Texture& cube, int level, int face)
-{
-    auto target = GPU::ColorTarget {&cube};
-    target.level = level;
-    target.slice = face;
-    return frame.beginMultiTargetPass(std::span {&target, 1});
-}
 } // namespace
 
 struct EnvironmentLighting::State
@@ -156,7 +104,7 @@ struct EnvironmentLighting::State
             settings.useGpuMipGeneration
             && device.supportsMipGeneration(GPU::TextureFormat::RGBA16Float);
         auto environmentTarget =
-            cubeTarget(cubeSize, GPU::mipLevelCount(cubeSize, cubeSize));
+            IblPasses::cubeTarget(cubeSize, GPU::mipLevelCount(cubeSize, cubeSize));
         environment.emplace(device.makeTexture(environmentTarget, nullptr));
 
         if (!generatesEnvironmentMips && environment->mipLevels() > 1)
@@ -166,27 +114,25 @@ struct EnvironmentLighting::State
             std::clamp(settings.specularLevels,
                        1,
                        GPU::mipLevelCount(specularSize, specularSize));
-        specular.emplace(
-            device.makeTexture(cubeTarget(specularSize, specularLevels), nullptr));
+        specular.emplace(device.makeTexture(
+            IblPasses::cubeTarget(specularSize, specularLevels), nullptr));
 
-        auto table = GPU::TextureDescriptor {};
-        table.width = lutSize;
-        table.height = lutSize;
-        table.format = GPU::TextureFormat::RG16Float;
-        table.renderTarget = true;
-        lut.emplace(device.makeTexture(table, nullptr));
+        lut.emplace(
+            device.makeTexture(IblPasses::brdfTableTarget(lutSize), nullptr));
 
-        auto wrapAround = linearClamped(GPU::SamplerMipFilter::Linear);
+        auto wrapAround = IblPasses::linearClamped(GPU::SamplerMipFilter::Linear);
         wrapAround.addressU = GPU::SamplerAddressMode::Repeat;
         equirectSampler = device.makeSampler(wrapAround);
-        cubeSampler =
-            device.makeSampler(linearClamped(GPU::SamplerMipFilter::Linear));
-        lutSampler = device.makeSampler(linearClamped(GPU::SamplerMipFilter::None));
+        cubeSampler = device.makeSampler(
+            IblPasses::linearClamped(GPU::SamplerMipFilter::Linear));
+        lutSampler = device.makeSampler(
+            IblPasses::linearClamped(GPU::SamplerMipFilter::None));
     }
 
     void convertToCube(GPU::Frame& frame)
     {
-        cubeShader = preparedFor<EquirectToCubeShader>(environment->format());
+        cubeShader =
+            IblPasses::preparedFor<EquirectToCubeShader>(environment->format());
         auto& shader = *cubeShader;
         shader.equirect = *equirect;
         shader.equirectSampler = equirectSampler;
@@ -213,8 +159,8 @@ struct EnvironmentLighting::State
     {
         for (int face = 0; face < cubeFaceCount; ++face)
         {
-            setFace(shader, face);
-            auto pass = beginFacePass(frame, cube, level, face);
+            IblPasses::setFace(shader, face);
+            auto pass = IblPasses::beginFacePass(frame, cube, level, face);
             pass.draw(shader);
         }
     }
@@ -227,7 +173,8 @@ struct EnvironmentLighting::State
     {
         auto prepared = [&](const GPU::Texture& source)
         {
-            auto shader = preparedFor<CubeDownsampleShader>(environment->format());
+            auto shader =
+                IblPasses::preparedFor<CubeDownsampleShader>(environment->format());
             shader->source = source;
             shader->sourceSampler = cubeSampler;
             return shader;
@@ -254,46 +201,25 @@ struct EnvironmentLighting::State
 
     void prefilterSpecular(GPU::Frame& frame)
     {
-        prefilterShader = preparedFor<PrefilterShader>(specular->format());
-        auto& shader = *prefilterShader;
-        shader.environment = *environment;
-        shader.environmentSampler = cubeSampler;
-        shader.sourceFaceSize = static_cast<float>(environment->width());
-        shader.sourceMaxLevel = static_cast<float>(environment->mipLevels() - 1);
+        prefilterShader =
+            IblPasses::preparedFor<PrefilterShader>(specular->format());
+        IblPasses::setPrefilterSource(*prefilterShader, *environment, cubeSampler);
 
-        auto levels = specular->mipLevels();
-
-        for (int level = 0; level < levels; ++level)
-        {
-            auto roughness =
-                levels > 1 ? static_cast<float>(level) / (levels - 1) : 0.f;
-            auto samples =
-                level == 0 ? 1 : std::max(settings.specularSampleCount, 1);
-
-            shader.faceSize =
-                static_cast<float>(GPU::mipExtent(specular->width(), level));
-            shader.roughness = roughness;
-            shader.sampleCount = static_cast<std::uint32_t>(samples);
-
+        for (int level = 0; level < specular->mipLevels(); ++level)
             for (int face = 0; face < cubeFaceCount; ++face)
-            {
-                setFace(shader, face);
-                auto pass = beginFacePass(frame, *specular, level, face);
-                pass.draw(shader);
-            }
-        }
+                IblPasses::drawPrefilteredFace(frame,
+                                               *prefilterShader,
+                                               *specular,
+                                               level,
+                                               face,
+                                               settings.specularSampleCount);
     }
 
     void integrateBrdf(GPU::Frame& frame)
     {
-        lutShader = preparedFor<BrdfLutShader>(lut->format());
-        auto& shader = *lutShader;
-        shader.lutSize = static_cast<float>(lut->width());
-        shader.sampleCount =
-            static_cast<std::uint32_t>(std::max(settings.brdfLutSampleCount, 1));
-
-        auto pass = frame.beginPass(*lut);
-        pass.draw(shader);
+        lutShader = IblPasses::preparedFor<BrdfLutShader>(lut->format());
+        IblPasses::drawBrdfTable(
+            frame, *lutShader, *lut, settings.brdfLutSampleCount);
     }
 };
 

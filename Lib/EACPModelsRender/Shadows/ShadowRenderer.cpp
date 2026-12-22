@@ -29,6 +29,13 @@ int farCascadeInterval(const ShadowSettings& settings)
     return settings.reuseMaps ? std::max(settings.farCascadeInterval, 1) : 1;
 }
 
+// Whether a light turned by no more than half a degree.
+bool isSameHeading(const Vec3& before, const Vec3& now)
+{
+    constexpr auto sameHeading = 0.99996f;
+    return dot(normalize(before), normalize(now)) >= sameHeading;
+}
+
 ShadowViewVolume localVolume(const Mat4& viewProjection,
                              int mapGeneration,
                              const GpuModel& model,
@@ -309,6 +316,7 @@ void ShadowRenderer::drawCasters(GPU::RenderPass& pass,
         auto& shader = casterFor(key);
         shader.modelMatrix = caster.worldMatrix;
         shader.lightViewProjection = viewProjection;
+        shader.wind.set(caster.wind);
 
         const auto& slot = material.baseColour;
         auto parameters = Array<float, 16> {};
@@ -409,7 +417,8 @@ bool ShadowRenderer::holdsCascade(int index,
         return false;
 
     const auto& held = heldCascades[index];
-    return heldSunDirection == sun.direction && cascadeCovers(held, fitted.slice)
+    return isSameHeading(heldSunDirection, sun.direction)
+           && cascadeCovers(held, fitted.slice)
            && cascadeViews[index].isFor(cascadeVolume(held, model, settings));
 }
 
@@ -515,6 +524,23 @@ void ShadowRenderer::drawSpots(GPU::Frame& frame,
     }
 }
 
+int ShadowRenderer::pointFacesDue(const PunctualLight& point,
+                                  const ShadowDepthRange& range,
+                                  const ShadowSettings& settings) const
+{
+    // A flame's light shakes by a few centimetres.
+    constexpr auto farthestShake = 0.1f;
+
+    auto stands = heldPoint.has_value()
+                  && heldPoint->range.nearPlane == range.nearPlane
+                  && heldPoint->range.farPlane == range.farPlane
+                  && length(heldPoint->position - point.position) < farthestShake;
+
+    return stands && settings.reuseMaps
+               ? std::clamp(settings.pointFacesPerFrame, 1, cubeFaceCount)
+               : cubeFaceCount;
+}
+
 void ShadowRenderer::drawPoint(GPU::Frame& frame,
                                const PunctualLight& point,
                                const GpuModel& model,
@@ -534,17 +560,33 @@ void ShadowRenderer::drawPoint(GPU::Frame& frame,
     auto range = localShadowRange(point, paddedBounds(model.bounds));
     pointMap.fitAround(point.position, range);
 
-    for (int face = 0; face < cubeFaceCount; ++face)
+    auto facesDue = pointFacesDue(point, range, settings);
+
+    for (int turn = 0; turn < cubeFaceCount; ++turn)
+    {
+        auto face = (nextPointFace + turn) % cubeFaceCount;
+        auto volume = localVolume(pointMap.getFaceViewProjection(face),
+                                  pointMap.getGeneration(),
+                                  model,
+                                  settings);
+
+        if (turn >= facesDue && pointViews[face].isForMapOf(volume))
+        {
+            ++frameDrawn.counts.mapsReused;
+            continue;
+        }
+
         drawMap(
             pointViews[face],
-            localVolume(pointMap.getFaceViewProjection(face),
-                        pointMap.getGeneration(),
-                        model,
-                        settings),
+            volume,
             [&] { return pointMap.beginCasterPass(frame, face, shadowPassLabel); },
             model,
             casters,
             settings);
+    }
+
+    nextPointFace = (nextPointFace + facesDue) % cubeFaceCount;
+    heldPoint = HeldPoint {point.position, range};
 
     frameDrawn.pointRange = range;
 }
@@ -565,10 +607,20 @@ void ShadowRenderer::render(GPU::Frame& frame,
         forgetMaps();
 
     if (!settings.enabled || !model.isValid())
-        return;
+        return forgetMaps();
 
     frameDrawn.slots = assignShadowSlots(model.lights);
     auto& slots = frameDrawn.slots;
+
+    const auto* sun = lightWithSlot(model.lights, slots, ShadowKind::Directional, 0);
+    const auto* point = lightWithSlot(model.lights, slots, ShadowKind::Point, 0);
+
+    // A light that went out leaves maps that age until it is back.
+    if (sun == nullptr)
+        heldCascades.clear();
+
+    if (point == nullptr)
+        heldPoint.reset();
 
     auto anyCaster = std::any_of(slots.begin(),
                                  slots.end(),
@@ -589,8 +641,7 @@ void ShadowRenderer::render(GPU::Frame& frame,
 
     auto casters = Span<const ShadowCaster>(kept.data(), kept.size());
 
-    if (const auto* sun =
-            lightWithSlot(model.lights, slots, ShadowKind::Directional, 0))
+    if (sun != nullptr)
         drawCascades(frame, *sun, model, casters, camera, aspectRatio, settings);
 
     auto spotCount = static_cast<int>(std::count_if(
@@ -601,7 +652,7 @@ void ShadowRenderer::render(GPU::Frame& frame,
     if (spotCount > 0)
         drawSpots(frame, spotCount, model, casters, settings);
 
-    if (const auto* point = lightWithSlot(model.lights, slots, ShadowKind::Point, 0))
+    if (point != nullptr)
         drawPoint(frame, *point, model, casters, settings);
 
     if (frameDrawn.hasMaps())

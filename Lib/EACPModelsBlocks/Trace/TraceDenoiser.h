@@ -9,7 +9,9 @@
 // both steered by a guide of each pixel's normal and depth, and the result
 // written to an RGBA16Float texture a composite samples.
 //
-// The signal is one float4 per pixel, pixel (x, y) at y * width + x. The guide
+// The signal is one float4 per pixel, pixel (x, y) at y * width + x, its w 0
+// where nothing was sampled: such a pixel is left as it is and costs next to
+// nothing, but its neighbours still blend it in. The guide
 // is one float4 (normal, depth) per pixel, every guideStride records: 2 reads
 // the closest hits of the primary rays (a TraceHit's first record) directly.
 // A depth below zero is a pixel with nothing in it, which no neighbour is
@@ -41,6 +43,9 @@ struct TraceDenoiserSettings
     // the history would keep for many frames and the luminance stop as a
     // speck.
     bool suppressFireflies = true;
+    // Passes over a pixel whose signal is the same all around it. Worth its
+    // test for visibility, which mostly is, and not for radiance.
+    bool leavesFlat = false;
 };
 
 // Last frame's history and guide in, this frame's out: two buffers each,
@@ -94,8 +99,9 @@ struct AtrousKernel final : GPU::ComputeProgram
     // x: normal power, y: depth sigma, z: luminance sigma, w: 1 to dim
     // fireflies to their brightest neighbour first.
     GPU::Uniform<GPU::Float4> stops;
+    GPU::Uniform<GPU::Float> leavesFlat;
 
-    EACP_SHADER(source, guide, target, guideStride, step, stops)
+    EACP_SHADER(source, guide, target, guideStride, step, stops, leavesFlat)
 };
 
 // A signal buffer into an RGBA16Float texture, pixel for pixel.
@@ -111,10 +117,22 @@ struct SignalToTextureKernel final : GPU::ComputeProgram
     EACP_SHADER(source, target)
 };
 
+// What a TraceDenoiser leaves its result in: result()'s texture costs a copy,
+// which a caller reading resultBuffer() alone goes without.
+enum class TraceDenoiserOutput
+{
+    BufferAndTexture,
+    Buffer
+};
+
 // What a TraceDenoiser sized width x height allocates: two histories, two
 // history guides and two scratch buffers of one float4 record per pixel, the
-// half-float result texture, and a one-texel still motion texture.
-std::int64_t traceDenoiserBytes(int width, int height);
+// half-float result texture where there is one, and a one-texel still motion
+// texture.
+std::int64_t traceDenoiserBytes(
+    int width,
+    int height,
+    TraceDenoiserOutput output = TraceDenoiserOutput::BufferAndTexture);
 
 class TraceDenoiser
 {
@@ -126,7 +144,9 @@ public:
 
     // Sizes the history and the result, clearing the history when the size
     // changes. False without a device or when the kernels did not build.
-    bool resize(int width, int height);
+    bool resize(int width,
+                int height,
+                TraceDenoiserOutput output = TraceDenoiserOutput::BufferAndTexture);
 
     // Forgets the history: the next frame starts accumulating afresh.
     void reset();
@@ -142,6 +162,7 @@ public:
                  const TraceDenoiserSettings& settings = {},
                  const GPU::Texture* motion = nullptr);
 
+    // Null where resize was asked for the buffer alone.
     const GPU::Texture* result() const;
 
     // The same pixels as float4 records.

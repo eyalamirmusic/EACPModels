@@ -20,6 +20,8 @@ struct TraceMaterial
     // The share of the surface an alpha cut-out keeps. Rays still land on all
     // of it: a reflection sees the environment through the rest.
     float coverage = 1.f;
+
+    bool operator==(const TraceMaterial&) const = default;
 };
 
 // Three float4 records per material: (base colour, metallic), (emissive,

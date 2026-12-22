@@ -20,6 +20,19 @@ namespace EACPModels::Render
 {
 namespace
 {
+// The longest time between frames the water's motion is followed over.
+constexpr auto longestWaterStep = 0.1f;
+
+// The light the water draws the sun as.
+std::optional<int> firstDirectionalLight(const GpuModel& model)
+{
+    for (int i = 0; i < model.lights.size(); ++i)
+        if (model.lights[i].type == LightType::Directional)
+            return i;
+
+    return {};
+}
+
 struct InstancePose
 {
     Mat4 worldMatrix;
@@ -38,6 +51,9 @@ struct DrawItem
 
     // The instances one instanced draw puts at pose; null for a single draw.
     const InstanceBatch* batch = nullptr;
+
+    // RenderOptions::wind, where the material sways.
+    Blocks::WindValues wind;
 
     // Which copy of the scene a transmissive draw sees (see Renderer.h).
     int transmissionLayer = 0;
@@ -107,27 +123,17 @@ struct DrawLists
     int culled = 0;
 };
 
-std::optional<Mat4> cullingViewProjection(const RenderOptions& options,
-                                          const Mat4& viewProjection)
+void cullToCamera(InstanceCuller& culler,
+                  const RenderOptions& options,
+                  const Mat4& viewProjection)
 {
-    return options.frustumCulling ? std::optional {viewProjection} : std::nullopt;
+    if (options.frustumCulling)
+        culler.setView(viewProjection, Blocks::FrustumPlanes::SidesNearAndFar);
 }
 
-void drawItemInstances(GPU::RenderPass& pass,
-                       GPU::ShaderProgram& program,
-                       const DrawItem& item,
-                       const VisibleInstances& visible)
-{
-    if (visible.transforms.has_value())
-        drawPrimitive(
-            pass, program, *item.primitive, *visible.transforms, visible.count);
-    else
-        drawPrimitive(pass, program, *item.primitive, item.batch);
-}
-
-bool isWaterSurface(const GpuModel& model,
-                    const GpuMaterial& material,
-                    const RenderOptions& options)
+bool isWaterMaterial(const GpuModel& model,
+                     const GpuMaterial& material,
+                     const RenderOptions& options)
 {
     auto isMaterial = [&](int index)
     {
@@ -144,6 +150,45 @@ bool isWaterSurface(const GpuModel& model,
 bool isTransmissive(const GpuMaterial& material, bool forceUnlit)
 {
     return !forceUnlit && !material.unlit && material.extensions.hasTransmission();
+}
+
+bool getsWet(const GpuMaterial& material, bool forceUnlit)
+{
+    return !forceUnlit && !material.unlit && !material.extensions.hasTransmission();
+}
+
+// Rain runs off leaves.
+Blocks::Wetness wetnessFor(const GpuMaterial& material, const RenderOptions& options)
+{
+    constexpr auto shareOnLeaves = 0.5f;
+    auto wetness = options.wetness;
+
+    if (material.sways)
+    {
+        wetness.wetness *= shareOnLeaves;
+        wetness.puddles = 0.f;
+    }
+
+    return wetness;
+}
+
+VisibleInstances
+    visibleOf(const DrawItem& item, const GpuModel& model, InstanceCuller& culler)
+{
+    auto shape = CullingShape::of(
+        model.meshes[item.instance->meshIndex], *item.primitive, item.skinned);
+    shape.slack = Blocks::longestWindShift(item.wind);
+    return culler.visibleOf(shape, item.pose.worldMatrix, item.batch);
+}
+
+// The instances of a collected draw; a single one was tested on its way into
+// the lists.
+VisibleInstances visibleInstances(const DrawItem& item,
+                                  const GpuModel& model,
+                                  InstanceCuller& culler)
+{
+    return item.batch != nullptr ? visibleOf(item, model, culler)
+                                 : VisibleInstances {};
 }
 
 bool drawsBehindTransmission(const GpuMaterial& material, bool forceUnlit)
@@ -275,13 +320,15 @@ bool hasTransmissiveDraws(const GpuModel& model, bool forceUnlit)
     return found;
 }
 
+template <typename WindOf>
 DrawLists collectDrawLists(const GpuModel& model,
                            const Mat4& viewMatrix,
                            const GpuMaterial& fallbackMaterial,
                            const ModelDeformation& deformation,
                            bool separateTransmissive,
                            bool forceUnlit,
-                           const std::optional<Mat4>& cullViewProjection)
+                           InstanceCuller& culler,
+                           WindOf&& windOf)
 {
     auto lists = DrawLists {};
 
@@ -311,35 +358,28 @@ DrawLists collectDrawLists(const GpuModel& model,
                                  && drawsBehindTransmission(material, forceUnlit)
                              ? lists.transmissive
                              : lists.opaque;
+            auto wind = windOf(material);
 
             auto add = [&](const InstancePose& pose, const InstanceBatch* batch)
             {
-                if (batch == nullptr
-                    && isVanished(primitive, skinned, pose.worldMatrix))
+                auto item = DrawItem {};
+                item.instance = &instance;
+                item.primitive = &primitive;
+                item.material = &material;
+                item.pose = pose;
+                item.skinned = skinned;
+                item.batch = batch;
+                item.wind = wind;
+
+                if (batch == nullptr && !visibleOf(item, model, culler).any())
                 {
                     ++lists.culled;
                     return;
                 }
 
-                if (batch == nullptr && cullViewProjection.has_value()
-                    && !isDrawInView(
-                        localFrustum(*cullViewProjection, pose.worldMatrix),
-                        primitive,
-                        skinned))
-                {
-                    ++lists.culled;
-                    return;
-                }
-
-                auto distance = viewDistanceOf(
+                item.viewDistance = viewDistanceOf(
                     pose.worldMatrix, mesh, primitive, palette, viewMatrix);
-                list.add(DrawItem {&instance,
-                                   &primitive,
-                                   &material,
-                                   pose,
-                                   skinned,
-                                   distance,
-                                   batch});
+                list.add(item);
             };
 
             if (!instance.isInstanced())
@@ -436,6 +476,37 @@ GPU::Texture
     return GPU::Device::shared().makeTexture(desc, nullptr);
 }
 
+// The model's lights as particles see them. They scatter what falls on them
+// all round, so a light counts as it does on a white wall: over pi.
+Blocks::ParticleSystemView particleLightingOf(const GpuModel& model)
+{
+    constexpr auto perPi = 0.31830989f;
+    constexpr auto unlimited = 1.0e4f;
+    auto view = Blocks::ParticleSystemView {};
+
+    if (auto sun = firstDirectionalLight(model); sun.has_value())
+    {
+        const auto& light = model.lights[*sun];
+        view.sunTravel = light.direction;
+        view.sunRadiance = light.colour * (light.intensity * perPi);
+    }
+
+    for (const auto& light: model.lights)
+        if (light.type == LightType::Point
+            && view.lights.size() < Blocks::maxParticleSystemLights)
+            view.lights.add({light.position,
+                             light.colour * (light.intensity * perPi),
+                             light.range > 0.f ? light.range : unlimited});
+
+    return view;
+}
+
+// Where a shelter's heights start in the shading tables' buffer.
+int shelterRecord()
+{
+    return shadingTableRecords().size() / 4;
+}
+
 GPU::Texture makeExpandedTarget(int width, int height)
 {
     auto desc = GPU::TextureDescriptor {};
@@ -465,7 +536,8 @@ bool drawsGBufferFor(const RenderOptions& options)
     return options.gBuffer || options.temporalAntialiasing.enabled
            || options.upscales() || options.anyRayTracing()
            || options.lightShafts.enabled || options.depthOfField.enabled
-           || options.motionBlur.enabled;
+           || options.motionBlur.enabled || options.waterSurface.enabled
+           || options.drawsOverScene();
 }
 
 Span<const Blocks::ParticleField> particleFieldsOf(const RenderOptions& options)
@@ -521,6 +593,37 @@ EnvironmentLighting& Renderer::environment()
 bool Renderer::hasEnvironment() const
 {
     return environmentLighting.has_value();
+}
+
+void Renderer::setAtmosphereSettings(const AtmosphereLightingSettings& settings)
+{
+    atmosphereSettings = settings;
+}
+
+void Renderer::setAtmosphere(const Blocks::Atmosphere& atmosphere)
+{
+    if (!atmosphereLight.has_value())
+        atmosphereLight.emplace(atmosphereSettings);
+
+    atmosphereLight->update(atmosphere);
+}
+
+void Renderer::setAtmosphereNow(const Blocks::Atmosphere& atmosphere)
+{
+    if (!atmosphereLight.has_value())
+        atmosphereLight.emplace(atmosphereSettings);
+
+    atmosphereLight->updateNow(atmosphere);
+}
+
+void Renderer::clearAtmosphere()
+{
+    atmosphereLight.reset();
+}
+
+const AtmosphereLighting* Renderer::atmosphereLighting() const
+{
+    return atmosphereLight.has_value() ? &*atmosphereLight : nullptr;
 }
 
 const GPU::Texture* Renderer::hdrTarget() const
@@ -641,6 +744,19 @@ const GPU::Texture& Renderer::expandedScene(GPU::Frame& frame,
     if (!expandedTexture->isValid())
         return target;
 
+    auto& shader = preparedExpandShader();
+    shader.resolvedImage = target;
+    shader.resolveWeight = resolveWeight;
+
+    auto descriptor = GPU::RenderPassDescriptor {};
+    descriptor.label = "Scene expand";
+    auto pass = frame.beginPass(*expandedTexture, descriptor);
+    pass.draw(shader);
+    return *expandedTexture;
+}
+
+ResolveExpandShader& Renderer::preparedExpandShader()
+{
     if (!expandShader)
     {
         expandShader = makeOwned<ResolveExpandShader>();
@@ -650,19 +766,106 @@ const GPU::Texture& Renderer::expandedScene(GPU::Frame& frame,
         expandShader->prepare(desc);
     }
 
-    expandShader->resolvedImage = target;
-    expandShader->resolveWeight = resolveWeight;
+    return *expandShader;
+}
+
+const GPU::Texture& Renderer::effectsOver(GPU::Frame& frame,
+                                          const GPU::Texture& scene,
+                                          const GpuModel& model,
+                                          const SceneCamera& camera,
+                                          const RenderOptions& options,
+                                          float aspect)
+{
+    const auto* motion = gBufferTargets.getMotion();
+    auto pipeline = GPU::RenderPipelineDescriptor {};
+    pipeline.colorFormat = GPU::pixelFormatFor(hdrFormat);
+    pipeline.depth = false;
+
+    if (motion == nullptr)
+        return scene;
+
+    auto drawsParticles = options.particleSystem != nullptr
+                          && options.particleSystem->prepare(pipeline);
+    auto effects = Vector<Blocks::SceneEffect*> {};
+
+    for (auto* effect: options.effects)
+        if (effect != nullptr && effect->prepare(pipeline))
+            effects.add(effect);
+
+    if (!drawsParticles && effects.empty())
+        return scene;
+
+    if (!particleTexture.has_value() || particleTexture->width() != scene.width()
+        || particleTexture->height() != scene.height())
+    {
+        particleTexture.reset();
+        particleTexture = makeExpandedTarget(scene.width(), scene.height());
+    }
+
+    if (!particleTexture->isValid())
+        return scene;
+
+    auto view = particleLightingOf(model);
+    view.viewProjection = camera.viewProjection(aspect);
+    view.camera =
+        Blocks::TraceCamera::fromView(camera.view, camera.verticalFov, aspect);
+    auto environment = pbrEnvironment(options);
+    auto fromAbove = environment.irradiance.evaluate({0.f, 1.f, 0.f});
+    auto fromBelow = environment.irradiance.evaluate({0.f, -1.f, 0.f});
+    view.ambient = (fromAbove + fromBelow) * (environment.intensity * 0.5f);
+    view.sceneDepth = Blocks::ParticleSceneDepth::fromMotion(*motion);
+
+    auto& copy = preparedExpandShader();
+    copy.resolvedImage = scene;
+    copy.resolveWeight = 0.f;
 
     auto descriptor = GPU::RenderPassDescriptor {};
-    descriptor.label = "Scene expand";
-    auto pass = frame.beginPass(*expandedTexture, descriptor);
-    pass.draw(*expandShader);
-    return *expandedTexture;
+    descriptor.label = "Particles";
+    auto pass = frame.beginPass(*particleTexture, descriptor);
+    pass.draw(copy);
+
+    auto seconds = options.effectSeconds.value_or(options.timeSeconds);
+
+    for (auto* effect: effects)
+        effect->draw(pass, {view, &scene, seconds});
+
+    if (drawsParticles)
+        options.particleSystem->draw(pass, view);
+
+    return *particleTexture;
+}
+
+void Renderer::prepareShelter(const RenderOptions& options)
+{
+    const auto* shelter = options.wetness.isOn() ? options.wetness.shelter : nullptr;
+
+    if (shelter == nullptr || shelter->getRevision() == shelterRevision)
+        return;
+
+    auto records = shadingTableRecords();
+    const auto& heights = shelter->getHeights();
+    auto start = records.size();
+    records.resize(start + (heights.size() + 3) / 4 * 4,
+                   Blocks::ShelterMap::openSky);
+    std::copy(heights.begin(), heights.end(), records.begin() + start);
+
+    shelteredTables.reset();
+    shelteredTables =
+        GPU::Device::shared().makeBuffer(records, GPU::BufferUsage::Storage);
+    waterCaustics.setLeadingRecords(records);
+    shelterRevision = shelter->getRevision();
+}
+
+const GPU::Buffer& Renderer::shadingTablesFor(const GpuModel& model) const
+{
+    return shelteredTables.has_value() ? *shelteredTables : *model.shadingTables;
 }
 
 PbrEnvironment Renderer::pbrEnvironment(const RenderOptions& options) const
 {
-    auto result = environmentLighting.has_value()
+    auto result = atmosphereLight.has_value()
+                      ? PbrEnvironment::from(*atmosphereLight)
+                  : environmentLighting.has_value()
                       ? PbrEnvironment::from(*environmentLighting)
                       : PbrEnvironment::neutral();
     result.intensity = options.environmentIntensity;
@@ -676,49 +879,6 @@ GPU::BufferRange Renderer::streamPalette(Span<const Mat4> palette)
 
     auto bytes = static_cast<std::int64_t>(palette.size()) * sizeof(Mat4);
     return jointPalettes->write(palette.data(), bytes);
-}
-
-VisibleInstances
-    Renderer::visibleInstances(const GpuPrimitive& primitive,
-                               bool skinned,
-                               const InstanceBatch& batch,
-                               const Mat4& nodeWorld,
-                               const std::optional<Mat4>& cullViewProjection)
-{
-    auto visible = VisibleInstances {};
-    visible.count = batch.count();
-
-    if (isVanished(primitive, skinned, nodeWorld, &batch))
-    {
-        visible.culled = visible.count;
-        visible.count = 0;
-        return visible;
-    }
-
-    if (!cullViewProjection.has_value() || !staysInsideBounds(primitive, skinned))
-        return visible;
-
-    gatherInstancesInView(localFrustum(*cullViewProjection, nodeWorld),
-                          primitive,
-                          skinned,
-                          batch,
-                          gatheredTransforms);
-
-    const auto& transforms = gatheredTransforms.transforms;
-    visible.count = transforms.size();
-    visible.culled = gatheredTransforms.numCulled;
-
-    if (visible.culled == 0 || visible.count == 0)
-        return visible;
-
-    if (!culledTransforms)
-        culledTransforms =
-            makeOwned<GPU::StreamingBuffers>(GPU::BufferUsage::Vertex);
-
-    auto bytes = static_cast<std::int64_t>(transforms.size())
-                 * sizeof(Blocks::InstanceTransform);
-    visible.transforms = culledTransforms->write(transforms.data(), bytes);
-    return visible;
 }
 
 Vector<ShadowCaster> Renderer::shadowCasters(const GpuModel& model,
@@ -818,7 +978,10 @@ void Renderer::render(GPU::Frame& frame,
     auto width = input.width;
     auto height = input.height;
 
-    environment().bake(frame);
+    if (atmosphereLight.has_value())
+        atmosphereLight->bake(frame);
+    else
+        environment().bake(frame);
 
     auto sampleCount = sceneSampleCountFor(options);
     auto weight = resolveWeightFor(options, sampleCount);
@@ -853,12 +1016,20 @@ void Renderer::render(GPU::Frame& frame,
 
     auto casters = options.shadows.enabled ? shadowCasters(model, deformation)
                                            : Vector<ShadowCaster> {};
+
+    for (auto& caster: casters)
+        caster.wind = windFor(*caster.material, options);
+
+    culler.beginFrame();
+
     shadowMaps.render(frame,
                       model,
                       Span<const ShadowCaster>(casters.data(), casters.size()),
                       camera,
                       static_cast<float>(width) / static_cast<float>(height),
                       options.shadows);
+    prepareShelter(options);
+    renderCaustics(frame, model, options);
 
     auto aspect = static_cast<float>(width) / static_cast<float>(height);
     auto drawsGBuffer = drawsGBufferFor(options);
@@ -866,6 +1037,7 @@ void Renderer::render(GPU::Frame& frame,
     auto particleView = Blocks::ParticleView::from(
         camera.view, camera.projection(aspect), options.timeSeconds);
 
+    waterDrawnThisFrame = false;
     focusSeesPastGlass = false;
     particlesSeePastGlass = false;
     tracesBehindGlass = false;
@@ -931,7 +1103,9 @@ void Renderer::render(GPU::Frame& frame,
     scenePass.clearColor = clear;
     scenePass.label = "Scene";
 
-    if (!hasTransmissiveDraws(model, options.unlit))
+    auto hasGlass = hasTransmissiveDraws(model, options.unlit);
+
+    if (!hasGlass && !waterDrawnThisFrame)
     {
         drawPart(scenePass, ScenePart::everything, nullptr, 0);
     }
@@ -939,6 +1113,9 @@ void Renderer::render(GPU::Frame& frame,
     {
         scenePass.depthAction = GPU::DepthAction::Keep;
         drawPart(scenePass, ScenePart::beforeCopy, nullptr, 0);
+
+        if (waterDrawnThisFrame)
+            drawWater(frame, target, model, camera, options);
 
         auto behindPass = GPU::RenderPassDescriptor {};
         behindPass.clear = false;
@@ -949,7 +1126,7 @@ void Renderer::render(GPU::Frame& frame,
 
         for (int layer = 0; layer < layers; ++layer)
         {
-            auto copied = sceneColourPyramid.build(frame, target);
+            auto copied = hasGlass && sceneColourPyramid.build(frame, target);
             layers = drawPart(behindPass,
                               ScenePart::afterCopy,
                               copied ? &sceneColourPyramid : nullptr,
@@ -974,6 +1151,9 @@ void Renderer::render(GPU::Frame& frame,
         && upscaler.upscale(frame, *scene, *gBufferTargets.getSurface(), *motion))
         scene = upscaler.getResult();
 
+    if (options.drawsOverScene())
+        scene = &effectsOver(frame, *scene, model, camera, options, aspect);
+
     if (const auto* motion = focusSeesPastGlass ? gBufferTargets.getMotionSnapshot()
                                                 : gBufferTargets.getMotion();
         motion != nullptr && options.depthOfField.enabled
@@ -997,6 +1177,16 @@ void Renderer::render(GPU::Frame& frame,
         motion != nullptr && options.motionBlur.enabled
         && shutterBlur.render(frame, *scene, *motion, options.motionBlur))
         scene = shutterBlur.getResult();
+
+    if (waterDrawnThisFrame)
+        if (const auto* seen = waterRenderer.drawLens(
+                frame,
+                waterFrameFor(camera, options, scene->width(), scene->height()),
+                {.scene = *scene,
+                 .motion = *gBufferTargets.getMotion(),
+                 .environment = pbrEnvironment(options),
+                 .sun = waterSunOf(model)}))
+            scene = seen;
 
     exposureChain.render(frame, *scene, options.autoExposure);
     auto streaks =
@@ -1025,11 +1215,14 @@ void Renderer::render(GPU::Frame& frame,
         pass.draw(tonemap);
     }
 
+    previousFrame.wind = Blocks::windMomentAt(options.wind, options.timeSeconds);
+
     if (drawsGBuffer)
         rememberFrame(model,
                       camera,
                       deformation,
-                      static_cast<float>(width) / static_cast<float>(height));
+                      static_cast<float>(width) / static_cast<float>(height),
+                      options.timeSeconds);
 
     projectionJitter = {};
 }
@@ -1071,14 +1264,16 @@ void Renderer::drawGBuffer(GPU::Frame& frame,
     auto water = Blocks::waterValues(options.water, options.timeSeconds);
 
     const auto fallbackMaterial = GpuMaterial {};
-    auto cullWith = cullingViewProjection(options, jittered);
+    cullToCamera(culler, options, jittered);
     auto lists = collectDrawLists(model,
                                   camera.view,
                                   fallbackMaterial,
                                   deformation,
                                   false,
                                   options.unlit,
-                                  cullWith);
+                                  culler,
+                                  [&](const GpuMaterial& material)
+                                  { return windFor(material, options); });
 
     struct StreamedPalettes
     {
@@ -1123,15 +1318,9 @@ void Renderer::drawGBuffer(GPU::Frame& frame,
         const auto& instance = *item.instance;
         const auto& primitive = *item.primitive;
         const auto& material = *item.material;
-        auto visible = item.batch != nullptr
-                           ? visibleInstances(primitive,
-                                              item.skinned,
-                                              *item.batch,
-                                              item.pose.worldMatrix,
-                                              cullWith)
-                           : VisibleInstances {};
+        auto visible = visibleInstances(item, model, culler);
 
-        if (visible.count == 0)
+        if (!visible.any())
             return;
 
         const auto* palette = item.skinned ? &palettesFor(instance) : nullptr;
@@ -1169,7 +1358,13 @@ void Renderer::drawGBuffer(GPU::Frame& frame,
         shader.rain.set(options.rainOnGlass,
                         options.timeSeconds,
                         isTransmissive(material, options.unlit));
-        shader.water.set(water, isWaterSurface(model, material, options));
+        shader.water.set(water, isWaterMaterial(model, material, options));
+        shader.wetness.set(wetnessFor(material, options),
+                           options.timeSeconds,
+                           getsWet(material, options.unlit),
+                           shelterRecord());
+        shader.shelterHeights = shadingTablesFor(model);
+        shader.wind.set(item.wind);
 
         bindGBufferMaterial(shader, model, material, primitive);
         bindGBufferJointMatrices(
@@ -1181,13 +1376,23 @@ void Renderer::drawGBuffer(GPU::Frame& frame,
             shader, model, primitive, morphWeightsFor(instance, deformation));
         setInstanceTransforms(shader, model, item.batch);
         pass.bind(shader, *primitive.vertexBuffer);
-        drawItemInstances(pass, shader, item, visible);
+        drawVisible(pass, shader, primitive, item.batch, visible);
     };
 
     auto drawItems = [&](GPU::RenderPass& pass, const Vector<DrawItem>& items)
     {
         for (const auto& item: items)
             drawItem(pass, item);
+    };
+
+    auto drawSkyMotion = [&](GPU::RenderPass& pass)
+    {
+        if (atmosphereLight.has_value() && options.showSky)
+            atmosphereBackground.drawMotion(pass,
+                                            {camera.view,
+                                             jitteredProjection(camera, aspect),
+                                             current,
+                                             previousViewProjection});
     };
 
     auto layered = options.anyRayTracing();
@@ -1212,10 +1417,13 @@ void Renderer::drawGBuffer(GPU::Frame& frame,
             .add(item);
     }
 
-    if (glass.empty() && thickGlass.empty())
+    auto drawsWater = options.waterSurface.enabled;
+
+    if (glass.empty() && thickGlass.empty() && !drawsWater)
     {
         auto pass = gBufferTargets.beginPass(frame);
         drawItems(pass, solid);
+        drawSkyMotion(pass);
 
         if (primesDepth)
             solidMotion = gBufferTargets.getMotion();
@@ -1226,6 +1434,7 @@ void Renderer::drawGBuffer(GPU::Frame& frame,
     {
         auto pass = gBufferTargets.beginResumablePass(frame);
         drawItems(pass, solid);
+        drawSkyMotion(pass);
     }
 
     if (!thickGlass.empty())
@@ -1237,27 +1446,155 @@ void Renderer::drawGBuffer(GPU::Frame& frame,
         drawItems(pass, thickGlass);
     }
 
-    if (glass.empty())
+    if (glass.empty() && !drawsWater)
         return;
 
     auto snapshotted = layered ? gBufferTargets.snapshotLayer(frame)
                                : gBufferTargets.snapshotMotion(frame);
     tracesBehindGlass = layered && snapshotted;
     focusSeesPastGlass = focusesThroughAny && snapshotted;
-    particlesSeePastGlass = snapshotted;
+    particlesSeePastGlass = snapshotted && !drawsWater;
 
     if (primesDepth && thickGlass.empty() && snapshotted)
         solidMotion = gBufferTargets.getMotionSnapshot();
 
     auto pass = gBufferTargets.resumePass(frame);
     drawItems(pass, glass);
+
+    if (!drawsWater || !snapshotted)
+        return;
+
+    auto elapsed =
+        hasPrevious ? options.timeSeconds - previousFrame.timeSeconds : 0.f;
+    waterRenderer.drawGBuffer(
+        pass,
+        waterFrameFor(camera, options, width, height),
+        {.viewProjection = current,
+         .previousViewProjection = previousViewProjection,
+         .secondsSincePrevious = std::clamp(elapsed, 0.f, longestWaterStep)});
+    waterDrawnThisFrame = true;
+}
+
+WaterFrame Renderer::waterFrameFor(const SceneCamera& camera,
+                                   const RenderOptions& options,
+                                   int width,
+                                   int height) const
+{
+    auto aspect = static_cast<float>(width) / static_cast<float>(height);
+    return {.water = options.waterSurface,
+            .camera = camera,
+            .width = width,
+            .height = height,
+            .jitter = projectionJitter,
+            .viewProjection = jitteredProjection(camera, aspect) * camera.view,
+            .timeSeconds = options.timeSeconds};
+}
+
+std::optional<WaterSun> Renderer::waterSunOf(const GpuModel& model)
+{
+    auto index = firstDirectionalLight(model);
+
+    if (!index.has_value())
+        return {};
+
+    const auto& slots = shadowMaps.lastFrame().slots;
+    const auto& light = model.lights[*index];
+    auto shadowed =
+        *index < slots.size() && slots[*index].kind == ShadowKind::Directional;
+    return WaterSun {light.direction,
+                     light.colour * light.intensity,
+                     shadowed ? shadowMaps.drawnCascades() : nullptr};
+}
+
+void Renderer::renderCaustics(GPU::Frame& frame,
+                              const GpuModel& model,
+                              const RenderOptions& options)
+{
+    waterCaustics.clear();
+
+    const auto& water = options.waterSurface;
+    auto sun = firstDirectionalLight(model);
+
+    if (!water.enabled || !sun.has_value()
+        || (water.caustics <= 0.f && water.mirroredCaustics <= 0.f))
+        return;
+
+    auto settings =
+        Blocks::makeCausticSettings(water.origin, water.size, water.causticsQuality);
+    settings.level = water.level;
+    settings.sunTravel = model.lights[*sun].direction;
+    settings.depths = {water.depth * 0.35f, water.depth};
+    settings.rippleSteepness = water.rippleSteepness;
+    settings.wind = water.wind;
+    settings.extinction = water.absorption + water.scattering;
+    settings.strength = water.caustics;
+    settings.reflectedStrength = water.mirroredCaustics;
+    settings.reflectedReach = water.mirroredCausticsReach;
+
+    auto pass = frame.beginCompute("Caustics");
+    waterCaustics.render(pass, settings, water.ripples, options.timeSeconds);
+}
+
+void Renderer::drawWater(GPU::Frame& frame,
+                         const GPU::Texture& target,
+                         const GpuModel& model,
+                         const SceneCamera& camera,
+                         const RenderOptions& options)
+{
+    const auto* motion = gBufferTargets.getMotionSnapshot();
+
+    if (motion == nullptr || !sceneColourPyramid.build(frame, target))
+        return;
+
+    auto environment = pbrEnvironment(options);
+    auto surroundings = WaterSurroundings {.scene = sceneColourPyramid,
+                                           .motion = *motion,
+                                           .environment = environment,
+                                           .fallbackCube = *model.fallbackWhiteCube,
+                                           .sun = waterSunOf(model),
+                                           .reflections = {},
+                                           .caustics = waterCaustics.getField(),
+                                           .fog = fogFor(options, model),
+                                           .resolveWeight = resolveWeight};
+
+    if (const auto* records = traced.overlayResult();
+        overlayTracedThisFrame && options.rtReflections && records != nullptr)
+    {
+        auto traceGrid = traced.overlayGridSize();
+        surroundings.reflections = {records, traceGrid.width, traceGrid.height};
+    }
+
+    auto descriptor = GPU::RenderPassDescriptor {};
+    descriptor.clear = false;
+    descriptor.depthAction = GPU::DepthAction::Resume;
+    descriptor.label = "Water";
+    auto pass = frame.beginPass(target, descriptor);
+    waterRenderer.drawScene(
+        pass,
+        waterFrameFor(camera, options, target.width(), target.height()),
+        surroundings,
+        GPU::pixelFormatFor(hdrFormat),
+        target.sampleCount());
+}
+
+Blocks::WindValues Renderer::windFor(const GpuMaterial& material,
+                                     const RenderOptions& options) const
+{
+    if (!options.wind.enabled || !material.sways)
+        return {};
+
+    auto now = Blocks::windMomentAt(options.wind, options.timeSeconds);
+    return Blocks::windValues(
+        options.wind, now, previousFrame.valid ? previousFrame.wind : now);
 }
 
 void Renderer::rememberFrame(const GpuModel& model,
                              const SceneCamera& camera,
                              const ModelDeformation& deformation,
-                             float aspect)
+                             float aspect,
+                             float timeSeconds)
 {
+    previousFrame.timeSeconds = timeSeconds;
     previousFrame.model = &model;
     previousFrame.valid = gBufferTargets.isValid();
     previousFrame.viewProjection = camera.projection(aspect) * camera.view;
@@ -1350,6 +1687,11 @@ Vector<ProgramPrecompilation> Renderer::describePrecompilation() const
                 *entry.shader,
                 makeTonemapOverrides(entry.key.tonemapper)));
 
+    for (const auto& entry: waterRenderer.describePrecompilation())
+        described.add({.program = entry.program,
+                       .variant = "defaults",
+                       .precompiled = entry.precompiled});
+
     return described;
 }
 
@@ -1379,6 +1721,7 @@ void Renderer::resetTemporalHistory()
     upscaler.resetHistory();
     exposureChain.resetHistory();
     traced.resetHistory();
+    shadowMaps.forgetMaps();
     previousFrame.valid = false;
 }
 
@@ -1450,11 +1793,13 @@ void Renderer::traceLighting(GPU::Frame& frame,
         tracedInstances = std::move(posed);
     }
 
+    traced.updateMaterials(Span<const Blocks::TraceMaterial>(
+        geometry.materials.data(), geometry.materials.size()));
     traced.setLights(
         Span<const PunctualLight>(model.lights.data(), model.lights.size()));
 
     auto environment = pbrEnvironment(options);
-    auto tint = options.environmentIntensity;
+    auto tint = environment.specularIntensity();
     traced.setEnvironment({environment.specularCube,
                            environment.specularMaxLevel,
                            Vec3 {tint, tint, tint}});
@@ -1487,7 +1832,8 @@ void Renderer::traceLighting(GPU::Frame& frame,
                        traceCamera.forward.y,
                        traceCamera.forward.z,
                        bounced ? 1.f : 0.f};
-    tracedFrameLights = {channel(0), channel(1), channel(2), 0.f};
+    tracedFrameLights = {
+        channel(0), channel(1), channel(2), geometry.shadowMapsHoldMore ? 1.f : 0.f};
 
     overlayTracedThisFrame = layered
                              && traced.renderOverlay(frame,
@@ -1565,6 +1911,7 @@ const GPU::Texture& Renderer::lightShaftsOver(GPU::Frame& frame,
     auto* cascades = shadowMaps.drawnCascades();
     auto* spots = shadowMaps.drawnSpots();
     auto lights = Blocks::LightShaftLights {};
+    lights.caustics = waterCaustics.getField();
 
     for (int i = 0; i < model.lights.size(); ++i)
     {
@@ -1641,7 +1988,7 @@ void Renderer::drawSky(GPU::RenderPass& pass,
                        int sampleCount,
                        const RenderOptions& options)
 {
-    if (!options.showSky || !environmentLighting.has_value())
+    if (!options.showSky)
         return;
 
     auto skyOptions = SkyOptions {};
@@ -1653,7 +2000,12 @@ void Renderer::drawSky(GPU::RenderPass& pass,
     skyOptions.resolveWeight = resolveWeight;
     skyOptions.fog = fog;
     skyOptions.eye = eye;
-    sky.draw(pass, *environmentLighting, view, projection, skyOptions);
+
+    if (atmosphereLight.has_value())
+        atmosphereBackground.draw(
+            pass, *atmosphereLight, view, projection, skyOptions);
+    else if (environmentLighting.has_value())
+        sky.draw(pass, *environmentLighting, view, projection, skyOptions);
 }
 
 void Renderer::drawScene(GPU::RenderPass& pass,
@@ -1664,6 +2016,8 @@ void Renderer::drawScene(GPU::RenderPass& pass,
                          const RenderOptions& options,
                          const ModelDeformation& deformation)
 {
+    culler.beginFrame();
+    prepareShelter(options);
     drawScenePart(pass,
                   model,
                   camera,
@@ -1701,14 +2055,16 @@ int Renderer::drawScenePart(GPU::RenderPass& pass,
     auto environmentForDraws = pbrEnvironment(options);
 
     const auto fallbackMaterial = GpuMaterial {};
-    auto cullWith = cullingViewProjection(options, viewProjection);
+    cullToCamera(culler, options, viewProjection);
     auto lists = collectDrawLists(model,
                                   viewMatrix,
                                   fallbackMaterial,
                                   deformation,
                                   part != ScenePart::everything,
                                   options.unlit,
-                                  cullWith);
+                                  culler,
+                                  [&](const GpuMaterial& material)
+                                  { return windFor(material, options); });
 
     if (part != ScenePart::afterCopy)
     {
@@ -1728,6 +2084,9 @@ int Renderer::drawScenePart(GPU::RenderPass& pass,
         sceneDraws.transmissionLayers = transmissionLayers;
     }
 
+    auto caustics = options.waterSurface.enabled ? waterCaustics.getField()
+                                                 : Blocks::CausticField {};
+    auto causticSun = firstDirectionalLight(model).value_or(0);
     auto palettes = Vector<StreamedPalette> {};
     palettes.resize(model.instances.size(), StreamedPalette {});
 
@@ -1754,16 +2113,10 @@ int Renderer::drawScenePart(GPU::RenderPass& pass,
             const auto& instance = *item.instance;
             const auto& primitive = *item.primitive;
             const auto& material = *item.material;
-            auto visible = item.batch != nullptr
-                               ? visibleInstances(primitive,
-                                                  item.skinned,
-                                                  *item.batch,
-                                                  item.pose.worldMatrix,
-                                                  cullWith)
-                               : VisibleInstances {};
+            auto visible = visibleInstances(item, model, culler);
             sceneDraws.culledInstances += visible.culled;
 
-            if (visible.count == 0)
+            if (!visible.any())
             {
                 ++sceneDraws.culledDraws;
                 continue;
@@ -1810,7 +2163,8 @@ int Renderer::drawScenePart(GPU::RenderPass& pass,
             shader.rain.set(options.rainOnGlass,
                             options.timeSeconds,
                             isTransmissive(material, options.unlit));
-            shader.water.set(water, isWaterSurface(model, material, options));
+            shader.water.set(water, isWaterMaterial(model, material, options));
+            shader.wind.set(item.wind);
             bindMaterial(shader,
                          model,
                          material,
@@ -1826,6 +2180,18 @@ int Renderer::drawScenePart(GPU::RenderPass& pass,
                 bindNoJointMatrices(shader, model);
 
             bindLights(shader, model, options.lightCutoff);
+            shader.shadingTables = shadingTablesFor(model);
+            shader.wetness.set(wetnessFor(material, options),
+                               options.timeSeconds,
+                               getsWet(material, options.unlit),
+                               shelterRecord());
+            shader.caustics.set(caustics);
+            shader.causticLight =
+                Vec4 {static_cast<float>(causticSun), 0.f, 0.f, 0.f};
+
+            if (caustics.isOn())
+                shader.shadingTables = *caustics.buffer;
+
             bindEnvironment(shader, model, environmentForDraws);
             bindSceneColour(shader, model, scene);
             shadowMaps.bind(shader, model);
@@ -1834,7 +2200,7 @@ int Renderer::drawScenePart(GPU::RenderPass& pass,
             setInstanceTransforms(shader, model, item.batch);
 
             pass.bind(shader, *primitive.vertexBuffer);
-            drawItemInstances(pass, shader, item, visible);
+            drawVisible(pass, shader, primitive, item.batch, visible);
             ++sceneDraws.draws;
             sceneDraws.instances += visible.count;
 

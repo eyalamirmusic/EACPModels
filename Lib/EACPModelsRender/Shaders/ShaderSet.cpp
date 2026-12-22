@@ -1,6 +1,8 @@
+#include "../Environment/AtmosphereBackgroundShaders.h"
 #include "../Environment/IblShaders.h"
 #include "../Environment/SkyShader.h"
 #include "../Transmission/SceneColourKernels.h"
+#include "../Water/WaterLensShader.h"
 #include "GBufferShader.h"
 #include "OverlayShader.h"
 #include "PbrShader.h"
@@ -29,7 +31,7 @@ EACP_SHADER_SET()
     visitWithOverrides<TonemapShader>(precompiledTonemapVariants());
     visitWithOverrides(TonemapShader(TonemapInput::SceneWithBloom).graph(),
                        precompiledTonemapVariants());
-    visit<SkyShader>();
+    visit<SkyShader, AtmosphereBackgroundShader, SkyMotionShader>();
     visit<EquirectToCubeShader,
           CubeDownsampleShader,
           PrefilterShader,
@@ -37,4 +39,5 @@ EACP_SHADER_SET()
     visit<OverlayShader>();
     visit<ResolveExpandShader>();
     visit<SceneColourBaseKernel, SceneColourReduceKernel>();
+    visit<WaterGBufferShader, WaterShader, WaterVolumeShader, WaterLensShader>();
 }

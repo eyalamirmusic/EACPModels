@@ -117,6 +117,25 @@ inline eacp::Vector<PbrFeatures> conservatoryVariants()
     return variants;
 }
 
+// The Sunken Temple's draws beside those it shares with the Vault and the
+// Conservatory (its stone): its glyphs and its leaves, one by one and
+// instanced.
+inline eacp::Vector<PbrFeatures> templeVariants()
+{
+    auto glyphs = vaultTextured({.emissiveTexture = true});
+    auto leaves = withoutParallax(
+        vaultTextured({.specularExtension = true, .diffuseTransmission = true}));
+    auto variants = eacp::Vector<PbrFeatures> {};
+
+    for (const auto& drawn: {glyphs, withoutParallax(glyphs), leaves})
+    {
+        variants.add(drawn);
+        variants.add(withInstances(drawn));
+    }
+
+    return variants;
+}
+
 inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
 {
     auto variants = eacp::Vector<PbrFeatures> {
@@ -243,9 +262,16 @@ inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
         variants.add(withTracedLighting(conservatory));
     }
 
+    for (const auto& temple: templeVariants())
+    {
+        variants.add(temple);
+        variants.add(withTracedLighting(temple));
+    }
+
     return variants;
 }
 
+// The solid caster, then the Conservatory's and the temple's leaves.
 inline eacp::Vector<ShadowCasterFeatures> precompiledShadowCasterVariants()
 {
     return {{.instances = true},

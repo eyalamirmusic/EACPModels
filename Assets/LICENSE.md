@@ -38,6 +38,13 @@ Made in Blender for this repository:
   Every texture is baked by the script from procedural node graphs, so the
   script is the whole source: `blender_export_assets` runs it and exports
   the `.glb`, recording its provenance (Blender 5.3.1). Own work.
+- `src/SunkenTemple.py`, `src/SunkenTemplePlants.py` and `SunkenTemple.glb`:
+  the SunkenTemple demo's scene, a flooded jungle temple with its plants and
+  the camera's flight. `src/SunkenTempleLight.py` builds the same scene
+  lighter for the web and phones, `SunkenTempleLight.glb`. Every texture is
+  made by the scripts, so they are the whole source: `blender_export_assets`
+  runs them and exports the `.glb` files, recording their provenance
+  (Blender 5.3.1). Own work.
 - `ShadingSampler-Quantized.glb`, `-Compact.glb`, `-Bare.glb`,
   `-Meshopt.glb`, `TwoBoneRig-Compact.glb` and `LitRoom-Compact.glb`: the
   same scenes exported with `export_gltf.py`'s compact options

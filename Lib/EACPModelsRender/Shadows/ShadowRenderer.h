@@ -78,6 +78,9 @@ public:
 
     const ShadowFrame& lastFrame() const;
 
+    // Draws every map anew in the next frame, after a cut.
+    void forgetMaps();
+
     // Whether this frame's draws should read the maps (PbrFeatures::shadows).
     bool hasMaps() const;
 
@@ -150,10 +153,21 @@ private:
                       const PunctualLight& sun,
                       const GpuModel& model,
                       const ShadowSettings& settings) const;
-    void forgetMaps();
+
+    // How many of the point light's faces may be drawn this frame.
+    int pointFacesDue(const PunctualLight& point,
+                      const ShadowDepthRange& range,
+                      const ShadowSettings& settings) const;
     void writeRecords(const ShadowSettings& settings,
                       const SceneCamera& camera,
                       const Vector<PunctualLight>& lights);
+
+    // The point light of the frame before.
+    struct HeldPoint
+    {
+        Vec3 position;
+        ShadowDepthRange range;
+    };
 
     ShadowFrame frameDrawn;
     Vector<CasterEntry> casterShaders;
@@ -165,6 +179,8 @@ private:
     Array<ShadowView, cubeFaceCount> pointViews;
     Vector<ShadowCascade> heldCascades;
     Vec3 heldSunDirection;
+    std::optional<HeldPoint> heldPoint;
+    int nextPointFace = 0;
     std::uint64_t framesDrawn = 0;
     OwningPointer<GPU::StreamingBuffers> culledTransforms;
     Vector<Blocks::InstanceTransform> packedTransforms;

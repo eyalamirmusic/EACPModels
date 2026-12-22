@@ -1,7 +1,10 @@
 #include "SceneBuilding.h"
 
+#include "../Animation/Hierarchy.h"
 #include "SceneTraversal.h"
 
+#include <algorithm>
+#include <cmath>
 #include <utility>
 
 namespace EACPModels
@@ -134,6 +137,80 @@ Bounds meshBoundsWithPrefix(const Model& model,
             bounds.include(meshBounds(model, i, worlds));
 
     return bounds;
+}
+
+namespace
+{
+bool drawsPlainly(const Node& node)
+{
+    return node.meshIndex >= 0 && node.skinIndex < 0 && node.instances.empty()
+           && node.weights.empty();
+}
+
+// A matrix as the TRS that makes it; none for a sheared one.
+std::optional<TRS> exactTrs(const Mat4& matrix)
+{
+    constexpr auto allowed = 1e-4f;
+    auto trs = matrix.decompose();
+    auto made = Mat4::fromTRS(trs.translation, trs.rotation, trs.scale);
+    auto largest = std::max(
+        {std::abs(trs.scale.x), std::abs(trs.scale.y), std::abs(trs.scale.z)});
+
+    for (int column = 0; column < 3; ++column)
+        if (!(length(made.column(column).xyz() - matrix.column(column).xyz())
+              <= allowed * largest))
+            return {};
+
+    return trs;
+}
+} // namespace
+
+Model instanceRepeatedNodes(Model model,
+                            const std::function<bool(const Node&)>& mayMerge)
+{
+    struct Repeat
+    {
+        int node = -1;
+        TRS place;
+    };
+
+    auto worlds = worldMatrices(model);
+    auto repeats = Vector<Vector<Repeat>> {};
+    repeats.resize(model.meshes.size());
+
+    for (int i = 0; i < model.nodes.size(); ++i)
+    {
+        const auto& node = model.nodes[i];
+
+        if (!drawsPlainly(node) || !mayMerge(node))
+            continue;
+
+        if (auto place = exactTrs(worlds[i]))
+            repeats[node.meshIndex].add({i, *place});
+    }
+
+    for (int mesh = 0; mesh < repeats.size(); ++mesh)
+    {
+        if (repeats[mesh].size() < 2)
+            continue;
+
+        auto merged = Node {};
+        merged.name = model.meshes[mesh].name + " instances";
+        merged.meshIndex = mesh;
+
+        for (const auto& repeat: repeats[mesh])
+        {
+            merged.instances.add(repeat.place);
+            model.nodes[repeat.node].meshIndex = -1;
+        }
+
+        if (model.defaultScene >= 0)
+            model.scenes[model.defaultScene].roots.add(model.nodes.size());
+
+        model.nodes.add(std::move(merged));
+    }
+
+    return model;
 }
 
 Model expandInstances(Model model)

@@ -23,7 +23,8 @@ dependency fetched through CPM, never vendored or edited here.
   namespace `EACPModels::Blocks`: pieces a game builds its own renderer
   from (`Program`, `Mesh`, `Culling`, `Instances`, `Shadows`, `Shading`,
   `Sky`, `Quality`, `Bloom`, `GBuffer`, `Temporal`, `Exposure`, `Grading`,
-  `Trace`, `Volumetrics`, `Focus`, `Blur`, `Particles`, `Water`, `Lens`).
+  `Trace`, `Volumetrics`, `Focus`, `Blur`, `Particles`, `Water`, `Lens`,
+  `Shelter`, `Effects`, `Wind`).
   `Apps/BlocksScene` assembles them as a game would.
 - `Lib/EACPModelsRender` — the `eacp-models-render` PBR renderer, namespace
   `EACPModels::Render`, included as `<EACPModelsRender/EACPModelsRender.h>`.
@@ -156,6 +157,15 @@ which fetch eacp themselves share one copy.
   draw the blocks' `LightShafts` (before the temporal resolve) and
   `DepthOfField` (after it). Keep the tracing, denoising, march and lens
   maths in the blocks.
+- `PbrShader` is full: 7 storage buffers and all 16 texture slots. New data
+  goes after the tables in its `shadingTables` buffer, as the shelter's
+  heights and the caustics do.
+- `ShaderProgram::prepare` builds a pipeline each time. A block told its
+  pass's formats every frame keeps its programs in `PipelinePrograms`; never
+  call `prepare` per frame.
+- `Assets/src/SunkenTempleLight.py` runs `SunkenTemple.py` and
+  `SunkenTemplePlants.py`, so a change to either makes both temple `.glb`
+  files stale: export and stage both.
 - New sources go in the module's `CMakeLists.txt` under `target_sources(...)`.
   Platform-specific ones carry the platform as a suffix, as in eacp:
   `Thing-Linux.cpp`, `-Windows`, `-macOS`, `-Apple` (`.mm` for Objective-C++).

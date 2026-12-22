@@ -244,6 +244,8 @@ auto tShadowFrame = test("Shadows/theFrameRecordsWhatItDrew") = []
           == maxShadowCascades + 1 + cubeFaceCount);
     check(rendered.shadows.counts.mapsReused == 0);
     check(castersOffered(rendered.shadows) == rendered.shadows.counts.mapsDrawn * 2);
+    check(rendered.shadows.counts.culledDraws > 0,
+          "some of the cube's faces look away from both");
 };
 
 auto tInstancedShadows = test("Shadows/everyInstanceOfAnInstancedMeshCasts") = []

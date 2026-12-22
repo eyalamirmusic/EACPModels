@@ -4,6 +4,7 @@
 #include "../Program/FullscreenTriangle.h"
 #include "../Shadows/CascadedShadowReceiver.h"
 #include "../Trace/TraceSurfaces.h"
+#include "../Water/CausticSampling.h"
 
 // The two passes LightShafts draws, each a triangle covering its target.
 // Header and define() only, for the shader tool.
@@ -48,11 +49,19 @@ struct LightShaftMarchProgram final : ComposedProgram
     {
         camera.visit(visitor);
         sun.visit(visitor);
-        EACP_GPU_FIELDS(
-            visitor, motionImage, sunLight, sunRadiance, spotMaps, march, target)
+        EACP_GPU_FIELDS(visitor,
+                        motionImage,
+                        sunLight,
+                        sunRadiance,
+                        spotMaps,
+                        march,
+                        underWater,
+                        target)
 
         for (int index = 0; index < maxLightShaftSpots; ++index)
             spots[index].visit(visitor, index);
+
+        caustics.visit(visitor);
     }
 
     void define() override;
@@ -72,9 +81,15 @@ struct LightShaftMarchProgram final : ComposedProgram
     // x: the medium's scattering per world unit, y: the phase anisotropy,
     // z: the steps, w: the farthest view depth marched.
     GPU::Uniform<GPU::Float4> march;
+    // x: scales the scattering under water, y: the phase anisotropy there,
+    // z: the share of its light left out between the beams.
+    GPU::Uniform<GPU::Float4> underWater;
     // xy: a texel of this target in uv, z: the frame (for the jitter), w:
     // unused.
     GPU::Uniform<GPU::Float4> target;
+
+    // What water makes of the sun's light under its surface.
+    CausticReceiver caustics;
 };
 
 // The scene with the scattered light added, read with a linear filter from
@@ -91,7 +106,8 @@ struct LightShaftCompositeProgram final : ComposedProgram
     GPU::Uniform<GPU::Texture2D> scatteringImage;
     // xy: a texel of the scene in uv.
     GPU::Uniform<GPU::Float4> texelSize;
-    // x: how much of the scattered light is added.
+    // x: how much of the scattered light is added, yz: a texel of its target
+    // in uv, w: 1 to smooth it over its neighbours.
     GPU::Uniform<GPU::Float4> strength;
 };
 } // namespace EACPModels::Blocks

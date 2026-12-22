@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Environment/AtmosphereLighting.h"
 #include "Environment/EnvironmentLighting.h"
 
 #include <EACPModels/Common.h>
@@ -32,6 +33,13 @@ struct PbrEnvironment
     float specularMaxLevel = 0.f;
     float intensity = 1.f;
 
+    // Scales the prefiltered cube alone, to where a live sky has got to since
+    // the cube was drawn (AtmosphereLighting::specularMatch).
+    float specularMatch = 1.f;
+
+    // What to scale the prefiltered cube by.
+    float specularIntensity() const { return intensity * specularMatch; }
+
     bool hasSpecular() const
     {
         return specularCube != nullptr && brdfLut != nullptr
@@ -49,8 +57,26 @@ struct PbrEnvironment
     // A grey ambient for a renderer whose environment has not been baked.
     static PbrEnvironment neutral() { return constant({0.3f, 0.3f, 0.3f}); }
 
+    static PbrEnvironment from(const AtmosphereLighting& lighting,
+                               float intensity = 1.f)
+    {
+        auto environment = fromLighting(lighting, intensity);
+
+        if (environment.hasSpecular())
+            environment.specularMatch = lighting.specularMatch();
+
+        return environment;
+    }
+
     static PbrEnvironment from(const EnvironmentLighting& lighting,
                                float intensity = 1.f)
+    {
+        return fromLighting(lighting, intensity);
+    }
+
+private:
+    template <typename Lighting>
+    static PbrEnvironment fromLighting(const Lighting& lighting, float intensity)
     {
         if (!lighting.isValid())
             return neutral();

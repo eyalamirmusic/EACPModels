@@ -110,6 +110,10 @@ bool LightShafts::prepare(int width, int height, int marchWidth, int marchHeight
         standInMaps = makeShadowTarget(
             {.size = 1, .kind = GPU::TextureType::TwoDArray, .layers = 1});
 
+    if (!standInCaustics.has_value())
+        standInCaustics = GPU::Device::shared().makeBuffer(
+            Vector<float>(4), GPU::BufferUsage::Storage);
+
     if (!hasSize(scattering, marchWidth, marchHeight))
         scattering = makeTarget(marchWidth, marchHeight);
 
@@ -156,11 +160,18 @@ bool LightShafts::render(GPU::Frame& frame,
     march.sunRadiance = withW(sun.radiance, lights.sun.has_value() ? 1.f : 0.f);
 
     setSpots(march, lights, *standInMaps);
+    march.caustics.set(lights.caustics, *standInCaustics);
 
     march.march = Vec4 {std::max(settings.density, 0.f),
                         std::clamp(settings.anisotropy, -0.95f, 0.95f),
                         static_cast<float>(std::max(settings.steps, 1)),
                         std::max(settings.maxDistance, 0.f)};
+    const auto& underWater = settings.underWater;
+    march.underWater =
+        Vec4 {std::max(underWater.density, 0.f),
+              std::clamp(settings.anisotropy * underWater.anisotropy, -0.95f, 0.95f),
+              std::clamp(underWater.contrast, 0.f, 0.95f),
+              0.f};
     march.target = Vec4 {1.f / static_cast<float>(marchWidth),
                          1.f / static_cast<float>(marchHeight),
                          static_cast<float>(frameIndex % 64),
@@ -178,7 +189,10 @@ bool LightShafts::render(GPU::Frame& frame,
     composite.scatteringImage = *scattering;
     composite.texelSize = Vec4 {
         1.f / static_cast<float>(width), 1.f / static_cast<float>(height), 0.f, 0.f};
-    composite.strength = Vec4 {std::max(settings.intensity, 0.f), 0.f, 0.f, 0.f};
+    composite.strength = Vec4 {std::max(settings.intensity, 0.f),
+                               1.f / static_cast<float>(marchWidth),
+                               1.f / static_cast<float>(marchHeight),
+                               settings.smooth ? 1.f : 0.f};
 
     {
         auto descriptor = GPU::RenderPassDescriptor {};

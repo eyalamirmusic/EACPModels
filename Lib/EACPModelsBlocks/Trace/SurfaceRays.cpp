@@ -79,7 +79,10 @@ void ShadowRayKernel::define()
 {
     auto p = threadPosition();
     auto ray = p.y * gridWidth() + p.x;
-    auto perPixel = unsignedInteger(maxTracedShadowLights) * common.samples;
+    auto everyLane = constant(static_cast<float>(maxTracedShadowLights));
+    auto lanes =
+        toUInt(select(lightIndices.w() > 0.5f, lightIndices.w(), everyLane));
+    auto perPixel = lanes * common.samples;
     auto pixel = ray / perPixel;
     auto withinPixel = ray - pixel * perPixel;
     auto lane = withinPixel / common.samples;
@@ -91,11 +94,20 @@ void ShadowRayKernel::define()
                              lightIndices.x(),
                              select(lane == 1u, lightIndices.y(), lightIndices.z()));
     auto random = traceRandomPair(pixel, sample * 3u + lane, common.frame, 1u);
-    auto towardLight = traceLightRay(
-        lights, toUInt(max(lightIndex, 0.f)), origin, random.first, random.second);
+    auto light = toUInt(max(lightIndex, 0.f));
+    auto towardLight =
+        traceLightRay(lights, light, origin, random.first, random.second);
+
+    // Past its range a light gives nothing for a shadow to take away.
+    auto record = light * static_cast<unsigned>(traceLightRecordCount);
+    auto placement = lights.read4(record);
+    auto range = lights.read4(record + 2u).w();
+    auto directional = placement.w() < 0.5f;
+    auto toCentre = placement.xyz() - origin;
+    auto reached = directional || range <= 0.f || length(toCentre) < range;
 
     auto facesLight = dot(towardLight.direction, surface.normal) > 0.f;
-    auto active = surface.present && lightIndex >= 0.f && facesLight;
+    auto active = surface.present && lightIndex >= 0.f && facesLight && reached;
 
     write(common.rays, ray * 2u, float4(origin, 0.f));
     write(common.rays,

@@ -21,12 +21,15 @@ struct VisibilityResolveKernel final : GPU::ComputeProgram
     GPU::Uniform<GPU::OutputBuffer> signal;
     GPU::Uniform<GPU::UInt> samples;
     GPU::Uniform<GPU::UInt> lanes;
+    // 1 for the channels past the lanes to read 1, as shadow channels no light
+    // has do, instead of repeating the lanes there are.
+    GPU::Uniform<GPU::UInt> restIsLit;
 
-    EACP_SHADER(visibility, surfaces, signal, samples, lanes)
+    EACP_SHADER(visibility, surfaces, signal, samples, lanes, restIsLit)
 };
 
 // The mean radiance of a pixel's active rays (ReflectionShadingKernel's
-// records), w 1; zero where none was active.
+// records), w 1; all zero where none was active.
 struct RadianceResolveKernel final : GPU::ComputeProgram
 {
     RadianceResolveKernel() { compile(); }
@@ -104,5 +107,8 @@ struct TracedLightingComposeKernel final : GPU::ComputeProgram
                 traced,
                 effects,
                 bouncedOn)
+
+private:
+    GPU::Float3 nearbyReflection();
 };
 } // namespace EACPModels::Blocks

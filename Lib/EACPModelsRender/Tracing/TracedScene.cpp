@@ -104,10 +104,9 @@ Blocks::TraceMaterial traceMaterialOf(const GpuMaterial& source,
     return material;
 }
 
-Vector<Blocks::TraceMaterial> makeTraceMaterials(const Model& model,
-                                                 const GpuModel& gpuModel)
+Vector<Blocks::TraceMaterial> makeTraceMaterials(const GpuModel& gpuModel,
+                                                 const TextureAverages& averages)
 {
-    auto averages = TextureAverages {model, gpuModel};
     auto materials = Vector<Blocks::TraceMaterial> {};
 
     for (const auto& material: gpuModel.materials)
@@ -180,7 +179,11 @@ TraceGeometry makeTraceGeometry(const Model& model, const GpuModel& gpuModel)
             geometry.scene.meshes.add(traceMeshOf(primitive));
     }
 
-    auto materials = makeTraceMaterials(model, gpuModel);
+    auto averages = TextureAverages {model, gpuModel};
+    auto materials = makeTraceMaterials(gpuModel, averages);
+
+    for (const auto& material: gpuModel.materials)
+        geometry.emissiveAverages.add(averages.colourOf(material.emissive).all);
 
     auto place = [&](const TracePlacement& placement, int meshIndex, int material)
     {
@@ -199,6 +202,7 @@ TraceGeometry makeTraceGeometry(const Model& model, const GpuModel& gpuModel)
         geometry.placements.add(placement);
         geometry.materials.add(hasMaterial ? materials[material]
                                            : Blocks::TraceMaterial {});
+        geometry.sourceMaterials.add(hasMaterial ? material : -1);
     };
 
     for (int i = 0; i < gpuModel.instances.size(); ++i)

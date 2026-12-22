@@ -8,6 +8,10 @@ using namespace eacp::GPU;
 
 namespace
 {
+// The least weight the new frame has on the most responsive surface
+// (withResponsiveness).
+constexpr auto responsiveWeight = 0.3f;
+
 Float3 toYCoCg(const Float3& rgb)
 {
     auto y = rgb.x() * 0.25f + rgb.y() * 0.5f + rgb.z() * 0.25f;
@@ -64,7 +68,8 @@ void TemporalResolveProgram::define()
     auto currentColour = toYCoCg(current);
     auto low = currentColour;
     auto high = currentColour;
-    auto nearest = at(motionImage, 0.f, 0.f);
+    auto motionHere = at(motionImage, 0.f, 0.f);
+    auto nearest = motionHere;
 
     for (int y = -1; y <= 1; ++y)
         for (int x = -1; x <= 1; ++x)
@@ -86,7 +91,9 @@ void TemporalResolveProgram::define()
     auto history = toYCoCg(sampleCatmullRom(historyImage, previousUv, texelSize));
     auto clipped = clipToBox(history, low, high);
 
-    auto weight = parameters.x();
+    auto responsiveness = clamp(motionHere.w() - 1.f, 0.f, 1.f);
+    auto weight = parameters.x()
+                  + max(responsiveWeight - parameters.x(), 0.f) * responsiveness;
     auto currentWeight = weight / (currentColour.x() + 1.f);
     auto historyWeight = (1.f - weight) / (max(clipped.x(), 0.f) + 1.f);
     auto blended = (currentColour * currentWeight + clipped * historyWeight)

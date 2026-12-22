@@ -115,25 +115,29 @@ into a pass the caller opened.
 
 | Module | What it has |
 | --- | --- |
-| `Program/` | `ComposedProgram`, a `ShaderProgram` whose authoring calls are public so shading functions outside `define()` can use them; `makeBlockVariants` |
+| `Program/` | `ComposedProgram`, a `ShaderProgram` whose authoring calls are public so shading functions outside `define()` can use them; `makeBlockVariants`; `PipelinePrograms`, a prepared program kept for each pipeline a block is asked to draw in |
 | `Mesh/` | Vertex layouts from 20 to 32 bytes (`PositionNormalVertex`, `PackedPositionNormalVertex`, `PositionNormalColourVertex`, `PositionNormalUvVertex`), or a game's own; `GpuMesh` and `uploadMesh` from an `ExtractedMesh` |
 | `Culling/` | `Frustum`, `BoundingSphere` |
 | `Instances/` | `InstanceLists` (each mesh's instances this frame), `InstanceStreams` (one pass's instances on the GPU), `drawInstances` |
 | `Shadows/` | `ShadowMap`, `fitOrthographicShadow`, `ShadowCasters`, and `ShadowReceiverUniforms` with `sampleShadow` for a game's fragment shader; `CascadedShadowMap`, `fitShadowCascades` and `CascadedShadowReceiverUniforms` for a view that reaches further than one map covers; `SpotShadowMaps` and `PointShadowMap` for local lights, read with `sampleSpotShadow` and `samplePointShadow`; `ShadowTargets.h`, the target, caster pipeline and caster pass every map is made of |
-| `Shading/` | `Shading::` functions (lambert, wrapped diffuse, specular, rim, hemisphere ambient, haze, value noise, `shadeStylised`), `ToneCurve`, and the uniform groups in `SceneUniforms.h` |
-| `Sky/` | `GradientSkyProgram`: a gradient and a sun glow behind everything |
+| `Shading/` | `Shading::` functions (lambert, wrapped diffuse, specular, rim, hemisphere ambient, haze, value noise, `shadeStylised`), `ToneCurve`, the uniform groups in `SceneUniforms.h`, and `Wetness` with `WetnessUniforms`: rain-darkened stone, and puddles the drops ring |
+| `Sky/` | `GradientSkyProgram`: a gradient and a sun glow behind everything; `Atmosphere`: a physical sky with sun, moon, stars and storm clouds, whose CPU tables give the lights at the ground and the sky's spherical harmonics, and which `AtmosphereTextures` and `AtmosphereSkyProgram` draw behind a scene or into a cube |
 | `Bloom/` | `Bloom`, a physically based bloom (13-tap downsample with a Karis average on the first level, tent upsample) in half-size RGBA16Float levels it owns; `BloomCompositeUniforms` with `composeBloom` for a game's present program, or `BloomCompositeProgram`; `BloomSettings` |
-| `GBuffer/` | `GBufferTargets`, a thin G-buffer of two RGBA16Float targets (world normal and roughness; motion in uv, view depth and coverage) and their depth, and `makeGBufferTexels` with `motionInUv` for a game's prepass program |
+| `GBuffer/` | `GBufferTargets`, a thin G-buffer of two RGBA16Float targets (world normal and roughness; motion in uv, view depth and coverage) and their depth, and `makeGBufferTexels` with `motionInUv` for a game's prepass program; `DepthPriming`, which starts the scene pass from the prepass's depth |
 | `Temporal/` | `TemporalAntialiasing`, a resolve that blends the scene with its reprojected history (`TemporalResolveProgram`); `getTemporalJitter`, `getJitteredProjection`, `getMotionInUv`; `TemporalSettings` |
+| `Effects/` | `SceneEffect`s, drawn over a finished scene in HDR and hidden by its depth: `Waterfall` (a torn, refracting sheet and its foam), `Flames` (with `flameFlicker` for their light) and `LightningBolt`; the first two may show in still water (`EffectMirror`). The PBR renderer draws `RenderOptions::effects` |
 | `Exposure/` | `AutoExposure`, the scene's mean log luminance measured and adapted on the GPU into a 1 x 1 texture; `ExposureUniforms` with `exposureOf` for a game's present program; `AutoExposureSettings`, `adaptLuminance` |
 | `Grading/` | `ColourGradingUniforms` with `applyColourGrading` (contrast, saturation, lift, gamma, gain) for a game's present program; `ColourGradingSettings`, `gradeColour` |
 | `Lens/` | `LensUniforms` with `loadThroughLens` (chromatic aberration and barrel distortion), `applyVignette` and `applyGrain` for a game's present program, packed by `packLens`; the star streaks `Bloom::render` draws; `LensSettings` |
-| `Particles/` | `Particles`, fireflies, pollen and dust motes placed in the vertex shader from the time alone: soft round sprites, `Emissive` or `Lit` by the scene's lights through the sun's cascades; `ParticleField` |
+| `Particles/` | Two systems. `Particles`, fireflies, pollen and dust motes placed in the vertex shader from the time alone: soft round sprites, `Emissive` or `Lit` by the scene's lights through the sun's cascades; `ParticleField`. `ParticleSystem`, simulated in compute and drawn as soft, lit quads; `ParticlePresets.h` has rain, splashes, mist, fireflies, leaves and a waterfall's spray; `RainHits`, the same drops' landings on the CPU. The PBR renderer has them as `RenderOptions::particles` and `RenderOptions::particleSystem` |
 | `Present/` | `ScaledTarget`, the scene drawn at fewer pixels and presented to the frame through `UpscaleProgram` (a sharp Catmull-Rom filter without ringing), for a renderer without the depth and motion `TemporalUpscaling` needs |
 | `Quality/` | `QualityGovernor`, a level picked from the GPU's frame times; `ResolutionSetting`, the render scale a person picks or Auto within a pixel budget |
 | `Trace/` | Ray tracing: `Tracer` (`makeTracer`) on eacp's ray queries, hardware where the device has them and eacp's compute fallback elsewhere, camera and G-buffer rays, shading at hits, `TraceDenoiser` (temporal accumulation and a-trous passes); `TracedLighting`, ray-traced reflections, shadows, ambient occlusion and one-bounce global illumination from a G-buffer; `RayTracingTier` (`chooseRayTracingTier`: `Full`, or `Reduced` on the web) |
 | `Volumetrics/` | `LightShafts`, the light a thin haze scatters toward the camera, marched against the shadow maps for a sun and up to `maxLightShaftSpots` spots; `LightShaftSettings` |
 | `Focus/` | `DepthOfField`, a thin lens's circle of confusion (`circleOfConfusion`) from the G-buffer's view depth, near and far in one gather; `DepthOfFieldSettings` |
+| `Water/` | Two systems. `WaterSettings` with `WaterUniforms`, a pool's procedural waves, rings and caustics worked out in the shader from the time alone, which the PBR renderer draws with `RenderOptions::water`. `RippleSimulation`, a wave equation in compute that drops and strokes disturb, read with `RippleReceiver`; `WaterCaustics`, the light the rippled surface throws, read with `CausticReceiver`; `WindWaves`, and the optics of a surface and its depths (`dielectricFresnel`, `WaterMedium`), which the PBR renderer draws with `RenderOptions::waterSurface` |
+| `Shelter/` | `ShelterMap`, the height of what stands over the ground, so that rain, splashes and `Wetness` leave dry what is under a roof |
+| `Wind/` | `Wind`, a lean, gusts and flutter for vertices with a sway and a phase, one function for shaders and the CPU. In the PBR renderer `letSway` names the materials `RenderOptions::wind` moves |
 
 - **Variants.** A program's only variants are two pipeline overrides,
   `blocksShadowFilter` (0, 1, 4, 9 or 16 taps) and `blocksToneCurve` (0 to
@@ -184,6 +188,18 @@ into a pass the caller opened.
   volume (`ShadowSettings::cullCasters`) and is kept while its light and they
   are still (`reuseMaps`); `farCascadeInterval` draws the far cascades by
   turns. `SceneDraws::shadows` counts what was drawn, culled and reused.
+- **The PBR renderer under a live sky.** `Renderer::setAtmosphere(atmosphere)`
+  lights the scene from an `Atmosphere` in place of an `EnvironmentLighting`,
+  every frame it changes, and draws it as the sky with
+  `RenderOptions::showSky`, sharp at every pixel and with its motion in the
+  G-buffer. Diffuse light is the newest atmosphere's at once; the reflected
+  cube (`AtmosphereLighting`) is baked over seven frames into a second cube
+  and exchanged whole, scaled in between to the newest sky's brightness.
+  `KeyLight::apply(gpuModel, atmosphere.getKeyLight())` puts the sun or the
+  moon on the model as its first directional light, so shadows, traced rays,
+  light shafts and fog follow it, and holds its direction for the first
+  twentieth of a degree so that a slow sun's shadows do not crawl.
+  `setAtmosphereNow` with `resetTemporalHistory` jumps in time.
 - **Bloom.** `Bloom::render(frame, hdrTarget, settings)`, with no pass open,
   downsamples the resolved HDR scene through `mipCount` half-size levels
   and tent-filters back up, each level adding to the one above, in passes of
@@ -668,7 +684,8 @@ Auto, which draws a window of up to 2560 x 1440 pixels in full and a larger one
 (or, at `Reduced` quality in the apps that use the PBR renderer, one larger
 than 1280 x 720) at about that many, upscaled. `--still out.png` draws any of them off-screen, `--settings-open`
 with the panel in the picture; `--size 1920x1080` and `--render-scale 0.5` set
-the picture's size and scale (the Vault takes `--width` and `--height`).
+the picture's size and scale (the Vault takes `--width` and `--height`, and
+SunkenTemple has only `--size`).
 
 - **Viewer**: any `.glb`, `.gltf`, `.obj` or `.blend`, with an `.hdr`
   environment. Every model it opens reloads when the file changes, and
@@ -799,6 +816,27 @@ the picture's size and scale (the Vault takes `--width` and `--height`).
   colour grading, `T` ray tracing, `H` the haze, `D` depth of field,
   `=`/`-` exposure. `--bench` prints
   the time importing the vault and an off-screen frame take.
+- **SunkenTemple**: a flooded jungle temple through a minute-long day (dawn,
+  a storm, dusk, a moonlit night) under a live `Atmosphere`, over water with
+  ripples and caustics, seen along a looping flight that dips under it. Rain
+  rings the pool, splashes off the stone, darkens it and fills puddles that
+  last the night; lightning flickers over it (at most two flashes in any
+  second); the wind that slants the rain sways the plants; the guardian pours
+  a waterfall, fires burn in the braziers, and mist, leaves and fireflies
+  come and go with the hour. `Assets/src/SunkenTemple.py` generates it, with
+  `SunkenTemplePlants.py`. The web and phones embed a lighter export of the
+  same scene, `Assets/SunkenTempleLight.glb` (`SUNKEN_TEMPLE_LIGHT_ASSET`
+  embeds it elsewhere): textures of half the size, fewer plants and coarser
+  carvings. Drag on the water to ripple it and anywhere else to orbit; a
+  double click returns to the flight. `1`–`4` jump to the dawn, storm, dusk
+  and night, `Space` stops the hour, `F` switches cameras, `R` reframes, and
+  the other keys are the Vault's (`H` is the mist, which the Settings button
+  also turns on and off). `--still out.png --time 40` renders a picture without a window
+  (`--frames` to advance first, `--sequence 8` to write the last eight too,
+  `--size WxH`, `--orbit`, `--stir` for a drag on the water, `--hour 47` for
+  another time's light and weather, `--no-rt`, `--reduced` for the web's and
+  phones' settings), `--bench` times frames through the loop, and
+  `--check-flight` measures how close the camera comes to the stone.
 - **BlocksScene**: a scene built from `eacp-models-blocks` rather than
   opened from a file: instanced cubes and spheres on a ground, shadowed,
   hazed and under a gradient sky, with the camera turning round it.
@@ -812,7 +850,8 @@ through the browser's chooser and drops on the canvas, and for iOS and
 Android. On those three each carries its default model inside the app (the
 Viewer `Assets/MultiMaterial.glb`, LitScene the room, AnimatedCharacter
 `Assets/TwoBoneRig.glb`, ClockworkWorkshop the workshop, Conservatory the
-palm house and Vault the vault on every platform). On a touch screen one finger orbits, a double tap
+palm house, Vault the vault and SunkenTemple the temple on every platform).
+On a touch screen one finger orbits, a double tap
 frames the model, and two fingers pinch to zoom and drag to pan.
 
 On the web `cmake --build build-web --target web-pages` writes each demo as
