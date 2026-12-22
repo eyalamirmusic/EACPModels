@@ -314,6 +314,13 @@ DrawLists collectDrawLists(const GpuModel& model,
 
             auto add = [&](const InstancePose& pose, const InstanceBatch* batch)
             {
+                if (batch == nullptr
+                    && isVanished(primitive, skinned, pose.worldMatrix))
+                {
+                    ++lists.culled;
+                    return;
+                }
+
                 if (batch == nullptr && cullViewProjection.has_value()
                     && !isDrawInView(
                         localFrustum(*cullViewProjection, pose.worldMatrix),
@@ -680,6 +687,13 @@ VisibleInstances
 {
     auto visible = VisibleInstances {};
     visible.count = batch.count();
+
+    if (isVanished(primitive, skinned, nodeWorld, &batch))
+    {
+        visible.culled = visible.count;
+        visible.count = 0;
+        return visible;
+    }
 
     if (!cullViewProjection.has_value() || !staysInsideBounds(primitive, skinned))
         return visible;
@@ -1138,8 +1152,15 @@ void Renderer::drawGBuffer(GPU::Frame& frame,
         auto& shader = gBufferShaderFor(key);
         auto index = indexOf(instance);
         shader.modelMatrix = item.pose.worldMatrix;
+        // One that was not drawn last frame has no motion of its own, rather
+        // than that of growing out of its node's origin.
+        auto wasDrawn = hasPrevious
+                        && !isVanished(primitive,
+                                       item.skinned,
+                                       previousFrame.worldMatrices[index],
+                                       item.batch);
         shader.previousModelMatrix =
-            hasPrevious ? previousFrame.worldMatrices[index] : item.pose.worldMatrix;
+            wasDrawn ? previousFrame.worldMatrices[index] : item.pose.worldMatrix;
         shader.normalMatrix = item.pose.normalMatrix;
         shader.viewProjection = jittered;
         shader.currentViewProjection = current;

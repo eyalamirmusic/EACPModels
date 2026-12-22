@@ -24,6 +24,23 @@ bool isDrawInView(const Blocks::Frustum& frustum,
                   const GpuPrimitive& primitive,
                   bool skinned);
 
+// An animation hides a node by scaling it to 1e-4 or less. At that scale
+// anything up to about three metres across is under half a millimetre, which
+// no pass can show. Both limits have to hold: a model converted from
+// millimetres (0.001) keeps its smallest parts by its scale, and a huge or
+// micron-authored one stays by its size.
+inline constexpr auto vanishedScale = 5e-4f;
+inline constexpr auto vanishedSize = 5e-4f;
+
+// Whether a draw has shrunk to nothing, so every pass leaves it out: all three
+// axes, so a flattened one stays. A batch vanishes when all its instances do.
+// What may leave its bounds never does; a skinned primitive's joints place it
+// whatever its node's scale.
+bool isVanished(const GpuPrimitive& primitive,
+                bool skinned,
+                const Mat4& worldMatrix,
+                const InstanceBatch* batch = nullptr);
+
 // Packs the batch's instances whose bounding spheres are in the frustum,
 // which is local to the batch's node, in their order; all of them where the
 // primitive does not stay inside its bounds.
