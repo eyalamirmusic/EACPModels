@@ -395,19 +395,25 @@ if (EMSCRIPTEN)
 
         # Each page's SwiftShader spreads its draws over every core, so pages
         # side by side slow each other far more than they gain: six at once on
-        # four cores take three to four times as long each, past the page's
-        # 30-second deadline for its frames. Three processors apiece lets
-        # `ctest -j 6` run two at a time, which takes about as long overall.
+        # four cores take three to four times as long each. Three processors
+        # apiece lets `ctest -j 6` run two at a time, which takes about as long
+        # overall.
+        #
+        # Nearly all of a page's time is SwiftShader compiling the pipelines of
+        # its first frame, which takes the heaviest scenes 30 seconds or more on
+        # a CI runner, hence a longer deadline than a GPU needs. The launcher's
+        # own limit is 120 seconds, and ctest's is above both so that whichever
+        # is hit reports why.
         if (EACP_WEB_CHROME)
             foreach (name ${golden_names})
                 eacp_web_launch_command(command GoldenPage headless
-                        ARGUMENTS ${name})
+                        ARGUMENTS ${name} --timeout 90)
                 add_test(NAME WebGolden.${name}
                         COMMAND ${command}
                         WORKING_DIRECTORY "$<TARGET_FILE_DIR:GoldenPage>")
                 set_tests_properties(WebGolden.${name} PROPERTIES
                         FAIL_REGULAR_EXPRESSION "Aborted;aborted:;Assertion failed;WebGPU: ;page error: ;unhandled rejection: "
-                        TIMEOUT 60
+                        TIMEOUT 150
                         PROCESSORS 3)
             endforeach ()
         endif ()
