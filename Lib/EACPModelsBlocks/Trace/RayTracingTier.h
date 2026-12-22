@@ -2,6 +2,8 @@
 
 #include "TraceTypes.h"
 
+#include <functional>
+
 // How much tracing a device is given: the resolution rays are traced at, how
 // many go out per pixel, how far reflections reach down the roughness range
 // and how hard the denoiser works. A game takes the tier chosen for its
@@ -28,6 +30,15 @@ struct RayTracingTier
     // The denoiser's a-trous passes.
     int denoiserIterations = 3;
 
+    // Whether ambient occlusion is traced at all: off, a request for it is
+    // ignored and its buffers are not made.
+    bool occlusion = true;
+
+    // The most the traced lighting's grid-sized buffers may take together
+    // (tracedLightingBytes): the grid shrinks to fit, and tracing stops where
+    // even minimumBudgetedTracePixels would not. 0 leaves it unbounded.
+    std::int64_t memoryBudgetBytes = 0;
+
     bool operator==(const RayTracingTier&) const = default;
 };
 
@@ -37,8 +48,19 @@ enum class RayTracingProfile
     Full,
     // The web's: a quarter of the pixels, one ray of each kind, a narrower
     // roughness range and a lighter denoiser.
-    Reduced
+    Reduced,
+    // A phone's: Reduced without ambient occlusion, its grid shrunk to fit
+    // mobileTraceMemoryBudget.
+    Mobile
 };
+
+// What the Mobile profile's traced lighting may allocate, a small share of a
+// phone's memory.
+inline constexpr std::int64_t mobileTraceMemoryBudget = std::int64_t {96} << 20;
+
+// The fewest trace pixels a budgeted tier traces with, about 160 x 90: below
+// them the lighting is too coarse to be worth its cost.
+inline constexpr int minimumBudgetedTracePixels = 160 * 90;
 
 RayTracingTier makeRayTracingTier(RayTracingProfile profile);
 
@@ -78,4 +100,11 @@ std::int64_t largestTraceBytesPerPixel(const RayTracingTier& tier);
 TraceGridSize fitTraceGrid(const TraceGridSize& grid,
                            const RayTracingTier& tier,
                            std::int64_t maxBytes = maxTraceBindingBytes);
+
+// The grid, shrunk evenly on both sides where needed, so that bytesOf(grid)
+// stays within maxBytes; 1 x 1 at the least.
+TraceGridSize
+    shrinkTraceGrid(const TraceGridSize& grid,
+                    const std::function<std::int64_t(const TraceGridSize&)>& bytesOf,
+                    std::int64_t maxBytes);
 } // namespace EACPModels::Blocks

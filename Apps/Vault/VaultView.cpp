@@ -268,7 +268,7 @@ std::string VaultView::statusLine() const
 
 void VaultView::updateTitle()
 {
-    auto title = statusLine();
+    auto title = withTouchNavigationHint(statusLine());
 
     if (title == shownTitle)
         return;

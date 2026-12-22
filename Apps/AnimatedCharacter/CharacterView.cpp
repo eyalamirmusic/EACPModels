@@ -167,7 +167,7 @@ std::string CharacterView::statusLine() const
 
 void CharacterView::updateTitle()
 {
-    auto title = "Animated Character - " + statusLine();
+    auto title = withTouchNavigationHint("Animated Character - " + statusLine());
 
     if (title == shownTitle)
         return;

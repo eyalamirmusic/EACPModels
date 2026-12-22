@@ -66,6 +66,51 @@ struct TracedLightingSettings
     bool anyEnabled() const { return reflections || shadows || occlusion; }
 };
 
+// The settings as the tier allows them: occlusion off where the tier traces
+// none.
+TracedLightingSettings
+    tracedSettingsWithinTier(const TracedLightingSettings& settings);
+
+// The bytes of each grid-sized buffer TracedLighting makes for a grid, 0 for
+// one it does not make: the scratch both layers share, then one layer's own
+// (its denoisers' together).
+struct TracedLightingBufferBytes
+{
+    std::int64_t rays = 0;
+    std::int64_t hits = 0;
+    std::int64_t visibility = 0;
+    std::int64_t radiance = 0;
+
+    std::int64_t surfaces = 0;
+    std::int64_t reflectionSignal = 0;
+    std::int64_t shadowSignal = 0;
+    std::int64_t occlusionSignal = 0;
+    std::int64_t traced = 0;
+    std::int64_t denoisers = 0;
+
+    std::int64_t scratch() const;
+    std::int64_t layer() const;
+};
+
+TracedLightingBufferBytes
+    tracedLightingBufferBytes(const TraceGridSize& grid,
+                              const TracedLightingSettings& settings);
+
+// Everything TracedLighting allocates per trace grid for these settings: the
+// shared scratch, the opaque layer and, with reflections on, the overlay
+// layer renderOverlay adds (counted whether or not a scene has see-through
+// surfaces). The scene's geometry and materials are not included.
+std::int64_t tracedLightingBytes(const TraceGridSize& grid,
+                                 const TracedLightingSettings& settings);
+
+// The grid both layers trace a width x height G-buffer at: the tier's scale,
+// fitted to one binding's limit and, for a budgeted tier, shrunk until
+// tracedLightingBytes fits its budget. Empty (no tracing) where a budgeted
+// grid would fall under minimumBudgetedTracePixels.
+TraceGridSize tracedLightingGrid(int width,
+                                 int height,
+                                 const TracedLightingSettings& settings);
+
 class TracedLighting
 {
 public:
@@ -144,6 +189,10 @@ public:
 
     int frameIndex() const { return opaque.frameCount; }
 
+    // The bytes of the grid-sized buffers made so far, the quantity
+    // tracedLightingBytes estimates.
+    std::int64_t gridBufferBytes() const;
+
 private:
     struct Kernels;
 
@@ -166,14 +215,16 @@ private:
 
     bool canTrace(const TracedLightingSettings& settings) const;
     bool prepare(Layer& layer,
-                 const GPU::Texture& surfaceImage,
+                 const TraceGridSize& size,
                  const TracedLightingSettings& settings);
     void traceLayer(GPU::ComputePass& pass,
                     Layer& layer,
                     const GPU::Texture& motionImage,
                     const TraceCamera& camera,
                     const TracedLightingSettings& settings);
-    GPU::Buffer& sizedBuffer(std::optional<GPU::Buffer>& buffer, std::int64_t bytes);
+    void sizedBuffer(std::optional<GPU::Buffer>& buffer, std::int64_t bytes);
+    void reportBudgetedGrid(const TraceGridSize& size,
+                            const TracedLightingSettings& settings);
 
     OwningPointer<Tracer> tracer;
     OwningPointer<Kernels> kernels;

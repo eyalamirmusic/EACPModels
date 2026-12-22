@@ -16,6 +16,8 @@ if (TARGET eacp-models-render)
             RallyCockpit Vault Viewer)
 endif ()
 
+set(EACP_MODELS_TOUCH_HINT "On a touch screen, drag two fingers up or down to move forward and back, and pinch to zoom.")
+
 # On the web web-pages writes each demo as one self-contained page, listed by
 # an index.html beside them, to <build>/WebPages.
 foreach (app IN LISTS apps)

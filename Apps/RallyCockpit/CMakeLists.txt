@@ -4,7 +4,7 @@ eacp_add_app(RallyCockpit
         Still.cpp
         BUNDLE_ID com.eacpmodels.rallycockpit
         DISPLAY_NAME "Rally Cockpit"
-        DESCRIPTION "A rally car's cockpit on a wet forest road on an overcast, misty day.")
+        DESCRIPTION "A rally car's cockpit on a wet forest road on an overcast, misty day. ${EACP_MODELS_TOUCH_HINT}")
 
 target_link_libraries(RallyCockpit PRIVATE eacp-models-render)
 set_target_properties(RallyCockpit PROPERTIES MACOSX_BUNDLE TRUE)

@@ -1,7 +1,7 @@
 eacp_add_app(Viewer Main.cpp
         BUNDLE_ID com.eacpmodels.viewer
         DISPLAY_NAME "Blender Model Viewer"
-        DESCRIPTION "A GPU view that will show a model exported from Blender.")
+        DESCRIPTION "A GPU view that will show a model exported from Blender. ${EACP_MODELS_TOUCH_HINT}")
 
 target_link_libraries(Viewer PRIVATE eacp-models-render)
 set_target_properties(Viewer PROPERTIES MACOSX_BUNDLE TRUE)

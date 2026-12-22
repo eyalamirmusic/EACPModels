@@ -13,6 +13,30 @@ using namespace eacp::GPU;
 
 constexpr float splineTaps[] = {3.f / 8.f, 1.f / 4.f, 1.f / 16.f};
 
+constexpr auto buffersOfEachKind = 2;
+constexpr auto bufferKinds = 3;
+constexpr auto recordBytes = static_cast<std::int64_t>(sizeof(Vec4));
+constexpr auto resultTexelBytes = std::int64_t {8};
+
+std::int64_t textureBytes(const std::optional<Texture>& texture)
+{
+    if (!texture.has_value())
+        return 0;
+
+    return static_cast<std::int64_t>(texture->width()) * texture->height()
+           * resultTexelBytes;
+}
+
+std::int64_t bufferBytes(const Vector<Buffer>& buffers)
+{
+    auto bytes = std::int64_t {0};
+
+    for (const auto& buffer: buffers)
+        bytes += buffer.size();
+
+    return bytes;
+}
+
 Buffer zeroedRecords(int count)
 {
     auto records = Vector<Vec4>(count);
@@ -21,7 +45,7 @@ Buffer zeroedRecords(int count)
 
 bool allValid(const Vector<Buffer>& buffers)
 {
-    return buffers.size() == 2
+    return buffers.size() == buffersOfEachKind
            && std::all_of(buffers.begin(),
                           buffers.end(),
                           [](const Buffer& buffer) { return buffer.isValid(); });
@@ -209,7 +233,7 @@ bool TraceDenoiser::resize(int width, int height)
     historyGuides.clear();
     scratch.clear();
 
-    for (int i = 0; i < 2; ++i)
+    for (int i = 0; i < buffersOfEachKind; ++i)
     {
         histories.add(zeroedRecords(pixels));
         historyGuides.add(zeroedRecords(pixels));
@@ -312,6 +336,24 @@ void TraceDenoiser::denoise(ComputePass& pass,
     toTexture->source = *current;
     toTexture->target = *texture;
     pass.dispatch(*toTexture, currentWidth, currentHeight);
+}
+
+std::int64_t traceDenoiserBytes(int width, int height)
+{
+    auto pixels =
+        static_cast<std::int64_t>(std::max(width, 0)) * std::max(height, 0);
+
+    if (pixels == 0)
+        return 0;
+
+    auto records = pixels * recordBytes * buffersOfEachKind * bufferKinds;
+    return records + pixels * resultTexelBytes + resultTexelBytes;
+}
+
+std::int64_t TraceDenoiser::allocatedBytes() const
+{
+    return bufferBytes(histories) + bufferBytes(historyGuides) + bufferBytes(scratch)
+           + textureBytes(texture) + textureBytes(stillMotion);
 }
 
 const Texture* TraceDenoiser::result() const

@@ -188,9 +188,10 @@ struct ShowcaseView final : TouchNavigable<GPU::GPUView>
     void updateTitle()
     {
         if (auto* window = getWindow())
-            window->setTitle(Strings::format("Material Showcase - {} - {}",
-                                             modelTitle,
-                                             environments[environmentIndex].name));
+            window->setTitle(withTouchNavigationHint(
+                Strings::format("Material Showcase - {} - {}",
+                                modelTitle,
+                                environments[environmentIndex].name)));
     }
 
     void loadFiles(const ShowcaseInputs& inputs)

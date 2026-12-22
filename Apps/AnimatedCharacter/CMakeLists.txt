@@ -3,7 +3,7 @@ eacp_add_app(AnimatedCharacter
         CharacterView.cpp
         BUNDLE_ID com.eacpmodels.animatedcharacter
         DISPLAY_NAME "Animated Character"
-        DESCRIPTION "Plays, scrubs and crossfades the clips of a skinned glTF character.")
+        DESCRIPTION "Plays, scrubs and crossfades the clips of a skinned glTF character. ${EACP_MODELS_TOUCH_HINT}")
 
 target_link_libraries(AnimatedCharacter PRIVATE eacp-models-render)
 set_target_properties(AnimatedCharacter PROPERTIES MACOSX_BUNDLE TRUE)

@@ -3,7 +3,7 @@ eacp_add_app(LitScene
         LitSceneView.cpp
         BUNDLE_ID com.eacpmodels.litscene
         DISPLAY_NAME "Lit Scene"
-        DESCRIPTION "A room lit by punctual lights with shadows, and a camera fly-through.")
+        DESCRIPTION "A room lit by punctual lights with shadows, and a camera fly-through. ${EACP_MODELS_TOUCH_HINT}")
 
 target_link_libraries(LitScene PRIVATE eacp-models-render)
 set_target_properties(LitScene PROPERTIES MACOSX_BUNDLE TRUE)

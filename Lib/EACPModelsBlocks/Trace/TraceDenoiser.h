@@ -111,6 +111,11 @@ struct SignalToTextureKernel final : GPU::ComputeProgram
     EACP_SHADER(source, target)
 };
 
+// What a TraceDenoiser sized width x height allocates: two histories, two
+// history guides and two scratch buffers of one float4 record per pixel, the
+// half-float result texture, and a one-texel still motion texture.
+std::int64_t traceDenoiserBytes(int width, int height);
+
 class TraceDenoiser
 {
 public:
@@ -144,6 +149,9 @@ public:
 
     int width() const { return currentWidth; }
     int height() const { return currentHeight; }
+
+    // The bytes of the buffers and textures resize made, 0 before it.
+    std::int64_t allocatedBytes() const;
 
 private:
     bool prepareKernels();

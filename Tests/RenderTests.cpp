@@ -921,17 +921,32 @@ auto tBrdfLutOrientation = test("Render/BrdfLutReadsRoughnessTopDown") = []
     check(std::abs(rough.x - roughTotal) < 0.06f);
 };
 
-auto tTracingAffordable = test("DeviceQuality/onlyFullQualityAffordsRayTracing") = []
+auto tTracingAffordable =
+    test("DeviceQuality/phonesTraceWithinABudgetSoftwareRasterisersDoNot") = []
 {
-    check(rayTracingIsAffordable(DeviceQuality::Full));
-    check(!rayTracingIsAffordable(DeviceQuality::Reduced));
+    check(rayTracingIsAffordable(DeviceQuality::Full, false));
+    check(rayTracingIsAffordable(DeviceQuality::Full, true));
+    check(rayTracingIsAffordable(DeviceQuality::Reduced, false));
+    check(!rayTracingIsAffordable(DeviceQuality::Reduced, true));
 
-    auto expected = qualityForThisDevice() == DeviceQuality::Full;
+    auto expected = qualityForThisDevice() == DeviceQuality::Full
+                    || !drawsOnSoftwareRasteriser();
     check(rayTracingIsAffordable() == expected);
 
-    if (eacp::Platform::isWeb() || eacp::Platform::isIOS()
-        || eacp::Platform::isAndroid())
-        check(!rayTracingIsAffordable(), "not on the web or a phone");
+    auto grid = reducedTraceGrid();
+    check(grid.pixels() >= Blocks::minimumBudgetedTracePixels);
+    check(reducedTraceBytes() <= Blocks::mobileTraceMemoryBudget);
+    check(!tracedLightingFor(DeviceQuality::Reduced).occlusion);
+    check(tracedLightingFor(DeviceQuality::Full).occlusion);
+
+    auto options = RenderOptions {};
+    enableRayTracedLighting(options, DeviceQuality::Reduced, 1.f);
+    check(options.rtReflections && options.rtShadows && !options.rtAo);
+    check(options.rayTracingTier.memoryBudgetBytes
+          == Blocks::mobileTraceMemoryBudget);
+
+    enableRayTracedLighting(options, DeviceQuality::Full, 1.f);
+    check(options.rtAo && options.rayTracingTier.memoryBudgetBytes == 0);
 };
 
 auto tQualityBudget = test("DeviceQuality/reducedQualityDrawsAboutAMegapixel") = []

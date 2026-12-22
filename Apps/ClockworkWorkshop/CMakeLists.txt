@@ -4,7 +4,7 @@ eacp_add_app(ClockworkWorkshop
         WorkshopView.cpp
         BUNDLE_ID com.eacpmodels.clockworkworkshop
         DISPLAY_NAME "Clockwork Workshop"
-        DESCRIPTION "A cinematic loop through a candle-lit clockwork workshop at night.")
+        DESCRIPTION "A cinematic loop through a candle-lit clockwork workshop at night. ${EACP_MODELS_TOUCH_HINT}")
 
 target_link_libraries(ClockworkWorkshop PRIVATE eacp-models-render)
 set_target_properties(ClockworkWorkshop PROPERTIES MACOSX_BUNDLE TRUE)

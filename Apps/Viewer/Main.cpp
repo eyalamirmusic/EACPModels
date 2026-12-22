@@ -115,8 +115,8 @@ struct ViewerView final : TouchNavigable<GPU::GPUView>
                                        update.path.str()));
 
         if (auto* window = getWindow())
-            window->setTitle(Strings::format("Blender Model Viewer - {}",
-                                             update.path.fileName()));
+            window->setTitle(withTouchNavigationHint(Strings::format(
+                "Blender Model Viewer - {}", update.path.fileName())));
     }
 
     void reportError(const std::string& error)
