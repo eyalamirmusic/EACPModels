@@ -5,7 +5,7 @@ eacp_add_app(LitScene
         DISPLAY_NAME "Lit Scene"
         DESCRIPTION "A room lit by punctual lights with shadows, and a camera fly-through. ${EACP_MODELS_TOUCH_HINT}")
 
-target_link_libraries(LitScene PRIVATE eacp-models-render)
+target_link_libraries(LitScene PRIVATE eacp-models-ui)
 set_target_properties(LitScene PROPERTIES MACOSX_BUNDLE TRUE)
 
 # The room comes from the repository's own assets (Assets/LitRoom.glb), which

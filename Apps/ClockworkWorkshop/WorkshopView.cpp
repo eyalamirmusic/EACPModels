@@ -108,6 +108,7 @@ WorkshopView::WorkshopView(const std::optional<FilePath>& file)
     options.bloom = workshopBloom();
     enableRayTracedLighting(options, quality, workshopAoRadius);
     setRayTracing(rayTracingIsAffordable(quality));
+    addSettings();
 
     navigation.sensitivity = workshopOrbitSensitivity;
 
@@ -126,6 +127,24 @@ WorkshopView::WorkshopView(const std::optional<FilePath>& file)
         sceneName = "Material grid (the workshop did not load)";
         useNightEnvironment();
     }
+}
+
+void WorkshopView::addSettings()
+{
+    settings.onResolutionChange = [this] { updateContinuous(); };
+    settings.addToggle(
+        "Ray tracing",
+        [this] { return options.anyRayTracing(); },
+        [this](bool on)
+        {
+            setRayTracing(on);
+            updateTitle();
+        });
+}
+
+void WorkshopView::updateContinuous()
+{
+    setContinuous(workshop.hasAnimations() || resolution.upscales());
 }
 
 bool WorkshopView::loadScene(ImportResult result, const std::string& name)
@@ -150,7 +169,7 @@ bool WorkshopView::loadScene(ImportResult result, const std::string& name)
 
     camera.reset(workshop.getModel(), workshop.getGpuModel().bounds);
     keepWithinLimits(camera.orbit, navigation);
-    setContinuous(workshop.hasAnimations());
+    updateContinuous();
     useNightEnvironment();
     flickerCandles();
 
@@ -290,20 +309,9 @@ void WorkshopView::update(Threads::FrameTime time)
     updateTitle();
 }
 
-// Reduced quality draws about reducedRenderPixelBudget pixels and upscales
-// the rest; Full draws every pixel.
-void WorkshopView::chooseRenderScale(Graphics::Point pixelSize)
-{
-    options.renderScale = quality == DeviceQuality::Reduced
-                              ? renderScaleFor(quality,
-                                               static_cast<int>(pixelSize.x),
-                                               static_cast<int>(pixelSize.y))
-                              : 1.f;
-}
-
 void WorkshopView::render(GPU::Frame& frame)
 {
-    chooseRenderScale(frame.pixelSize());
+    resolution.apply(options, frame.pixelSize());
     renderer.render(frame,
                     workshop.getGpuModel(),
                     currentCamera(),
@@ -371,9 +379,12 @@ void WorkshopView::keyDown(const Graphics::KeyEvent& event)
         options.exposure = stepExposure(options.exposure, 0.5f);
     else if (event.keyCode == Minus)
         options.exposure = stepExposure(options.exposure, -0.5f);
+    else if (event.keyCode == U)
+        resolution.cycle();
     else
         return passKeyOn();
 
+    settings.refresh();
     updateTitle();
     repaint();
 }

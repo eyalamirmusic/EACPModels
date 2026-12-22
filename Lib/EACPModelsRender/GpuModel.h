@@ -6,9 +6,10 @@
 #include <EACPModels/Maths/UvTransform.h>
 #include <EACPModels/Model/Model.h>
 #include <EACPModels/Scene/PunctualLights.h>
-#include <EACPModelsBlocks/Instances/InstanceTransform.h>
+#include <EACPModelsBlocks/Instances/InstanceLists.h>
 #include <eacp/GPU/GPU.h>
 
+#include <cstdint>
 #include <optional>
 
 namespace EACPModels::Render
@@ -157,6 +158,17 @@ struct GpuMaterial
     bool doubleSided = false;
     bool unlit = false;
     GpuMaterialExtensions extensions;
+
+    // Casts no shadow, in the maps or traced: blended surfaces, and glass and
+    // water, thin or with a volume, that transmit at least half their diffuse
+    // light. Shadows are all or nothing, so what transmits less casts a whole
+    // one; the tint of what passes, and a transmission texture, are ignored.
+    bool letsLightThrough() const
+    {
+        constexpr auto mostlyTransmissive = 0.5f;
+        return alphaMode == AlphaMode::Blend
+               || extensions.transmissionFactor >= mostlyTransmissive;
+    }
 };
 
 // An EXT_mesh_gpu_instancing instance reaches the shaders as the blocks'
@@ -172,6 +184,9 @@ struct InstanceBatch
     // The batch's Blocks::InstanceTransforms: an index into
     // GpuModel::instanceBuffers.
     int transforms = -1;
+
+    // The same transforms on the CPU, as mesh 0's, to cull from.
+    Blocks::InstanceLists<> placements {1};
     Vector<Mat4> matrices;
     bool mirrored = false;
 
@@ -220,6 +235,10 @@ struct GpuModel
     std::optional<GPU::Buffer> lightBuffer;
     bool usesDefaultLightRig = false;
 
+    // A number of its own for each upload(), so what is kept between frames
+    // for one model is never taken for another's at the same address.
+    std::uint64_t uploadId = 0;
+
     // Bound to the joint and morph buffers of draws that read neither.
     std::optional<GPU::Buffer> fallbackStorageBuffer;
 
@@ -264,4 +283,12 @@ void drawPrimitive(GPU::RenderPass& pass,
                    GPU::ShaderProgram& program,
                    const GpuPrimitive& primitive,
                    const InstanceBatch* batch);
+
+// The same with count InstanceTransforms of the caller's in place of a
+// batch's, for a program setInstanceTransforms gave that batch.
+void drawPrimitive(GPU::RenderPass& pass,
+                   GPU::ShaderProgram& program,
+                   const GpuPrimitive& primitive,
+                   const GPU::BufferRange& transforms,
+                   int count);
 } // namespace EACPModels::Render

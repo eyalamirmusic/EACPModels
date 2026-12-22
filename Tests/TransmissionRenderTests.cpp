@@ -5,6 +5,7 @@
 #include <EACPModelsRender/EACPModelsRender.h>
 
 #include <NanoTest/NanoTest.h>
+#include <eacp/Core/Utils/Format.h>
 #include <eacp/GPU/GPU.h>
 
 #include <algorithm>
@@ -301,6 +302,78 @@ auto tRoughBlurs = test("Transmission/roughGlassBlursWhatIsBehind") = []
     auto rough = redness(
         centreMean(renderGlass(glassScene(1.f, true), "RoughGlassRedBehind").image));
     check(rough < smooth * 0.5f, "rough glass spreads the small red sphere out");
+};
+
+namespace
+{
+Primitive flatStrip(float y, float z, float depth, int materialIndex)
+{
+    constexpr auto reach = 20.f;
+    auto strip = Primitive {};
+    strip.materialIndex = materialIndex;
+    appendParallelogram(
+        strip, {-reach, y, z + depth}, {2.f * reach, 0.f, 0.f}, {0.f, 0.f, -depth});
+    return strip;
+}
+
+// Deep water filling the view over glowing stripes that run across it.
+Model stripesUnderWater()
+{
+    constexpr auto stripes = 160;
+    constexpr auto stripeDepth = 0.125f;
+
+    auto model = Model {};
+    auto water = glass(0.f);
+    water.volume = VolumeLayer {.thicknessFactor = 2.f};
+    model.materials.add(water);
+    model.materials.add(glowingRed());
+
+    auto mesh = Mesh {};
+    mesh.primitives.add(flatStrip(0.f, -20.f, 40.f, 0));
+
+    for (int i = 0; i < stripes; ++i)
+        mesh.primitives.add(
+            flatStrip(-0.5f, (i - stripes / 2) * 2.f * stripeDepth, stripeDepth, 1));
+
+    model.meshes.add(mesh);
+
+    auto node = Node {};
+    node.meshIndex = 0;
+    model.nodes.add(node);
+    model.bounds = boxBounds({-1.f, -1.f, -1.f}, {1.f, 1.f, 1.f});
+    return model;
+}
+} // namespace
+
+auto tScreenEdge = test("Transmission/refractionPastTheScreenRepeatsNoEdge") = []
+{
+    if (!hasDevice())
+        return;
+
+    auto view = GlassView {stripesUnderWater()};
+    view.camera.pitch = 0.6f;
+    view.setBounds({0.f, 0.f, 128.f, 128.f});
+    auto image = view.renderToImage(1.f);
+    check(image.isValid());
+
+    if (!image.isValid())
+        return;
+
+    GoldenImages::saveRender(image, "RefractionAtScreenEdge");
+
+    auto least = 1.f;
+    auto most = 0.f;
+
+    for (int y = image.height() - 14; y < image.height(); ++y)
+    {
+        auto seen = redness(image.at(image.width() / 2, y));
+        least = std::min(least, seen);
+        most = std::max(most, seen);
+    }
+
+    check(most - least > 0.3f,
+          eacp::Strings::format(
+              "the stripes go on to the bottom row: {:.3f} to {:.3f}", least, most));
 };
 
 auto tVolumeScale = test("Transmission/thicknessFollowsNodeScale") = []

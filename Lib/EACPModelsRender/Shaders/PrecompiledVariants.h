@@ -69,6 +69,54 @@ inline PbrFeatures withTracedLighting(PbrFeatures features)
     return features;
 }
 
+inline PbrFeatures withInstances(PbrFeatures features)
+{
+    features.instances = true;
+    return features;
+}
+
+inline PbrFeatures withoutParallax(PbrFeatures features)
+{
+    features.parallax = false;
+    return features;
+}
+
+// The Conservatory demo's draws beside those it shares with the Vault: the
+// textured ironwork, brass, oak, glazing and foliage (an alpha-masked leaf
+// draws with the same variant as an opaque one), most repeated as instances,
+// its one-off koi and butterflies, and the pieces with no textures.
+inline eacp::Vector<PbrFeatures> conservatoryVariants()
+{
+    auto flat = [](PbrFeatures layer)
+    { return withoutParallax(vaultTextured(layer)); };
+    auto plain = PbrFeatures {
+        .specularEnvironment = true, .shadows = true, .multiscatter = true};
+    auto plainGlass = plain;
+    plainGlass.transmission = true;
+
+    auto variants = eacp::Vector<PbrFeatures> {
+        withInstances(vaultTextured({})),
+        withInstances(plain),
+        plainGlass,
+        flat({.specularExtension = true, .transmission = true}),
+        flat({.clearcoat = true, .iridescence = true}),
+        flat({.iridescence = true, .diffuseTransmission = true})};
+
+    for (const auto& layer:
+         {PbrFeatures {},
+          PbrFeatures {.anisotropy = true},
+          PbrFeatures {.clearcoat = true},
+          PbrFeatures {.diffuseTransmission = true},
+          PbrFeatures {.clearcoat = true, .diffuseTransmission = true},
+          PbrFeatures {.sheen = true, .diffuseTransmission = true}})
+    {
+        variants.add(flat(layer));
+        variants.add(withInstances(flat(layer)));
+    }
+
+    return variants;
+}
+
 inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
 {
     auto variants = eacp::Vector<PbrFeatures> {
@@ -189,12 +237,20 @@ inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
         variants.add(withTracedLighting(vault));
     }
 
+    for (const auto& conservatory: conservatoryVariants())
+    {
+        variants.add(conservatory);
+        variants.add(withTracedLighting(conservatory));
+    }
+
     return variants;
 }
 
 inline eacp::Vector<ShadowCasterFeatures> precompiledShadowCasterVariants()
 {
-    return {{.instances = true}};
+    return {{.instances = true},
+            {.baseColourTexture = true, .alphaMasked = true},
+            {.baseColourTexture = true, .alphaMasked = true, .instances = true}};
 }
 
 // The prepass draws the tests and demos make with temporal antialiasing on.
@@ -202,10 +258,19 @@ inline eacp::Vector<GBufferFeatures> precompiledGBufferVariants()
 {
     return {{.metallicRoughnessTexture = true},
             {.metallicRoughnessTexture = true, .parallax = true},
+            {.metallicRoughnessTexture = true, .instances = true},
+            {.metallicRoughnessTexture = true, .instances = true, .parallax = true},
             {.instances = true},
             {.skinning = true},
             {.morphTargets = true},
-            {.baseColourTexture = true, .alphaMasked = true}};
+            {.baseColourTexture = true, .alphaMasked = true},
+            {.baseColourTexture = true,
+             .metallicRoughnessTexture = true,
+             .alphaMasked = true},
+            {.baseColourTexture = true,
+             .metallicRoughnessTexture = true,
+             .alphaMasked = true,
+             .instances = true}};
 }
 
 // One tone curve per Tonemapper.

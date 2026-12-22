@@ -16,6 +16,16 @@ struct RayTracingTier
     // quarter of the pixels.
     float resolutionScale = 1.f;
 
+    // The grid ambient occlusion and global illumination are traced and
+    // denoised at, per axis, as a share of the trace grid: both change slowly
+    // across a surface, so below 1 they are upsampled onto each trace pixel's
+    // own surface (TraceUpsampleKernel).
+    float softLightingScale = 1.f;
+
+    // The grid reflections off see-through surfaces are traced at
+    // (TracedLighting::renderOverlay), as a share of the trace grid too.
+    float overlayScale = 1.f;
+
     // Surfaces a reflection ray bounces off; reflections are traced one
     // bounce deep, so only 1 is drawn.
     int bounces = 1;
@@ -23,6 +33,8 @@ struct RayTracingTier
     int reflectionRaysPerPixel = 1;
     int shadowRaysPerPixel = 1;
     int occlusionRaysPerPixel = 2;
+    // Each with one shadow ray more, from what it hits toward a light.
+    int globalIlluminationRaysPerPixel = 1;
 
     // Surfaces rougher than this reflect only the environment.
     float reflectionRoughnessCutoff = 0.6f;
@@ -33,6 +45,9 @@ struct RayTracingTier
     // Whether ambient occlusion is traced at all: off, a request for it is
     // ignored and its buffers are not made.
     bool occlusion = true;
+
+    // The same for global illumination.
+    bool globalIllumination = true;
 
     // The most the traced lighting's grid-sized buffers may take together
     // (tracedLightingBytes): the grid shrinks to fit, and tracing stops where
@@ -46,11 +61,15 @@ enum class RayTracingProfile
 {
     // Every pixel traced, as desktops and hardware ray queries afford.
     Full,
+    // Full's rays on coarser grids, for heavy scenes: three quarters of the
+    // image per axis for reflections and shadows, and half for occlusion,
+    // global illumination and what glass reflects.
+    Balanced,
     // The web's: a quarter of the pixels, one ray of each kind, a narrower
     // roughness range and a lighter denoiser.
     Reduced,
-    // A phone's: Reduced without ambient occlusion, its grid shrunk to fit
-    // mobileTraceMemoryBudget.
+    // A phone's: Reduced without ambient occlusion or global illumination, its
+    // grid shrunk to fit mobileTraceMemoryBudget.
     Mobile
 };
 
@@ -85,6 +104,12 @@ struct TraceGridSize
 };
 
 TraceGridSize traceGridSize(int width, int height, const RayTracingTier& tier);
+
+// The tier's grids within a trace grid: occlusion's and global
+// illumination's, and see-through surfaces'.
+TraceGridSize softLightingGrid(const TraceGridSize& grid,
+                               const RayTracingTier& tier);
+TraceGridSize overlayGrid(const TraceGridSize& grid, const RayTracingTier& tier);
 
 // The most one storage binding may hold on every backend: WebGPU's default
 // maxStorageBufferBindingSize and the least maxStorageBufferRange Vulkan

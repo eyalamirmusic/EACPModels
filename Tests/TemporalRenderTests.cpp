@@ -684,6 +684,48 @@ auto tUpscalingConverges =
     }
 };
 
+auto tUpscalingMultisampled =
+    test("Upscaling/takesMultisamplingsPlaceUntilFullScale") = []
+{
+    auto model = quadModel(flatMaterial(), 0.3f);
+    auto multisampled = flatOptions();
+    multisampled.sampleCount = 4;
+
+    for (auto path: {UpscalePath::fallback, UpscalePath::native})
+    {
+        if (!canUpscale(path))
+            continue;
+
+        auto forced = ForcedUpscalePath {path};
+        auto view = TemporalView {model, multisampled};
+        auto reference = view.renderFrame();
+        auto fullSamples = view.renderer.hdrSampleCount();
+
+        view.options = atHalfScale(multisampled);
+        auto upscaled = view.renderFrames(24);
+
+        check(reference.isValid() && upscaled.isValid());
+        if (!reference.isValid() || !upscaled.isValid())
+            return;
+
+        saveForInspection(upscaled, "UpscaledMultisampled" + nameOf(path));
+
+        check(view.renderer.hdrSampleCount() == 1,
+              "the upscaled scene is single-sampled");
+        check(view.renderer.temporalUpscaling().getResult() != nullptr);
+
+        auto error = meanBrightnessError(upscaled, reference);
+        check(error < 0.01f,
+              eacp::Strings::format("{}: mean error {:.4f}", nameOf(path), error));
+
+        view.options = multisampled;
+        auto restored = view.renderFrame();
+        check(view.renderer.hdrSampleCount() == fullSamples,
+              "full scale restores the app's MSAA");
+        check(meanBrightnessError(restored, reference) == 0.f, "and its picture");
+    }
+};
+
 auto tUpscalingEverything =
     test("Upscaling/drawsWithTracingShaftsAndDepthOfField") = []
 {

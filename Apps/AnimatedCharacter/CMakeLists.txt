@@ -5,7 +5,7 @@ eacp_add_app(AnimatedCharacter
         DISPLAY_NAME "Animated Character"
         DESCRIPTION "Plays, scrubs and crossfades the clips of a skinned glTF character. ${EACP_MODELS_TOUCH_HINT}")
 
-target_link_libraries(AnimatedCharacter PRIVATE eacp-models-render)
+target_link_libraries(AnimatedCharacter PRIVATE eacp-models-ui)
 set_target_properties(AnimatedCharacter PROPERTIES MACOSX_BUNDLE TRUE)
 
 # The default character comes from the Khronos samples the tests fetch

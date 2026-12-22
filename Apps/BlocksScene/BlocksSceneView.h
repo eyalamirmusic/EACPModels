@@ -13,8 +13,9 @@
 // meshes in the compact 24-byte layout (a ground quad built here, a cube and a
 // sphere extracted from models), one instance list with a per-instance colour
 // and look, culled per pass, a shadow map or cascaded shadows, the stylised
-// lighting, haze and the gradient sky, all in passes this view opens. The
-// BlocksScene app shows it; BlocksRenderTests checks it.
+// lighting, haze and the gradient sky, all in passes this view opens, at the
+// resolution its ResolutionSetting picks. The BlocksScene app shows it;
+// BlocksRenderTests checks it.
 namespace BlocksSceneDemo
 {
 namespace Blocks = EACPModels::Blocks;
@@ -64,6 +65,9 @@ public:
     void update(eacp::Threads::FrameTime time) override;
     void render(GPU::Frame& frame) override;
 
+    // U cycles the render resolution.
+    void keyDown(const eacp::Graphics::KeyEvent& event) override;
+
     // Sizes the view to width x height points and renders it at scale 1.
     eacp::Graphics::Image renderImage(int width, int height);
 
@@ -106,6 +110,9 @@ public:
         return cascadedShadowMap;
     }
 
+    // How many of the view's pixels the scene is drawn at.
+    Blocks::ResolutionSetting resolution;
+
 private:
     void addInstance(SceneMesh mesh, const Mat4& model, const SceneInstance& look);
     void addPillar(const Vec3& base, float height, float width);
@@ -113,6 +120,8 @@ private:
     void preparePipelines(GPU::Frame& frame);
     void drawShadows(GPU::Frame& frame);
     void drawCascadedShadows(GPU::Frame& frame, float aspect);
+    void drawScene(GPU::Frame& frame);
+    void presentScene(GPU::Frame& frame);
 
     SceneSettings settings;
     Blocks::StylisedLight light;
@@ -137,6 +146,7 @@ private:
     SceneSurfaceProgram surface;
     CascadedSceneSurfaceProgram cascadedSurface;
     Blocks::GradientSkyProgram sky;
+    Blocks::ScaledTarget scaledTarget;
 
     struct PipelineKey final
     {

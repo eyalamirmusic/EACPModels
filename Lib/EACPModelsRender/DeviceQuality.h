@@ -62,12 +62,17 @@ double renderPixelBudgetFor(DeviceQuality quality);
 float renderScaleFor(DeviceQuality quality, int outputWidth, int outputHeight);
 
 // Turns on ray-traced reflections, shadows and ambient occlusion reaching
-// aoRadius world units, at the quality's ray tracing tier.
+// aoRadius world units, at the quality's ray tracing tier, and one-bounce
+// global illumination too where asked for and the tier traces it.
 void enableRayTracedLighting(RenderOptions& options,
                              DeviceQuality quality,
-                             float aoRadius);
+                             float aoRadius,
+                             bool globalIllumination = false);
 
 // Switches the ray-traced reflections, shadows and occlusion together,
-// keeping the tier and radius.
-void setRayTracedLighting(RenderOptions& options, bool on);
+// keeping the tier and radius; global illumination joins them only where
+// asked for and the tier traces it, and is off otherwise.
+void setRayTracedLighting(RenderOptions& options,
+                          bool on,
+                          bool globalIllumination = false);
 } // namespace EACPModels::Render

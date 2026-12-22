@@ -149,42 +149,50 @@ void AtrousKernel::define()
     auto surface = guide.read4(index * guideStride);
     auto centre =
         dimFirefly(source, guide, guideStride, p, width, height, stops.w() > 0.5f);
-    auto centreLuminance = luminanceOf(centre.xyz());
-    auto luminanceSigma = stops.z() / sqrt(max(centre.w(), 1.f)) + 1e-4f;
+    auto kept = var(centre.xyz());
 
-    auto sum = float4(constant(0.f), 0.f, 0.f, 0.f);
-    auto weights = constant(0.f);
+    auto filter = [&]
+    {
+        auto centreLuminance = luminanceOf(centre.xyz());
+        auto luminanceSigma = stops.z() / sqrt(max(centre.w(), 1.f)) + 1e-4f;
 
-    for (int dy = -2; dy <= 2; ++dy)
-        for (int dx = -2; dx <= 2; ++dx)
-        {
-            auto tap = splineTaps[std::abs(dx)] * splineTaps[std::abs(dy)];
-            auto distance = static_cast<float>(std::abs(dx) + std::abs(dy));
-            auto neighbourIndex = indexAt(dx, dy);
-            auto neighbour =
-                dx == 0 && dy == 0 ? centre : source.read4(neighbourIndex);
-            auto neighbourSurface = guide.read4(neighbourIndex * guideStride);
+        auto sum = float4(constant(0.f), 0.f, 0.f, 0.f);
+        auto weights = constant(0.f);
 
-            auto normalWeight = pow(
-                max(dot(surface.xyz(), neighbourSurface.xyz()), 1e-4f), stops.x());
-            auto depthScale =
-                stops.y() * abs(surface.w()) * toFloat(step) * distance + 1e-4f;
-            auto depthWeight =
-                exp(-abs(surface.w() - neighbourSurface.w()) / depthScale);
-            auto luminanceWeight =
-                exp(-abs(luminanceOf(neighbour.xyz()) - centreLuminance)
-                    / luminanceSigma);
-            auto weight = select(neighbourSurface.w() >= 0.f,
-                                 normalWeight * depthWeight * luminanceWeight * tap,
-                                 0.f);
+        for (int dy = -2; dy <= 2; ++dy)
+            for (int dx = -2; dx <= 2; ++dx)
+            {
+                auto tap = splineTaps[std::abs(dx)] * splineTaps[std::abs(dy)];
+                auto distance = static_cast<float>(std::abs(dx) + std::abs(dy));
+                auto neighbourIndex = indexAt(dx, dy);
+                auto neighbour =
+                    dx == 0 && dy == 0 ? centre : source.read4(neighbourIndex);
+                auto neighbourSurface = guide.read4(neighbourIndex * guideStride);
 
-            sum = sum + neighbour * weight;
-            weights = weights + weight;
-        }
+                auto normalWeight =
+                    pow(max(dot(surface.xyz(), neighbourSurface.xyz()), 1e-4f),
+                        stops.x());
+                auto depthScale =
+                    stops.y() * abs(surface.w()) * toFloat(step) * distance + 1e-4f;
+                auto depthWeight =
+                    exp(-abs(surface.w() - neighbourSurface.w()) / depthScale);
+                auto luminanceWeight =
+                    exp(-abs(luminanceOf(neighbour.xyz()) - centreLuminance)
+                        / luminanceSigma);
+                auto weight =
+                    select(neighbourSurface.w() >= 0.f,
+                           normalWeight * depthWeight * luminanceWeight * tap,
+                           0.f);
 
-    auto filtered = sum.xyz() / max(weights, 1e-6f);
-    auto kept = select(surface.w() >= 0.f, filtered, centre.xyz());
-    write(target, index, float4(kept, centre.w()));
+                sum = sum + neighbour * weight;
+                weights = weights + weight;
+            }
+
+        kept = sum.xyz() / max(weights, 1e-6f);
+    };
+
+    ifThen(surface.w() >= 0.f, filter);
+    write(target, index, float4(kept.get(), centre.w()));
 }
 
 void SignalToTextureKernel::define()

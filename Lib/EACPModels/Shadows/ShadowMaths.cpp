@@ -34,9 +34,10 @@ ShadowCascade fitCascade(const CascadeSliceSphere& sphere,
                          const Mat4& lightView,
                          const Bounds& sceneBounds,
                          int mapSize,
-                         float farDistance)
+                         float farDistance,
+                         float padding)
 {
-    auto radius = std::max(sphere.radius, 1e-4f);
+    auto radius = std::max(sphere.radius * (1.f + padding), 1e-4f);
     auto texel = 2.f * radius / static_cast<float>(std::max(mapSize, 1));
     auto centre = transformPoint(lightView, sphere.centre);
     auto x = snapped(centre.x, texel);
@@ -59,7 +60,12 @@ ShadowCascade fitCascade(const CascadeSliceSphere& sphere,
                                          -(nearest + margin),
                                          -(farthest - margin));
 
-    return {projection * lightView, farDistance, texel};
+    return {projection * lightView, farDistance, texel, sphere};
+}
+
+float rowScale(const Mat4& matrix, int row)
+{
+    return length(Vec3 {matrix.at(0, row), matrix.at(1, row), matrix.at(2, row)});
 }
 } // namespace
 
@@ -193,11 +199,28 @@ Vector<ShadowCascade> fitDirectionalCascades(const SceneCamera& camera,
     for (int i = 0; i + 1 < splits.size(); ++i)
     {
         auto sphere = cascadeSliceSphere(camera, aspect, splits[i], splits[i + 1]);
-        cascades.add(fitCascade(
-            sphere, lightView, sceneBounds, settings.mapSize, splits[i + 1]));
+        auto padding = i >= settings.firstPaddedCascade ? settings.padding : 0.f;
+        cascades.add(fitCascade(sphere,
+                                lightView,
+                                sceneBounds,
+                                settings.mapSize,
+                                splits[i + 1],
+                                std::max(padding, 0.f)));
     }
 
     return cascades;
+}
+
+bool cascadeCovers(const ShadowCascade& cascade, const CascadeSliceSphere& slice)
+{
+    const auto& matrix = cascade.viewProjection;
+    auto centre = transformPoint(matrix, slice.centre);
+    auto across = slice.radius * rowScale(matrix, 0);
+    auto up = slice.radius * rowScale(matrix, 1);
+    auto deep = slice.radius * rowScale(matrix, 2);
+
+    return std::abs(centre.x) + across <= 1.f && std::abs(centre.y) + up <= 1.f
+           && centre.z - deep >= 0.f && centre.z + deep <= 1.f;
 }
 
 ShadowDepthRange localShadowRange(const PunctualLight& light,

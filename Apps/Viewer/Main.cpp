@@ -1,5 +1,6 @@
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
+#include <EACPModelsUI/EACPModelsUI.h>
 
 #include <eacp/Core/App/App.h>
 #include <eacp/Core/App/Args.h>
@@ -67,6 +68,7 @@ struct ViewerView final : TouchNavigable<GPU::GPUView>
         setHandlesMouseEvents(true);
         setGrabsFocusOnMouseDown(true);
         setAcceptsFileDrops(true);
+        addSettings();
 
         live.onUpdate = [this](const LiveModelUpdate& update)
         { modelUpdated(update); };
@@ -82,6 +84,23 @@ struct ViewerView final : TouchNavigable<GPU::GPUView>
 
         if (initialFiles.environment)
             loadEnvironmentFile(*initialFiles.environment);
+    }
+
+    void addSettings()
+    {
+        settings.onResolutionChange = [this] { updateContinuous(); };
+        settings.addToggle(
+            "Shadows",
+            [this] { return options.shadows.enabled; },
+            [this](bool on) { options.shadows.enabled = on; });
+        settings.addToggle(
+            "Temporal antialiasing",
+            [this] { return options.temporalAntialiasing.enabled; },
+            [this](bool on)
+            {
+                options.temporalAntialiasing.enabled = on;
+                updateContinuous();
+            });
     }
 
     const Model& model() const { return shown.getModel(); }
@@ -172,13 +191,14 @@ struct ViewerView final : TouchNavigable<GPU::GPUView>
         updateContinuous();
     }
 
-    // Temporal antialiasing settles over frames, and auto-exposure adapts
-    // over time, so either keeps the view drawing as playback does.
+    // Temporal antialiasing and upscaling settle over frames, and
+    // auto-exposure adapts over time, so each keeps the view drawing as
+    // playback does.
     void updateContinuous()
     {
         auto playing = shown.hasAnimations() && shown.getPlayer().isPlaying();
         setContinuous(playing || options.temporalAntialiasing.enabled
-                      || options.autoExposure.enabled);
+                      || options.autoExposure.enabled || resolution.upscales());
     }
 
     void update(Threads::FrameTime time) override
@@ -334,10 +354,18 @@ struct ViewerView final : TouchNavigable<GPU::GPUView>
             updateContinuous();
             repaint();
         }
+        else if (event.keyCode == Graphics::KeyCode::U)
+        {
+            resolution.cycle();
+            Console::print(
+                Strings::format("Viewer: render scale {}", resolution.modeName()));
+        }
         else
         {
-            passKeyOn();
+            return passKeyOn();
         }
+
+        settings.refresh();
     }
 
     bool fileDragEnter(const Vector<std::string>& files, Graphics::Point) override
@@ -364,6 +392,7 @@ struct ViewerView final : TouchNavigable<GPU::GPUView>
 
     void render(GPU::Frame& frame) override
     {
+        resolution.apply(options, frame.pixelSize());
         renderer.render(frame, gpuModel(), camera, options, shown.deformation());
     }
 
@@ -372,6 +401,8 @@ struct ViewerView final : TouchNavigable<GPU::GPUView>
     RenderOptions options;
     Renderer renderer;
     LiveModel live;
+    RenderResolution resolution;
+    Controls::SettingsOverlay settings {*this, resolution};
     int reloadCount = 0;
     int errorCount = 0;
 };
@@ -412,6 +443,7 @@ int runCheckLiveLink(const FilePath& folder, int reloads)
     files.watch = folder;
     auto view = ViewerView {files, 1};
     view.options.showSky = false;
+    removeSubviews(view);
     view.setBounds({0.f, 0.f, 256.f, 256.f});
 
     auto updates = 0;
@@ -503,6 +535,9 @@ int main(int argc, char** argv)
         "files",
         "optional .glb, .gltf, .obj or .blend model and .hdr environment");
 
+    auto capture = EACPModels::Controls::CaptureOptions {};
+    addCaptureOptions(cli, capture);
+
     if (auto code = cli.exitCodeFor(cli.parse(argc, argv)))
         return *code;
 
@@ -524,6 +559,13 @@ int main(int argc, char** argv)
         return ViewerDemo::runCheckLiveLink(
             files.watch.value_or(EACPModels::defaultLiveLinkFolder()),
             checkLiveLinkReloads);
+
+    if (capture.isWanted())
+    {
+        auto view = ViewerDemo::ViewerView {files};
+        return renderCapture(
+            view, view.settings, view.resolution, capture, "Viewer");
+    }
 
     auto options = eacp::Graphics::WindowOptions {.title = "Blender Model Viewer",
                                                   .width = 1024,

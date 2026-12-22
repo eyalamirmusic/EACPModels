@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Lens/LensStreakProgram.h"
 #include "BloomChain.h"
 #include "BloomComposite.h"
 #include "BloomPrograms.h"
@@ -29,9 +30,12 @@ public:
     // Records the downsample passes from scene and the upsample passes back
     // up to the first level. False, with no result, when the settings are
     // disabled, the scene is empty or a target or program could not be made.
+    // The streaks are drawn between the two, from the bright pass into the
+    // second level, so the way up softens them and adds them to the glow.
     bool render(GPU::Frame& frame,
                 const GPU::Texture& scene,
-                const BloomSettings& settings);
+                const BloomSettings& settings,
+                const LensStreakSettings& streaks = {});
 
     bool hasResult() const;
 
@@ -56,6 +60,7 @@ private:
                          const GPU::Texture& scene,
                          const BloomSettings& settings);
     void upsampleChain(GPU::Frame& frame, const BloomSettings& settings);
+    void drawStreaks(GPU::Frame& frame, const LensStreakSettings& settings);
 
     Vector<BloomLevelSize> sizes;
     Vector<GPU::Texture> levels;
@@ -64,5 +69,6 @@ private:
     bool rendered = false;
     OwningPointer<BloomDownsampleProgram> downsample;
     OwningPointer<BloomUpsampleProgram> upsample;
+    OwningPointer<LensStreakProgram> streakLines;
 };
 } // namespace EACPModels::Blocks

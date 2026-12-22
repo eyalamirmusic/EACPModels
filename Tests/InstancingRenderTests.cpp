@@ -257,6 +257,189 @@ auto tInstancesFollowNode = test("Instancing/instancesFollowAnimatedNode") = []
     check(isBlack(pixelAt(image, view.camera, {0.f, 0.f, 0.f})), "moved off origin");
 };
 
+namespace
+{
+InstanceBatch batchAlongX(const Array<float, 3>& offsets)
+{
+    auto batch = InstanceBatch {};
+    for (auto offset: offsets)
+    {
+        batch.matrices.add(Mat4::translation({offset, 0.f, 0.f}));
+        batch.placements.add(0, batch.matrices.back());
+    }
+    return batch;
+}
+
+GpuPrimitive unitCubeBounds()
+{
+    auto primitive = GpuPrimitive {};
+    primitive.bounds.include(Vec3 {-.5f, -.5f, -.5f});
+    primitive.bounds.include(Vec3 {.5f, .5f, .5f});
+    return primitive;
+}
+
+// The view-projection camera draws a square image with.
+Mat4 squareView(const OrbitCamera& camera)
+{
+    return camera.viewProjectionMatrix(1.f);
+}
+
+// Two rows of instances, most of them off to the sides of frontCamera or
+// behind it, one drawn blended, and a single quad on each side of the edge.
+Model wideScene()
+{
+    auto model = instancedQuads({1.f, -1.f, 1.f});
+    auto& row = model.nodes[0].instances;
+
+    for (int i = 0; i < 40; ++i)
+        row.add(TRS {{static_cast<float>(i - 20) * 1.7f, 1.4f, -1.f},
+                     Quat::fromAxisAngle({0.f, 1.f, 0.f}, static_cast<float>(i)),
+                     {i % 3 == 0 ? -1.f : 1.f, 1.f, 1.f}});
+
+    row.add(TRS {{0.f, 0.f, 50.f}});
+
+    auto glass = Material {};
+    glass.alphaMode = AlphaMode::Blend;
+    glass.baseColourFactor = {1.f, .3f, .2f, .5f};
+    model.materials.add(glass);
+    auto pane = model.meshes[0];
+    pane.primitives[0].materialIndex = 1;
+    model.meshes.add(pane);
+
+    auto panes = Node {};
+    panes.meshIndex = 1;
+    for (int i = 0; i < 9; ++i)
+        panes.instances.add(TRS {{static_cast<float>(i - 4) * 1.5f, -1.f, 1.f}});
+    model.nodes.add(panes);
+
+    for (auto x: {0.f, 30.f})
+    {
+        auto single = Node {};
+        single.meshIndex = 0;
+        single.local.translation = {x, -1.8f, 0.f};
+        model.nodes.add(single);
+    }
+
+    for (int node = 1; node < model.nodes.size(); ++node)
+        model.scenes[0].roots.add(node);
+
+    return model;
+}
+
+void checkCullingKeepsTheImage(const RenderOptions& options)
+{
+    auto model = wideScene();
+    auto render = [&](bool culls)
+    {
+        auto view = InstancedView {model, frontCamera()};
+        view.options = options;
+        view.options.sampleCount = 1;
+        view.options.frustumCulling = culls;
+        view.renderAt(imageSize);
+        view.camera.yaw = 0.3f;
+        auto image = view.renderAt(imageSize);
+        return std::pair {image, view.renderer.lastSceneDraws()};
+    };
+
+    auto [culledImage, culled] = render(true);
+    auto [wholeImage, whole] = render(false);
+    check(culledImage.isValid() && wholeImage.isValid());
+    if (!culledImage.isValid() || !wholeImage.isValid())
+        return;
+
+    check(whole.culledDraws == 0 && whole.culledInstances == 0);
+    check(culled.culledInstances > 25);
+    check(culled.culledDraws > 0);
+    check(culled.instances + culled.culledInstances == whole.instances);
+    check(culled.draws + culled.culledDraws == whole.draws);
+
+    auto differing = 0;
+    for (int y = 0; y < imageSize; ++y)
+        for (int x = 0; x < imageSize; ++x)
+            if (!isNearColor(culledImage.at(x, y), wholeImage.at(x, y), 0.004f))
+                ++differing;
+    check(differing == 0, eacp::Strings::format("{} pixels differ", differing));
+}
+} // namespace
+
+auto tCullsInstances = test("DrawCulling/keepsOnlyInstancesInView") = []
+{
+    auto primitive = unitCubeBounds();
+    auto frustum = localFrustum(squareView(frontCamera()), Mat4 {});
+    auto gathered = GatheredTransforms {};
+
+    auto batch = batchAlongX({-40.f, 0.5f, 40.f});
+    gatherInstancesInView(frustum, primitive, false, batch, gathered);
+    check(gathered.transforms.size() == 1 && gathered.numCulled == 2);
+    if (gathered.transforms.size() == 1)
+        check(gathered.transforms[0].model3.x == 0.5f);
+
+    auto hidden = batchAlongX({-60.f, -50.f, 40.f});
+    gatherInstancesInView(frustum, primitive, false, hidden, gathered);
+    check(gathered.transforms.empty() && gathered.numCulled == 3);
+};
+
+// The node's matrix places its instances, so a moved node changes which of
+// them are in view.
+auto tCullsInNodeSpace = test("DrawCulling/followsTheNodesMatrix") = []
+{
+    auto primitive = unitCubeBounds();
+    auto world = Mat4::fromTRS({80.f, 0.f, 0.f}, {}, {2.f, 2.f, 2.f});
+    auto frustum = localFrustum(squareView(frontCamera()), world);
+    auto gathered = GatheredTransforms {};
+
+    auto batch = batchAlongX({-40.f, 0.5f, 40.f});
+    gatherInstancesInView(frustum, primitive, false, batch, gathered);
+    check(gathered.transforms.size() == 1 && gathered.numCulled == 2);
+    if (gathered.transforms.size() == 1)
+        check(gathered.transforms[0].model3.x == -40.f);
+
+    check(!isDrawInView(frustum, primitive, false));
+    check(isDrawInView(
+        localFrustum(squareView(frontCamera()), Mat4 {}), primitive, false));
+};
+
+auto tKeepsDeformed = test("DrawCulling/neverCullsWhatMayLeaveItsBounds") = []
+{
+    auto behindCamera = Mat4::translation({0.f, 0.f, 100.f});
+    auto frustum = localFrustum(squareView(frontCamera()), behindCamera);
+    auto rigid = unitCubeBounds();
+    auto morphed = unitCubeBounds();
+    morphed.morphTargetCount = 1;
+
+    check(!isDrawInView(frustum, rigid, false));
+    check(isDrawInView(frustum, rigid, true), "skinned");
+    check(isDrawInView(frustum, morphed, false), "morphed");
+    check(isDrawInView(frustum, GpuPrimitive {}, false), "without bounds");
+
+    auto batch = batchAlongX({-40.f, 0.f, 40.f});
+    auto gathered = GatheredTransforms {};
+    gatherInstancesInView(frustum, rigid, true, batch, gathered);
+    check(gathered.transforms.size() == 3 && gathered.numCulled == 0);
+};
+
+auto tCullingSameImage = test("DrawCulling/drawsTheSameImage") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto options = RenderOptions {};
+    options.shadows.enabled = true;
+    checkCullingKeepsTheImage(options);
+};
+
+// The second frame turns the camera, so instances the first one culled come
+// into view with their motion read from its matrices.
+auto tCullingSameTemporalImage = test("DrawCulling/drawsTheSameTemporalImage") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto options = RenderOptions {};
+    options.temporalAntialiasing.enabled = true;
+    checkCullingKeepsTheImage(options);
+};
+
 #ifdef EACP_MODELS_SAMPLE_DIRECTORY
 auto tSimpleInstancingDraws =
     test("Instancing/simpleInstancingDrawsEveryInstance") = []

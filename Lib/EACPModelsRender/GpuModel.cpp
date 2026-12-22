@@ -12,6 +12,7 @@
 #include <EACPModelsBlocks/Textures/ImageTextures.h>
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <utility>
@@ -466,7 +467,10 @@ GpuPrimitive uploadPrimitive(GPU::Device& device, const Primitive& primitive)
     vertices.reserve(primitive.vertices.size());
 
     for (const auto& v: primitive.vertices)
+    {
         vertices.add(toGpuVertex(v, gpuPrim.skinned));
+        gpuPrim.bounds.include(v.position);
+    }
 
     gpuPrim.vertexBuffer.emplace(
         device.makeBuffer(vertices, GPU::BufferUsage::Vertex));
@@ -575,15 +579,12 @@ Vector<InstanceBatch>
         if (batch->matrices.empty())
             continue;
 
-        auto transforms = Vector<Blocks::InstanceTransform> {};
-        transforms.reserve(batch->matrices.size());
-
         for (const auto& local: batch->matrices)
-            transforms.add(Blocks::InstanceTransform::from(local));
+            batch->placements.add(0, local);
 
         batch->transforms = static_cast<int>(result.instanceBuffers.size());
-        result.instanceBuffers.add(
-            device.makeBuffer(transforms, GPU::BufferUsage::Vertex));
+        result.instanceBuffers.add(device.makeBuffer(
+            batch->placements.instancesOf(0).transforms, GPU::BufferUsage::Vertex));
         batches.add(std::move(*batch));
     }
 
@@ -647,6 +648,12 @@ void collectDrawInstances(GPU::Device& device, const Model& model, GpuModel& res
     if (result.bounds.empty() && !model.bounds.empty())
         result.bounds = model.bounds;
 }
+
+std::uint64_t nextUploadId()
+{
+    static auto uploads = std::atomic<std::uint64_t> {0};
+    return ++uploads;
+}
 } // namespace
 
 GpuModel GpuModel::upload(const Model& model)
@@ -657,6 +664,7 @@ GpuModel GpuModel::upload(const Model& model)
         return {};
 
     auto result = GpuModel {};
+    result.uploadId = nextUploadId();
     result.fallbackWhiteTexture.emplace(makeFallbackWhiteTexture(device));
     result.fallbackWhiteCube.emplace(makeFallbackWhiteCube(device));
     result.defaultSampler = makeDefaultSampler(device);
@@ -731,6 +739,28 @@ void setInstanceTransforms(GPU::ShaderProgram& program,
             Blocks::instanceTransformSlot, *model.identityInstanceBuffer, 1);
 }
 
+namespace
+{
+bool isIndexed(const GpuPrimitive& primitive)
+{
+    return primitive.indexCount > 0 && primitive.indexBuffer.has_value()
+           && primitive.indexBuffer->isValid();
+}
+
+void drawBoundInstances(GPU::RenderPass& pass,
+                        const GpuPrimitive& primitive,
+                        int count)
+{
+    if (isIndexed(primitive))
+        pass.drawIndexedInstanced(*primitive.indexBuffer,
+                                  primitive.indexCount,
+                                  count,
+                                  primitive.indexFormat);
+    else
+        pass.drawInstanced(primitive.vertexCount, count);
+}
+} // namespace
+
 void drawPrimitive(GPU::RenderPass& pass,
                    GPU::ShaderProgram& program,
                    const GpuPrimitive& primitive,
@@ -738,27 +768,24 @@ void drawPrimitive(GPU::RenderPass& pass,
 {
     program.bindInstances(pass);
 
-    auto indexed = primitive.indexCount > 0 && primitive.indexBuffer.has_value()
-                   && primitive.indexBuffer->isValid();
-
-    if (batch == nullptr)
-    {
-        if (indexed)
-            pass.drawIndexed(
-                *primitive.indexBuffer, primitive.indexCount, primitive.indexFormat);
-        else
-            pass.draw(primitive.vertexCount);
-
-        return;
-    }
-
-    if (indexed)
-        pass.drawIndexedInstanced(*primitive.indexBuffer,
-                                  primitive.indexCount,
-                                  batch->count(),
-                                  primitive.indexFormat);
+    if (batch != nullptr)
+        drawBoundInstances(pass, primitive, batch->count());
+    else if (isIndexed(primitive))
+        pass.drawIndexed(
+            *primitive.indexBuffer, primitive.indexCount, primitive.indexFormat);
     else
-        pass.drawInstanced(primitive.vertexCount, batch->count());
+        pass.draw(primitive.vertexCount);
+}
+
+void drawPrimitive(GPU::RenderPass& pass,
+                   GPU::ShaderProgram& program,
+                   const GpuPrimitive& primitive,
+                   const GPU::BufferRange& transforms,
+                   int count)
+{
+    program.bindInstances(pass);
+    pass.setVertexBuffer(transforms, Blocks::instanceTransformSlot);
+    drawBoundInstances(pass, primitive, count);
 }
 
 int InstanceBatch::count() const

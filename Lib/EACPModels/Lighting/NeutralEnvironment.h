@@ -18,6 +18,12 @@ HdrImage makeNeutralEnvironment(int height = 128);
 // well under 0.1 away from the glow.
 HdrImage makeNightEnvironment(const Vec3& towardsMoon, int height = 128);
 
+// Blue hour, half an hour after sunset: a saturated blue sky, deepest
+// overhead and paling to the horizon, the last warm afterglow low along
+// towardsSunset (glTF's frame, Y up; only its compass direction counts) and
+// near-black ground. Radiance about 0.1 to 0.5: between night and overcast.
+HdrImage makeBlueHourEnvironment(const Vec3& towardsSunset, int height = 128);
+
 // An overcast day: a bright grey cloud deck, a little brighter overhead than
 // at the horizon and brighter still where the sun, along towardsSun (glTF's
 // frame, Y up), shows through, over a dark green-grey forest ground. Radiance

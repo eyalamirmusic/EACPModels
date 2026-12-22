@@ -46,6 +46,11 @@ Rendered renderShadowScene(const Model& model,
     return {image, view.renderer.shadowFrame()};
 }
 
+int castersOffered(const ShadowFrame& frame)
+{
+    return frame.counts.draws + frame.counts.culledDraws;
+}
+
 float brightnessAt(const Image& image, const SceneCamera& camera, const Vec3& point)
 {
     return brightness(pixelAt(image, camera.viewProjection(1.f), point));
@@ -131,6 +136,64 @@ auto tSpotShadow = test("Shadows/spotLightShadowsTheGroundUnderTheCube") = []
                     "CubeShadowSpot");
 };
 
+auto tGlassShadows = test("Shadows/mostlyTransmissiveMaterialsCastNoShadow") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    struct Pane
+    {
+        std::string_view name;
+        float transmission = 0.f;
+        bool volume = false;
+        bool casts = true;
+    };
+
+    auto panes = Array<Pane, 4> {Pane {"opaque"},
+                                 Pane {"thin glass", 1.f, false, false},
+                                 Pane {"water", 1.f, true, false},
+                                 Pane {"a mostly opaque pane", 0.25f}};
+    auto lights =
+        Array<PunctualLight, 3> {makeSunLight({1.f, -1.2f, 0.3f}),
+                                 makePointLight({-1.f, 2.5f, 0.f}),
+                                 makeSpotLight({-1.f, 2.5f, 0.f}, {0.5f, 0.f, 0.f})};
+    auto camera = overheadCamera();
+
+    for (const auto& pane: panes)
+    {
+        auto model = makeGroundAndCube();
+        auto material = model.materials[0];
+
+        if (pane.transmission > 0.f)
+            material.transmission = TransmissionLayer {.factor = pane.transmission};
+
+        if (pane.volume)
+            material.volume = VolumeLayer {.thicknessFactor = 0.3f};
+
+        model.materials.add(material);
+        model.meshes[1].primitives[0].materialIndex = 1;
+
+        for (const auto& light: lights)
+        {
+            auto rig = Vector<PunctualLight> {light};
+            auto lit = renderShadowScene(model, rig, false);
+            auto shadowed = renderShadowScene(model, rig, true);
+            check(castersOffered(shadowed.shadows)
+                  == shadowed.shadows.counts.mapsDrawn * (pane.casts ? 2 : 1));
+
+            if (!lit.image.isValid() || !shadowed.image.isValid())
+                return;
+
+            auto under = groundShadowOf({0.f, 0.8f, 0.f}, light);
+            auto lost = brightnessAt(lit.image, camera, under)
+                        - brightnessAt(shadowed.image, camera, under);
+            check(pane.casts ? lost > 0.2f : std::abs(lost) < 0.02f,
+                  eacp::Strings::format(
+                      "under {} the ground loses {:.3f}", pane.name, lost));
+        }
+    }
+};
+
 auto tSunAcne = test("Shadows/flatPlaneUnderTheSunHasNoAcne") = []
 {
     checkNoAcne(makeSunLight({0.7f, -0.7f, 0.2f}));
@@ -177,8 +240,10 @@ auto tShadowFrame = test("Shadows/theFrameRecordsWhatItDrew") = []
     check(rendered.shadows.cascades.size() == maxShadowCascades);
     check(rendered.shadows.spotViewProjections.size() == 1);
     check(rendered.shadows.pointRange.has_value());
-    check(rendered.shadows.mapPasses == maxShadowCascades + 1 + cubeFaceCount);
-    check(rendered.shadows.casterDraws == rendered.shadows.mapPasses * 2);
+    check(rendered.shadows.counts.mapsDrawn
+          == maxShadowCascades + 1 + cubeFaceCount);
+    check(rendered.shadows.counts.mapsReused == 0);
+    check(castersOffered(rendered.shadows) == rendered.shadows.counts.mapsDrawn * 2);
 };
 
 auto tInstancedShadows = test("Shadows/everyInstanceOfAnInstancedMeshCasts") = []
@@ -197,7 +262,7 @@ auto tInstancedShadows = test("Shadows/everyInstanceOfAnInstancedMeshCasts") = [
     auto camera = overheadCamera();
     auto lit = renderShadowScene(model, lights, false);
     auto shadowed = renderShadowScene(model, lights, true);
-    check(shadowed.shadows.casterDraws == shadowed.shadows.mapPasses * 2,
+    check(castersOffered(shadowed.shadows) == shadowed.shadows.counts.mapsDrawn * 2,
           "the ground and one instanced draw per shadow map pass");
 
     if (!lit.image.isValid() || !shadowed.image.isValid())
@@ -241,9 +306,9 @@ auto tInstancedShadowsMatch =
 
     auto instanced = renderShadowScene(model, lights, true);
     auto expanded = renderShadowScene(expandInstances(model), lights, true);
-    const auto& passes = instanced.shadows.mapPasses;
-    check(instanced.shadows.casterDraws == passes * 3, "ground + two batches");
-    check(expanded.shadows.casterDraws == expanded.shadows.mapPasses * 4);
+    auto maps = instanced.shadows.counts.mapsDrawn;
+    check(castersOffered(instanced.shadows) == maps * 3, "ground + two batches");
+    check(castersOffered(expanded.shadows) == expanded.shadows.counts.mapsDrawn * 4);
 
     if (!instanced.image.isValid() || !expanded.image.isValid())
         return;
@@ -251,4 +316,248 @@ auto tInstancedShadowsMatch =
     auto comparison = GoldenImages::compareImages(
         instanced.image, expanded.image, GoldenImages::Tolerance {}.pixelThreshold);
     check(comparison.passes(GoldenImages::Tolerance {}), comparison.describe());
+};
+
+namespace ShadowRenderTests
+{
+namespace
+{
+constexpr auto everyMap = maxShadowCascades + 1 + cubeFaceCount;
+
+Vector<PunctualLight> oneLightOfEachKind()
+{
+    return {makeSunLight({1.f, -1.2f, 0.3f}),
+            makePointLight({-1.f, 2.5f, -0.6f}, 6.f),
+            makeSpotLight({0.8f, 2.2f, 1.2f}, {0.f, 0.f, 0.f}, 6.f)};
+}
+
+int addCube(Model& model, const Vec3& position)
+{
+    auto node = Node {};
+    node.meshIndex = model.nodes[1].meshIndex;
+    node.local.translation = position;
+    model.nodes.add(node);
+    return model.nodes.size() - 1;
+}
+
+// The ground and its cube, a row of instances running out of every light's
+// reach, a cube out of the camera's view that the sun throws into it, and one
+// far off.
+Model spreadCasters()
+{
+    auto model = makeGroundAndCube();
+    auto row = Node {};
+    row.meshIndex = model.nodes[1].meshIndex;
+
+    for (int i = 0; i < 24; ++i)
+        row.instances.add(TRS {
+            {static_cast<float>(i - 6) * 1.5f, 0.f, -1.5f}, {}, {0.4f, 0.4f, 0.4f}});
+
+    model.nodes.add(row);
+    addCube(model, {-4.f, 4.8f, 0.f});
+    addCube(model, {20.f, 0.f, 20.f});
+    return model;
+}
+
+struct ShadowStage
+{
+    explicit ShadowStage(const Model& model)
+        : view(GpuModel::upload(model), overheadCamera(), shadowOptions(true))
+    {
+        replaceLights(view.gpuModel, oneLightOfEachKind());
+        view.renderer.setEnvironment(EnvironmentLighting::neutral());
+    }
+
+    Image render() { return view.renderImage(shadowImageSize, shadowImageSize); }
+
+    const ShadowDraws& counts() const { return view.renderer.shadowFrame().counts; }
+
+    void place(int node, const Vec3& position)
+    {
+        for (auto& instance: view.gpuModel.instances)
+            if (instance.nodeIndex == node)
+                instance.worldMatrix = Mat4::translation(position);
+    }
+
+    // What the same frame looks like with every caster in every map and no map
+    // kept, by a renderer that never drew before.
+    Image renderAfresh()
+    {
+        auto renderer = std::move(view.renderer);
+        auto shadows = view.options.shadows;
+        view.renderer = Renderer {};
+        view.renderer.setEnvironment(EnvironmentLighting::neutral());
+        view.options.shadows.cullCasters = false;
+        view.options.shadows.reuseMaps = false;
+        auto image = render();
+        view.renderer = std::move(renderer);
+        view.options.shadows = shadows;
+        return image;
+    }
+
+    ModelImageView view;
+};
+
+void checkSameImage(const Image& image, const Image& expected, std::string_view what)
+{
+    check(image.isValid() && expected.isValid());
+
+    if (!image.isValid() || !expected.isValid())
+        return;
+
+    auto comparison = GoldenImages::compareImages(image, expected, 0);
+    check(comparison.maxError == 0,
+          eacp::Strings::format("{}: {}", what, comparison.describe()));
+}
+
+bool imagesDiffer(const Image& a, const Image& b)
+{
+    return a.isValid() && b.isValid()
+           && GoldenImages::compareImages(a, b, 0).maxError > 0;
+}
+} // namespace
+} // namespace ShadowRenderTests
+
+auto tCullsShadowMaps = test("ShadowCulling/everyMapDrawsTheSameShadows") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    auto stage = ShadowStage {spreadCasters()};
+    auto culled = stage.render();
+    auto counts = stage.counts();
+    check(counts.mapsDrawn == everyMap);
+    check(counts.culledDraws > 0 && counts.culledInstances > everyMap * 10,
+          eacp::Strings::format("{} draws and {} instances culled",
+                                counts.culledDraws,
+                                counts.culledInstances));
+    check(counts.draws + counts.culledDraws == everyMap * 5);
+    check(counts.instances + counts.culledInstances == everyMap * 28);
+    checkSameImage(culled, stage.renderAfresh(), "culled");
+
+    stage.view.options.shadows.cullCasters = false;
+    stage.render();
+    check(stage.counts().culledInstances == 0);
+    check(stage.counts().instances == everyMap * 28);
+};
+
+auto tReusesMaps = test("ShadowReuse/aStillSceneKeepsItsMaps") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    auto stage = ShadowStage {spreadCasters()};
+    auto first = stage.render();
+    auto second = stage.render();
+    check(stage.counts().mapsDrawn == 0 && stage.counts().mapsReused == everyMap);
+    check(stage.view.renderer.lastSceneDraws().shadows == stage.counts());
+    checkSameImage(second, first, "the kept maps");
+
+    stage.view.options.shadows.reuseMaps = false;
+    stage.render();
+    check(stage.counts().mapsDrawn == everyMap, "asked to draw them all");
+};
+
+auto tFollowsCasters =
+    test("ShadowReuse/aMovedCasterMovesItsShadowTheSameFrame") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    auto model = makeGroundAndCube();
+    auto mover = addCube(model, {0.f, 0.f, -1.1f});
+    auto outsider = addCube(model, {30.f, 0.f, 30.f});
+    auto stage = ShadowStage {model};
+    replaceLights(stage.view.gpuModel,
+                  {makeSpotLight({0.8f, 2.2f, 1.2f}, {0.f, 0.f, 0.f}, 6.f)});
+
+    auto before = stage.render();
+    check(stage.counts().mapsDrawn == 1);
+
+    stage.place(mover, {-0.3f, 0.3f, -0.9f});
+    auto after = stage.render();
+    check(stage.counts().mapsDrawn == 1 && stage.counts().mapsReused == 0);
+    check(imagesDiffer(after, before));
+    checkSameImage(after, stage.renderAfresh(), "after the caster moved");
+
+    stage.place(outsider, {31.f, 0.f, 30.f});
+    stage.render();
+    check(stage.counts().mapsReused == 1, "moved outside the cone");
+
+    stage.place(outsider, {-0.9f, 0.4f, 0.4f});
+    checkSameImage(stage.render(), stage.renderAfresh(), "a caster came in");
+    check(stage.counts().mapsDrawn == 1);
+
+    stage.place(outsider, {30.f, 0.f, 30.f});
+    auto gone = stage.render();
+    check(stage.counts().mapsDrawn == 1);
+    checkSameImage(gone, stage.renderAfresh(), "and left");
+};
+
+auto tFollowsLights = test("ShadowReuse/lightsAndSettingsDrawTheirMapsAgain") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    auto stage = ShadowStage {spreadCasters()};
+    stage.render();
+
+    auto lights = oneLightOfEachKind();
+    lights[2].position.x += 0.4f;
+    replaceLights(stage.view.gpuModel, lights);
+    auto moved = stage.render();
+    check(stage.counts().mapsDrawn == 1, "only the spot light moved");
+    checkSameImage(moved, stage.renderAfresh(), "the spot light moved");
+
+    lights[1].position.y -= 0.3f;
+    replaceLights(stage.view.gpuModel, lights);
+    moved = stage.render();
+    check(stage.counts().mapsDrawn == cubeFaceCount, "only the point light moved");
+    checkSameImage(moved, stage.renderAfresh(), "the point light moved");
+
+    stage.view.options.shadows.spotMapSize = 256;
+    auto resized = stage.render();
+    check(stage.counts().mapsDrawn == 1, "a new size");
+    checkSameImage(resized, stage.renderAfresh(), "resized");
+
+    stage.view.options.shadows.depthBiasSlope = 6.f;
+    auto biased = stage.render();
+    check(stage.counts().mapsDrawn == everyMap, "a new bias");
+    checkSameImage(biased, stage.renderAfresh(), "biased");
+
+    stage.view.gpuModel = GpuModel::upload(makeGroundAndCube());
+    replaceLights(stage.view.gpuModel, lights);
+    auto swapped = stage.render();
+    check(stage.counts().mapsDrawn == everyMap, "another model");
+    checkSameImage(swapped, stage.renderAfresh(), "another model");
+};
+
+auto tFarCascades = test("ShadowReuse/farCascadesTakeTurnsWhereAsked") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    auto stage = ShadowStage {spreadCasters()};
+    replaceLights(stage.view.gpuModel, {makeSunLight({1.f, -1.2f, 0.3f})});
+    stage.view.options.shadows.farCascadeInterval = 2;
+
+    auto step = [&](const Vec3& by)
+    {
+        auto& camera = stage.view.camera;
+        camera.eye = camera.eye + by;
+        camera.view = camera.view * Mat4::translation(by * -1.f);
+        stage.render();
+        return stage.counts().mapsDrawn;
+    };
+
+    step({});
+
+    for (int frame = 0; frame < 4; ++frame)
+        check(step({0.01f, 0.f, 0.f}) == 3, "two near cascades and one far one");
+
+    check(step({6.f, 0.f, 0.f}) == maxShadowCascades, "too far to keep any");
+
+    auto lights = Vector<PunctualLight> {makeSunLight({1.f, -1.4f, 0.3f})};
+    replaceLights(stage.view.gpuModel, lights);
+    check(step({}) == maxShadowCascades, "the sun moved");
 };

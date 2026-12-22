@@ -51,7 +51,7 @@ VaultView::VaultView(const std::optional<FilePath>& file,
                      const BenchSettings& benchSettings)
     : quality(qualityToUse)
     , options(makeVaultOptions(qualityToUse))
-    , bench(benchSettings)
+    , bench("Vault", benchSettings)
 {
     setSampleCount(1);
     setHandlesMouseEvents(true);
@@ -84,39 +84,19 @@ VaultView::VaultView(const std::optional<FilePath>& file,
 
 void VaultView::applyBenchSettings(const BenchSettings& benchToApply)
 {
-    fixedRenderScale =
-        benchToApply.autoScale ? std::nullopt : benchToApply.renderScale;
+    Render::applyBenchSettings(options, benchToApply);
+    resolution.applyBenchSettings(benchToApply);
+    settings.addToggle(
+        "Ray tracing",
+        [this] { return options.anyRayTracing(); },
+        [this](bool on) { setRayTracing(on); });
+    settings.addToggle(
+        "Light shafts",
+        [this] { return options.lightShafts.enabled; },
+        [this](bool on) { options.lightShafts.enabled = on; });
+    settings.setVisible(!benchToApply.isTimed());
     wantsFullScreen = benchToApply.fullScreen;
-
-    if (benchToApply.noUpscale)
-    {
-        fixedRenderScale = 1.f;
-        options.upscaling.enabled = false;
-    }
-
-    if (benchToApply.upscalerFallback)
-        GPU::Device::shared().setUpscalerFallback(true);
-
-    if (benchToApply.noRayTracing)
-        setRayTracing(false);
-
-    if (benchToApply.noLightShafts)
-        options.lightShafts.enabled = false;
-
-    if (benchToApply.noDepthOfField)
-        wantsDepthOfField = false;
-
-    if (benchToApply.noBloom)
-        options.bloom.enabled = false;
-
-    if (benchToApply.noTemporalAntialiasing)
-        options.temporalAntialiasing.enabled = false;
-
-    if (benchToApply.noShadows)
-        options.shadows.enabled = false;
-
-    if (benchToApply.noAutoExposure)
-        options.autoExposure.enabled = false;
+    wantsDepthOfField = !benchToApply.noDepthOfField;
 }
 
 bool VaultView::loadScene(ImportResult result, const std::string& name)
@@ -318,18 +298,19 @@ void VaultView::render(GPU::Frame& frame)
         enterFullScreen();
 
     auto pixelSize = frame.pixelSize();
-    chooseRenderScale(pixelSize);
+    resolution.apply(options, pixelSize);
 
     if (bench.isActive())
     {
         bench.beginRender();
         renderScene(frame);
-        bench.endRender(drawnFrame(pixelSize));
+        bench.endRender(describeDrawnFrame(renderer, options, pixelSize),
+                        renderer.lastSceneDraws());
     }
     else
         renderScene(frame);
 
-    reportDrawnFrame(drawnFrame(pixelSize));
+    reportDrawnFrame(describeDrawnFrame(renderer, options, pixelSize));
 }
 
 void VaultView::renderScene(GPU::Frame& frame)
@@ -348,55 +329,6 @@ void VaultView::enterFullScreen()
     }
 }
 
-// Each quality draws about its renderPixelBudgetFor pixels and upscales the
-// rest, unless a scale is fixed.
-void VaultView::chooseRenderScale(Graphics::Point pixelSize)
-{
-    if (fixedRenderScale)
-        options.renderScale = *fixedRenderScale;
-    else
-        options.renderScale = renderScaleFor(
-            quality, static_cast<int>(pixelSize.x), static_cast<int>(pixelSize.y));
-}
-
-void VaultView::cycleRenderScale()
-{
-    if (!fixedRenderScale)
-        fixedRenderScale = 1.f;
-    else if (*fixedRenderScale > 0.875f)
-        fixedRenderScale = 0.75f;
-    else if (*fixedRenderScale > 0.625f)
-        fixedRenderScale = 0.5f;
-    else
-        fixedRenderScale.reset();
-}
-
-std::string VaultView::describeRenderScale() const
-{
-    if (fixedRenderScale)
-        return Strings::format("{:.2f}", *fixedRenderScale);
-
-    return "auto";
-}
-
-BenchFrame VaultView::drawnFrame(Graphics::Point pixelSize) const
-{
-    auto drawn = BenchFrame {};
-    drawn.output = {static_cast<int>(pixelSize.x), static_cast<int>(pixelSize.y)};
-    drawn.input = drawn.output;
-    drawn.upscales = options.upscales();
-
-    if (drawn.upscales)
-    {
-        const auto& upscaling = renderer.temporalUpscaling();
-        drawn.input = upscaling.getInputSize();
-        drawn.renderScale = Blocks::clampRenderScale(options.renderScale);
-        drawn.native = upscaling.isNative();
-    }
-
-    return drawn;
-}
-
 void VaultView::reportDrawnFrame(const BenchFrame& drawn)
 {
     if (drawn == reportedFrame)
@@ -404,7 +336,7 @@ void VaultView::reportDrawnFrame(const BenchFrame& drawn)
 
     reportedFrame = drawn;
     Console::print(Strings::format("Vault: render scale {}: {}",
-                                   describeRenderScale(),
+                                   resolution.modeName(),
                                    describeBenchFrame(drawn)));
 }
 
@@ -478,10 +410,11 @@ void VaultView::keyDown(const Graphics::KeyEvent& event)
     else if (event.keyCode == Minus)
         options.exposure = stepExposure(options.exposure, -0.5f);
     else if (event.keyCode == U)
-        cycleRenderScale();
+        resolution.cycle();
     else
         return passKeyOn();
 
+    settings.refresh();
     Console::print(Strings::format(
         "Vault: shadows {}, bloom {}, TAA {}, auto-exposure {}, grading {}, "
         "ray tracing {}, haze {}, depth of field {}, exposure {:.2f}, render "
@@ -495,7 +428,7 @@ void VaultView::keyDown(const Graphics::KeyEvent& event)
         onOff(options.lightShafts.enabled),
         onOff(wantsDepthOfField),
         options.exposure,
-        describeRenderScale()));
+        resolution.modeName()));
     updateTitle();
 }
 } // namespace VaultDemo

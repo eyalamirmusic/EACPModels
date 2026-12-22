@@ -32,23 +32,47 @@ Float3 rayOrigin(const SurfaceRayUniforms& common, const Surface& surface)
     auto offset = common.bias.x() + common.bias.y() * max(surface.depth, 0.f);
     return surface.position + surface.normal * offset;
 }
+
+struct RayRecords
+{
+    Float4 origin;
+    Float4 direction;
+};
+
+RayRecords hemisphereRay(const SurfaceRayUniforms& common,
+                         const UInt& ray,
+                         const Float& length,
+                         unsigned stream)
+{
+    auto pixel = ray / common.samples;
+    auto sample = ray - pixel * common.samples;
+    auto surface = readSurface(common, pixel);
+
+    auto random = traceRandomPair(pixel, sample, common.frame, stream);
+    auto local = sampleCosineHemisphere(random.first, random.second);
+    auto direction = tangentFrameOf(surface.normal).toWorld(local);
+    auto reach = select(surface.present, length, -1.f);
+
+    return {float4(rayOrigin(common, surface), 0.f), float4(direction, reach)};
+}
 } // namespace
 
 void OcclusionRayKernel::define()
 {
     auto p = threadPosition();
     auto ray = p.y * gridWidth() + p.x;
-    auto pixel = ray / common.samples;
-    auto sample = ray - pixel * common.samples;
-    auto surface = readSurface(common, pixel);
+    auto records = hemisphereRay(common, ray, parameters.x(), 0u);
+    write(common.rays, ray * 2u, records.origin);
+    write(common.rays, ray * 2u + 1u, records.direction);
+}
 
-    auto random = traceRandomPair(pixel, sample, common.frame);
-    auto local = sampleCosineHemisphere(random.first, random.second);
-    auto direction = tangentFrameOf(surface.normal).toWorld(local);
-    auto reach = select(surface.present, parameters.x(), -1.f);
-
-    write(common.rays, ray * 2u, float4(rayOrigin(common, surface), 0.f));
-    write(common.rays, ray * 2u + 1u, float4(direction, reach));
+void GlobalIlluminationRayKernel::define()
+{
+    auto p = threadPosition();
+    auto ray = p.y * gridWidth() + p.x;
+    auto records = hemisphereRay(common, ray, parameters.x(), 3u);
+    write(common.rays, ray * 2u, records.origin);
+    write(common.rays, ray * 2u + 1u, records.direction);
 }
 
 void ShadowRayKernel::define()
@@ -66,55 +90,17 @@ void ShadowRayKernel::define()
     auto lightIndex = select(lane == 0u,
                              lightIndices.x(),
                              select(lane == 1u, lightIndices.y(), lightIndices.z()));
-    auto record =
-        toUInt(max(lightIndex, 0.f)) * unsignedInteger(traceLightRecordCount);
-    auto placement = lights.read4(record);
-    auto heading = lights.read4(record + 1u);
-    auto halfWidth = lights.read4(record + 2u).xyz();
-    auto halfHeight = lights.read4(record + 3u).xyz();
-    auto kind = placement.w();
-    auto size = heading.w();
-
     auto random = traceRandomPair(pixel, sample * 3u + lane, common.frame, 1u);
-    auto u1 = random.first;
-    auto u2 = random.second;
+    auto towardLight = traceLightRay(
+        lights, toUInt(max(lightIndex, 0.f)), origin, random.first, random.second);
 
-    // A directional light: a direction in the cone its angular size spans.
-    auto towardSun = -normalize(heading.xyz());
-    auto cone = sampleUniformCone(cos(size * 0.5f), u1, u2);
-    auto sunDirection = tangentFrameOf(towardSun).toWorld(cone);
-
-    // A point or spot light: a point on a disk as wide as the emitter, facing
-    // the surface.
-    auto toCentre = placement.xyz() - origin;
-    auto axis = normalize(toCentre + float3(constant(0.f), 0.f, 1e-9f));
-    auto disk = sampleConcentricDisk(u1, u2) * (size * 0.5f);
-    auto across = tangentFrameOf(axis);
-    auto diskPoint =
-        placement.xyz() + across.tangent * disk.x() + across.bitangent * disk.y();
-
-    // A rect light: a point on its rectangle.
-    auto rectPoint = placement.xyz() + halfWidth * (u1 * 2.f - 1.f)
-                     + halfHeight * (u2 * 2.f - 1.f);
-
-    auto localDirection =
-        select(kind > 2.5f, rectPoint - origin, diskPoint - origin);
-    auto directional = kind < 0.5f;
-    auto direction = select(directional, sunDirection, localDirection);
-
-    // A point or spot light's ray ends where its emitter's sphere begins, so
-    // the lamp it sits in (a bulb, a can's rim) does not shadow its own light.
-    auto emitterReach =
-        clamp(1.f - size * 0.5f / max(length(localDirection), 1e-6f), 0.f, 0.999f);
-    auto localReach = select(kind > 2.5f, constant(0.999f), emitterReach);
-    auto reach = select(directional, constant(farAway), localReach);
-
-    auto facesLight = dot(direction, surface.normal) > 0.f;
+    auto facesLight = dot(towardLight.direction, surface.normal) > 0.f;
     auto active = surface.present && lightIndex >= 0.f && facesLight;
 
     write(common.rays, ray * 2u, float4(origin, 0.f));
-    write(
-        common.rays, ray * 2u + 1u, float4(direction, select(active, reach, -1.f)));
+    write(common.rays,
+          ray * 2u + 1u,
+          float4(towardLight.direction, select(active, towardLight.reach, -1.f)));
 }
 
 void ReflectionRayKernel::define()

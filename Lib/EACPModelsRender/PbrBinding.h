@@ -47,7 +47,7 @@ void bindMorphTargets(PbrShader& shader,
                       const GpuModel& model,
                       const GpuPrimitive& primitive,
                       Span<const float> weights);
-void bindLights(PbrShader& shader, const GpuModel& model);
+void bindLights(PbrShader& shader, const GpuModel& model, float lightCutoff);
 
 // The copy of the opaque scene transmissive draws see through; without one
 // (null, or a pyramid not built) they see the environment instead.

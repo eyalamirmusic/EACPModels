@@ -8,6 +8,25 @@ namespace EACPModels::Render::SceneColourSampling
 {
 using namespace eacp::GPU;
 
+// Where a refracted lookup lands, kept on the screen: per axis, the offset
+// from the fragment's own uv eases to none as it outgrows the room left to the
+// border. Offsets under 1 / fullRoom of the room stay whole. Any fullRoom above
+// 1.5 keeps the lookups in order across the screen, so none repeat an edge
+// texel.
+inline Float2 keptOnScreen(const Float2& uv, const Float2& refractedUv)
+{
+    constexpr auto fullRoom = 2.5f;
+    auto kept = [](const Float& from, const Float& to)
+    {
+        auto offset = to - from;
+        auto room = max(select(offset > 0.f, 1.f - from, from), 0.f);
+        auto share = clamp(room / max(abs(offset) * fullRoom, 1e-6f), 0.f, 1.f);
+        return from + offset * share * share * (3.f - 2.f * share);
+    };
+
+    return float2(kept(uv.x(), refractedUv.x()), kept(uv.y(), refractedUv.y()));
+}
+
 // Sampling a SceneColourPyramid bound as an InputBuffer, as a texture with a
 // clamped trilinear sampler would: uv is (0, 0) at the target's top left and
 // level is fractional, between 0 and levelCount - 1. Level l's table entry is

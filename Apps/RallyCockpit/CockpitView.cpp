@@ -138,6 +138,15 @@ CockpitView::CockpitView(const std::optional<FilePath>& file)
     options.colourGrading = cockpitGrade();
     enableRayTracedLighting(options, quality, cockpitAoRadius);
     setRayTracing(rayTracingIsAffordable(quality));
+    setContinuous(true);
+    settings.addToggle(
+        "Ray tracing",
+        [this] { return options.anyRayTracing(); },
+        [this](bool on)
+        {
+            setRayTracing(on);
+            updateTitle();
+        });
 
     auto loaded = file ? loadScene(importModel(*file), file->fileName())
                        : loadScene(importCockpit(), "RallyCockpit.glb");
@@ -173,7 +182,6 @@ bool CockpitView::loadScene(ImportResult result, const std::string& name)
     camera.reset(cockpit.getModel(), cockpit.getGpuModel().bounds);
     headLook.reset();
     headLook.anchorAtSceneCamera(cockpit.getModel(), cockpit.nodeWorlds());
-    setContinuous(true);
     useOvercastSky();
 
     Console::print(Strings::format("RallyCockpit: {} with {} light(s), {} clip(s){}",
@@ -285,20 +293,9 @@ void CockpitView::update(Threads::FrameTime time)
     headLook.advance(seconds);
 }
 
-// Reduced quality draws about reducedRenderPixelBudget pixels and upscales
-// the rest; Full draws every pixel.
-void CockpitView::chooseRenderScale(Graphics::Point pixelSize)
-{
-    options.renderScale = quality == DeviceQuality::Reduced
-                              ? renderScaleFor(quality,
-                                               static_cast<int>(pixelSize.x),
-                                               static_cast<int>(pixelSize.y))
-                              : 1.f;
-}
-
 void CockpitView::render(GPU::Frame& frame)
 {
-    chooseRenderScale(frame.pixelSize());
+    resolution.apply(options, frame.pixelSize());
     renderer.render(frame,
                     cockpit.getGpuModel(),
                     currentCamera(),
@@ -379,9 +376,12 @@ void CockpitView::keyDown(const Graphics::KeyEvent& event)
         options.exposure = stepExposure(options.exposure, 0.5f);
     else if (event.keyCode == Minus)
         options.exposure = stepExposure(options.exposure, -0.5f);
+    else if (event.keyCode == U)
+        resolution.cycle();
     else
         return passKeyOn();
 
+    settings.refresh();
     updateTitle();
     repaint();
 }

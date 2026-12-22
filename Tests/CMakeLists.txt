@@ -189,10 +189,14 @@ if (TARGET eacp-models-render)
                 HeadLookCameraTests.cpp
                 InstancingRenderTests.cpp
                 KhronosMaterialRenderTests.cpp
+                LensRenderTests.cpp
                 LibraryRenderHelpers.cpp
                 MaterialExtensionRenderTests.cpp
+                ParticleRenderTests.cpp
                 PbrRenderTests.cpp
+                RenderResolutionTests.cpp
                 RenderTests.cpp
+                ScenePassTests.cpp
                 ShadowRenderTests.cpp
                 SkinningRenderTests.cpp
                 TemporalRenderTests.cpp
@@ -200,6 +204,7 @@ if (TARGET eacp-models-render)
                 TraceRenderTests.cpp
                 TracedRenderTests.cpp
                 TransmissionRenderTests.cpp
+                WaterRenderTests.cpp
             TARGETS eacp-models-render eacp-test-support)
 
     if (EACP_MODELS_FETCH_SAMPLE_ASSETS)
@@ -219,6 +224,11 @@ if (TARGET eacp-models-render)
         target_sources(EACPModelsRenderTests PRIVATE PrecompiledShaderTests.cpp)
     endif ()
 
+    # The on-screen settings, driven with made-up mouse events and no window.
+    if (EACP_HAS_TEXT)
+        target_sources(EACPModelsRenderTests PRIVATE SettingsOverlayTests.cpp)
+        target_link_libraries(EACPModelsRenderTests PRIVATE eacp-models-ui)
+    endif ()
 endif ()
 
 # The building blocks on their own: CPU tests of culling, instance lists,
@@ -230,6 +240,7 @@ if (TARGET eacp-models-blocks)
                 BlocksTests.cpp
                 BlocksRenderTests.cpp
                 BlocksTextureTests.cpp
+                ScaledTargetTests.cpp
                 TemporalTests.cpp
                 TraceTests.cpp
                 "${PROJECT_SOURCE_DIR}/Apps/BlocksScene/BlocksSceneView.cpp"
@@ -248,7 +259,9 @@ if (TARGET eacp-models-blocks)
     # The tracer on the device. On the web these run as pages in headless
     # Chrome instead (EACPModelsTraceWebTests), node having no WebGPU.
     if (NOT EMSCRIPTEN)
-        target_sources(EACPModelsBlocksTests PRIVATE TraceDeviceTests.cpp)
+        target_sources(EACPModelsBlocksTests PRIVATE
+                GlobalIlluminationTests.cpp
+                TraceDeviceTests.cpp)
     endif ()
     eacp_models_add_ios_test_bundle(EACPModelsBlocksTests
             com.eacpmodels.blockstests)

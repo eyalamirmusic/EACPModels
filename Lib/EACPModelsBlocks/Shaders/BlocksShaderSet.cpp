@@ -2,12 +2,17 @@
 #include "../Blur/MotionBlurPrograms.h"
 #include "../Exposure/ExposurePrograms.h"
 #include "../Focus/DepthOfFieldPrograms.h"
+#include "../GBuffer/DepthPrimingProgram.h"
+#include "../Lens/LensStreakProgram.h"
+#include "../Particles/ParticlePrograms.h"
+#include "../Present/UpscaleProgram.h"
 #include "../Program/BlockVariants.h"
 #include "../Shadows/ShadowCasters.h"
 #include "../Sky/GradientSkyProgram.h"
 #include "../Temporal/TemporalResolveProgram.h"
 #include "../Temporal/TemporalSharpenProgram.h"
 #include "../Trace/CameraRays.h"
+#include "../Trace/GlobalIllumination.h"
 #include "../Trace/HitShading.h"
 #include "../Trace/RayQueryTraceKernels.h"
 #include "../Trace/SurfaceRays.h"
@@ -36,9 +41,10 @@ EACP_SHADER_SET()
           ShadowCasterProgram<PositionNormalUvVertex>>();
     visitWithOverrides<GradientSkyProgram>(
         makeBlockVariants({}, listAllToneCurves()));
-    visit<BloomDownsampleProgram, BloomUpsampleProgram>();
+    visit<BloomDownsampleProgram, BloomUpsampleProgram, LensStreakProgram>();
     visitWithOverrides<BloomCompositeProgram>(
         makeBlockVariants({}, listAllToneCurves()));
+    visit<DepthPrimingProgram>();
     visit<TemporalResolveProgram, TemporalSharpenProgram>();
     visit<LuminanceMeasureProgram, LuminanceReduceProgram, ExposureAdaptProgram>();
     visit<CameraRayKernel, RayQueryClosestHitKernel, RayQueryAnyHitKernel>();
@@ -46,11 +52,17 @@ EACP_SHADER_SET()
     visit<TraceCompositeKernel>();
     visit<GBufferSurfaceKernel, GBufferOverlaySurfaceKernel, HitSurfaceKernel>();
     visit<OcclusionRayKernel, ShadowRayKernel, ReflectionRayKernel>();
+    visit<GlobalIlluminationRayKernel,
+          GlobalIlluminationShadingKernel,
+          GlobalIlluminationResolveKernel>();
     visit<ReflectionShadingKernel>();
     visit<VisibilityResolveKernel,
           RadianceResolveKernel,
+          TraceUpsampleKernel,
           TracedLightingComposeKernel>();
     visit<LightShaftMarchProgram, LightShaftCompositeProgram>();
     visit<DepthOfFieldProgram>();
     visit<MotionBlurTileProgram, MotionBlurProgram>();
+    visit<EmissiveParticleProgram, LitParticleProgram>();
+    visit<UpscaleProgram>();
 }

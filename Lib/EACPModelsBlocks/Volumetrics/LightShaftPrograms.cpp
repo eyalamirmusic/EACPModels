@@ -131,34 +131,6 @@ void LightShaftMarchProgram::define()
     auto sunTravel = normalize(sunLight.xyz());
     auto sunPhase = henyeyGreenstein(dot(sunTravel, -rayDirection), anisotropy);
 
-    auto sunVisibility = [&](const Float3& world)
-    {
-        auto clipInCascade = [&](const Float& cascade, const Float3& point)
-        {
-            auto at = float4(point, 1.f);
-            return select(cascade < 0.5f,
-                          sun.viewProjections[0] * at,
-                          select(cascade < 1.5f,
-                                 sun.viewProjections[1] * at,
-                                 select(cascade < 2.5f,
-                                        sun.viewProjections[2] * at,
-                                        sun.viewProjections[3] * at)));
-        };
-        auto lookup = CascadedShadowLookup {
-            .maps = sun.maps,
-            .clipInCascade = clipInCascade,
-            .viewDepth = dot(world, sun.viewDepthAxis.xyz()) + sun.viewDepthAxis.w(),
-            .farDistances = sun.farDistances,
-            .blendStartDistances = sun.blendStartDistances,
-            .texelWorldSizes = sun.texelWorldSizes,
-            .numCascades = sun.parameters.w(),
-            .filterRadius = sun.parameters.y(),
-            .normalOffsetTexels = sun.parameters.z() * 0.f,
-            .fadesIntoNextCascade = false};
-        return sampleCascadedShadow(
-            *this, lookup, ShadowFilter::Single, world, unlitNormal);
-    };
-
     auto spotVisibility =
         [&](const LightShaftSpotUniforms& spot, const Float3& world)
     {
@@ -210,7 +182,7 @@ void LightShaftMarchProgram::define()
 
         auto sunShadow = var(constant(1.f));
         ifThen(sunRadiance.w() > 0.5f && sunLight.w() > 0.5f,
-               [&] { sunShadow = sunVisibility(world); });
+               [&] { sunShadow = sampleShadowInAir(*this, sun, world); });
         auto fromSun =
             sunRadiance.xyz() * (sunRadiance.w() * sunPhase * sunShadow.get());
 

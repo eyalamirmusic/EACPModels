@@ -12,8 +12,18 @@ int main(int argc, char** argv)
     cli.positional(
         file, "scene", "optional .glb, .gltf, .obj or .blend scene to open");
 
+    auto capture = EACPModels::Controls::CaptureOptions {};
+    addCaptureOptions(cli, capture);
+
     if (auto code = cli.exitCodeFor(cli.parse(argc, argv)))
         return *code;
+
+    if (capture.isWanted())
+    {
+        auto view = LitSceneDemo::LitSceneView {file};
+        return renderCapture(
+            view, view.settings, view.resolution, capture, "LitScene");
+    }
 
     auto options = eacp::Graphics::WindowOptions {.title = "Lit Scene",
                                                   .width = 1100,

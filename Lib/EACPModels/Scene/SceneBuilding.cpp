@@ -73,20 +73,67 @@ int findNode(const Model& model, std::string_view name)
     return -1;
 }
 
-std::optional<Vec3>
-    meshCentre(const Model& model, int nodeIndex, Span<const Mat4> worlds)
+namespace
+{
+const Mesh* placedMesh(const Model& model, int nodeIndex, Span<const Mat4> worlds)
 {
     if (nodeIndex < 0 || nodeIndex >= model.nodes.size()
         || nodeIndex >= static_cast<int>(worlds.size()))
-        return std::nullopt;
+        return nullptr;
 
     auto meshIndex = model.nodes[nodeIndex].meshIndex;
 
     if (meshIndex < 0 || meshIndex >= model.meshes.size())
-        return std::nullopt;
+        return nullptr;
 
-    return transformPoint(worlds[nodeIndex],
-                          model.meshes[meshIndex].bounds.centre());
+    return &model.meshes[meshIndex];
+}
+} // namespace
+
+std::optional<Vec3>
+    meshCentre(const Model& model, int nodeIndex, Span<const Mat4> worlds)
+{
+    if (const auto* mesh = placedMesh(model, nodeIndex, worlds))
+        return transformPoint(worlds[nodeIndex], mesh->bounds.centre());
+
+    return std::nullopt;
+}
+
+Bounds meshBounds(const Model& model, int nodeIndex, Span<const Mat4> worlds)
+{
+    const auto* mesh = placedMesh(model, nodeIndex, worlds);
+
+    if (mesh == nullptr)
+        return {};
+
+    const auto& world = worlds[nodeIndex];
+    const auto& instances = model.nodes[nodeIndex].instances;
+
+    if (instances.empty())
+        return mesh->bounds.transformed(world);
+
+    auto bounds = Bounds {};
+
+    for (const auto& instance: instances)
+        bounds.include(mesh->bounds.transformed(world
+                                                * Mat4::fromTRS(instance.translation,
+                                                                instance.rotation,
+                                                                instance.scale)));
+
+    return bounds;
+}
+
+Bounds meshBoundsWithPrefix(const Model& model,
+                            std::string_view prefix,
+                            Span<const Mat4> worlds)
+{
+    auto bounds = Bounds {};
+
+    for (int i = 0; i < model.nodes.size(); ++i)
+        if (model.nodes[i].name.starts_with(prefix))
+            bounds.include(meshBounds(model, i, worlds));
+
+    return bounds;
 }
 
 Model expandInstances(Model model)

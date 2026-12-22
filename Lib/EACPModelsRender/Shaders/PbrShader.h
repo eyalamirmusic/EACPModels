@@ -15,6 +15,7 @@
 #include <EACPModelsBlocks/Shading/Shading.h>
 #include <EACPModelsBlocks/Shadows/CascadedShadowReceiver.h>
 #include <EACPModelsBlocks/Shadows/LocalShadowReceivers.h>
+#include <EACPModelsBlocks/Water/Water.h>
 #include <eacp/GPU/GPU.h>
 
 #include <numbers>
@@ -150,6 +151,9 @@ struct PbrShader final : Blocks::ComposedProgram
     GPU::Uniform<GPU::Float4x4> uvRow1s;
     GPU::Uniform<GPU::Float2x4> emissiveUv;
     GPU::Uniform<GPU::UInt> lightCount;
+
+    // RenderOptions::lightCutoff.
+    GPU::Uniform<GPU::Float> lightCutoff;
     GPU::Uniform<GPU::Float4x4> irradianceShA;
     GPU::Uniform<GPU::Float4x4> irradianceShB;
 
@@ -217,7 +221,8 @@ struct PbrShader final : Blocks::ComposedProgram
     // trace grid's width and height, then one over the target's width and
     // height. tracedLights: the light each of the three visibility channels
     // holds, -1 for none. tracedView: the view direction in xyz, which the
-    // fragment's depth is measured along.
+    // fragment's depth is measured along, and in w 1 where the records hold
+    // traced global illumination, which replaces the irradiance's.
     GPU::Uniform<GPU::InputBuffer> traced;
     GPU::Uniform<GPU::Float4> tracedGrid;
     GPU::Uniform<GPU::Float4> tracedLights;
@@ -234,11 +239,16 @@ struct PbrShader final : Blocks::ComposedProgram
     // (the hasTransmission variant) by a runtime branch; off elsewhere.
     Blocks::RainOnGlassUniforms rain;
 
+    // RenderOptions::water, by runtime branches: tilting the normal of the
+    // materials that are the water's surface, and focusing the punctual
+    // lights on what lies below it.
+    Blocks::WaterUniforms water;
+
     // EACP_SHADER's list stops at 27 members, so the reflection is written
     // out as lists, the shadow members after the rest, then the material
     // extensions and the scene colour, then the layered materials, then the
     // traced lighting, then the height map's matrix, then the fog, then the
-    // rain, so every slot the others had stays where it was.
+    // rain, then the water, so every slot the others had stays where it was.
     void reflectMembers(eacp::GPU::ShaderVisitor& visitor) override
     {
         reflectSurfaceMembers(visitor);
@@ -260,9 +270,10 @@ struct PbrShader final : Blocks::ComposedProgram
                         flakeParameters,
                         shadingTables)
         EACP_GPU_FIELDS(visitor, traced, tracedGrid, tracedLights, tracedView)
-        EACP_GPU_FIELDS(visitor, materialMapUvs7)
+        EACP_GPU_FIELDS(visitor, materialMapUvs7, lightCutoff)
         haze.visit(visitor);
         rain.visit(visitor);
+        water.visit(visitor);
     }
 
     void reflectSurfaceMembers(eacp::GPU::ShaderVisitor& visitor) {
@@ -626,6 +637,12 @@ struct PbrShader final : Blocks::ComposedProgram
         auto tracedReflection = var(float4(constant(0.f), 0.f, 0.f, 0.f));
         auto tracedVisibility = var(float4(constant(1.f), 1.f, 1.f, 1.f));
 
+        // The bounced diffuse light (irradiance over pi) times its weight,
+        // then the weight, 0 where none was traced. The little every drawn
+        // tap keeps whatever its depth stands in for a fragment none of them
+        // matches.
+        auto tracedBounce = var(float4(constant(0.f), 0.f, 0.f, 0.f));
+
         ifThen(
             hasTracedLighting,
             [&]
@@ -653,13 +670,20 @@ struct PbrShader final : Blocks::ComposedProgram
                     auto record = toUInt(y * gridSize.x() + x) * 3u;
                     auto reflected = traced.read4(record);
                     auto visible = traced.read4(record + 1u);
-                    auto tapDepth = traced.read4(record + 2u).x();
+                    auto depthAndBounce = traced.read4(record + 2u);
+                    auto tapDepth = depthAndBounce.x();
                     auto across = corner % 2 == 0 ? 1.f - blend.x() : blend.x();
                     auto down = corner / 2 == 0 ? 1.f - blend.y() : blend.y();
                     auto bilinear = across * down;
-                    auto sameSurface = exp(-abs(tapDepth - depth) / (depth * 0.05f))
-                                       * select(tapDepth >= 0.f, 1.f, 0.f);
+                    auto drawn = select(tapDepth >= 0.f, constant(1.f), 0.f);
+                    auto sameSurface =
+                        exp(-abs(tapDepth - depth) / (depth * 0.05f)) * drawn;
                     auto weight = bilinear * sameSurface;
+                    auto bounceWeight = weight + bilinear * drawn * 1e-3f;
+                    auto bounce = float3(
+                        depthAndBounce.y(), depthAndBounce.z(), depthAndBounce.w());
+                    tracedBounce = tracedBounce.get()
+                                   + float4(bounce * bounceWeight, bounceWeight);
                     reflectionSum = reflectionSum.get() + reflected * weight;
                     visibilitySum = visibilitySum.get() + visible * weight;
                     weightSum = weightSum.get() + weight;
@@ -689,6 +713,11 @@ struct PbrShader final : Blocks::ComposedProgram
 
         auto occlusion = materialOcclusion * tracedVisibility.get().w();
 
+        auto bounceWeight = tracedBounce.get().w();
+        auto hasTracedBounce =
+            hasTracedLighting && tracedView.w() > 0.5f && bounceWeight > 1e-6f;
+        auto bouncedRadiance = tracedBounce.get().xyz() / max(bounceWeight, 1e-6f);
+
         auto emissiveTexCoords = uvFor(emissiveUv[0], emissiveUv[1]);
         auto emissiveSample =
             select(hasEmissiveMap,
@@ -712,6 +741,14 @@ struct PbrShader final : Blocks::ComposedProgram
             hasTransmission && rain.active(),
             [&]
             { rainedNormal = rain.bend(surfaceNormal, fragPosition, fragOrigin); });
+        auto waterPixel = Blocks::WaterUniforms::footprint(fragPosition);
+        ifThen(water.ripples(),
+               [&]
+               {
+                   rainedNormal =
+                       water.bend(rainedNormal.get(), fragPosition, waterPixel);
+               });
+        auto underWater = water.covers(fragPosition);
         auto n = rainedNormal.get();
 
         auto antialiasing = materialParameters[3];
@@ -1199,27 +1236,11 @@ struct PbrShader final : Blocks::ComposedProgram
                    });
         };
 
-        auto shadePunctualLight = [&](const auto& light)
+        auto shadeArrivingLight = [&](const auto& light,
+                                      const Float3& toLight,
+                                      const Float3& l,
+                                      const Float& attenuation)
         {
-            auto isDirectional = light.kind < 0.5f;
-            auto toLight = select(
-                isDirectional, -light.direction, light.position - fragPosition);
-            auto distanceSquared = max(dot(toLight, toLight), 1e-8f);
-            auto l = toLight * rsqrt(distanceSquared);
-
-            auto rangeRatio = sqrt(distanceSquared) / max(light.range, 1e-4f);
-            auto rangeRatioSquared = rangeRatio * rangeRatio;
-            auto rangeWindow =
-                clamp(1.f - rangeRatioSquared * rangeRatioSquared, 0.f, 1.f);
-            auto windowed = select(light.range > 0.f, rangeWindow, constant(1.f));
-            auto distanceAttenuation =
-                select(isDirectional, constant(1.f), windowed / distanceSquared);
-            auto cone =
-                clamp(dot(light.direction, -l) * light.spotScale + light.spotOffset,
-                      0.f,
-                      1.f);
-            auto attenuation = distanceAttenuation * cone * cone;
-
             auto h = normalize(l + v);
             auto nDotL = clamp(dot(n, l), 0.f, 1.f);
             auto nDotH = clamp(dot(n, h), 0.f, 1.f);
@@ -1274,7 +1295,11 @@ struct PbrShader final : Blocks::ComposedProgram
                                           shadowing.get());
                    });
 
-            auto arriving = radiance * (nDotL * shadowing.get());
+            auto focus = var(constant(1.f));
+            ifThen(underWater && attenuation * nDotL * shadowing.get() > 0.f,
+                   [&] { focus = water.caustic(fragPosition, l, waterPixel); });
+
+            auto arriving = radiance * (nDotL * shadowing.get() * focus.get());
             auto diffuseLight = var(arriving * diffuse);
 
             // Light from behind reaches a diffusely transmitting surface
@@ -1372,6 +1397,44 @@ struct PbrShader final : Blocks::ComposedProgram
                    });
         };
 
+        // Lobes a light behind the shading normal can still reach.
+        auto isLitFromBehind =
+            hasTransmission || hasDiffuseTransmission || hasClearcoat;
+
+        auto shadePunctualLight = [&](const auto& light)
+        {
+            auto isDirectional = light.kind < 0.5f;
+            auto toLight = select(
+                isDirectional, -light.direction, light.position - fragPosition);
+            auto distanceSquared = max(dot(toLight, toLight), 1e-8f);
+            auto l = toLight * rsqrt(distanceSquared);
+
+            auto rangeRatio = sqrt(distanceSquared) / max(light.range, 1e-4f);
+            auto rangeRatioSquared = rangeRatio * rangeRatio;
+            auto rangeWindow =
+                clamp(1.f - rangeRatioSquared * rangeRatioSquared, 0.f, 1.f);
+            auto windowed = select(light.range > 0.f, rangeWindow, constant(1.f));
+            auto brightest =
+                light.intensity
+                * max(light.colour.x(), max(light.colour.y(), light.colour.z()));
+            auto cutoffRatioSquared =
+                distanceSquared * lightCutoff / max(brightest, 1e-6f);
+            auto cutoffWindow =
+                clamp(1.f - cutoffRatioSquared * cutoffRatioSquared, 0.f, 1.f);
+            auto distanceAttenuation =
+                select(isDirectional,
+                       constant(1.f),
+                       windowed * cutoffWindow / distanceSquared);
+            auto cone =
+                clamp(dot(light.direction, -l) * light.spotScale + light.spotOffset,
+                      0.f,
+                      1.f);
+            auto attenuation = distanceAttenuation * cone * cone;
+
+            ifThen(attenuation > 0.f && (isLitFromBehind || dot(n, l) > 0.f),
+                   [&] { shadeArrivingLight(light, toLight, l, attenuation); });
+        };
+
         auto shadeLight = [&]
         {
             auto light = lights[lightIndex.get()];
@@ -1432,13 +1495,22 @@ struct PbrShader final : Blocks::ComposedProgram
             environmentSpecular(
                 specularNormal, nDotV, roughness, withFilm(f0), f90, true)
             * energyCompensation;
-        auto ambientDiffuse = ambientRadiance(n) * diffuseColour;
-        auto ambientFromBehind = ambientRadiance(backNormal) * diffuseThroughColour;
+
+        // The diffuse light around the surface, occluded: the traced bounce,
+        // which found its own occluders, under the material's occlusion
+        // alone, or the environment's under both. What comes from behind is
+        // the environment's either way, as nothing traces that side.
+        auto ambientIrradiance = select(hasTracedBounce,
+                                        bouncedRadiance * materialOcclusion,
+                                        ambientRadiance(n) * occlusion);
+        auto ambientDiffuse = ambientIrradiance * diffuseColour;
+        auto ambientFromBehind =
+            ambientRadiance(backNormal) * diffuseThroughColour * occlusion;
         auto ambientDiffuseLight = select(
             hasDiffuseTransmission,
             ambientDiffuse + (ambientFromBehind - ambientDiffuse) * diffuseThrough,
             ambientDiffuse);
-        auto ambient = (ambientDiffuseLight + ambientSpecular) * occlusion;
+        auto ambient = ambientDiffuseLight + ambientSpecular * occlusion;
 
         auto lit = direct.get() + ambient + emissive;
 
@@ -1466,10 +1538,14 @@ struct PbrShader final : Blocks::ComposedProgram
                 hasTransmission && sceneColourInfo.x() > 0.5f,
                 [&]
                 {
-                    auto exitClip = viewProjection * float4(fragPosition + ray, 1.f);
-                    auto exitNdc = exitClip.xy() / max(exitClip.w(), 1e-6f);
-                    auto exitUv =
-                        float2(exitNdc.x() * 0.5f + 0.5f, 0.5f - exitNdc.y() * 0.5f);
+                    auto screenUvOf = [&](const Float3& position)
+                    {
+                        auto clip = viewProjection * float4(position, 1.f);
+                        auto ndc = clip.xy() / max(clip.w(), 1e-6f);
+                        return float2(ndc.x() * 0.5f + 0.5f, 0.5f - ndc.y() * 0.5f);
+                    };
+                    auto exitUv = SceneColourSampling::keptOnScreen(
+                        screenUvOf(fragPosition), screenUvOf(fragPosition + ray));
                     auto level = blurAboveRoughnessFloor(transmissionRoughness)
                                  * sceneColourInfo.z();
                     auto stored = SceneColourSampling::trilinear(
@@ -1518,14 +1594,13 @@ struct PbrShader final : Blocks::ComposedProgram
         auto exitTransmittance = 1.f - fresnelSchlick(f0, f90, nDotV);
         auto transmitted = directTransmission.get() * exitTransmittance
                            + ambientTransmission
-                           - (directDiffuse.get() + ambientDiffuse * occlusion);
+                           - (directDiffuse.get() + ambientDiffuse);
         auto withTransmission =
             select(hasTransmission, lit + transmitted * transmissionFactor, lit);
 
         // The sheen over the base, the base scaled by what the sheen
         // reflects; the sheen's ambient as its albedo of the irradiance.
-        auto sheenAmbient =
-            sheenColour * (sheenAlbedo * occlusion) * ambientRadiance(n);
+        auto sheenAmbient = sheenColour * sheenAlbedo * ambientIrradiance;
         auto sheened =
             select(hasSheen,
                    withTransmission * sheenScale + directSheen.get() + sheenAmbient,

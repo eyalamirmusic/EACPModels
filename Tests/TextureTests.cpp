@@ -5,6 +5,7 @@
 #include <eacp/Core/Utils/Base64.h>
 #include <eacp/Core/Utils/Zip.h>
 
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -499,5 +500,41 @@ auto tGltfFallback = test("Ktx2/gltfFallsBackWhereKtx2Fails") = []
 
     auto required = importGltf(bytesOf(basisuDocument(ktx2Uri(broken), false)));
     check(!required.model.has_value(), "no fallback to use");
+};
+
+auto tAverageColour = test("AverageColour/isTakenInLinearLight") = []
+{
+    auto image = ImageData {};
+    image.width = 2;
+    image.height = 1;
+
+    for (auto value: {255, 188, 0, 255, 0, 188, 0, 0})
+        image.rgba.add(static_cast<std::uint8_t>(value));
+
+    auto near = [](float a, float b) { return std::abs(a - b) < 5e-3f; };
+
+    auto colour = averageColourOf(image, ColourEncoding::Srgb);
+    check(near(colour.all.x, 0.5f) && near(colour.all.y, 0.503f));
+    check(near(colour.visible.x, 1.f), "transparent texels do not count");
+    check(near(colour.alpha, 0.5f), "half the picture shows");
+
+    auto data = averageColourOf(image, ColourEncoding::Linear);
+    check(near(data.all.y, 188.f / 255.f));
+
+    auto empty = averageColourOf(ImageData {}, ColourEncoding::Srgb);
+    check(empty.all == Vec3 {1.f, 1.f, 1.f});
+};
+
+auto tAverageCompressed = test("AverageColour/readsASmallLevelOfTheChain") = []
+{
+    auto file = ktx2File({}, threeLevelChain());
+    auto image = readKtx2(file);
+    check(image && image->compressed.has_value());
+
+    if (!image)
+        return;
+
+    auto colour = averageColourOf(*image, ColourEncoding::Srgb);
+    check(colour.all.x > 0.9f && colour.all.y < 0.1f, "level 0, already small");
 };
 } // namespace TextureTests

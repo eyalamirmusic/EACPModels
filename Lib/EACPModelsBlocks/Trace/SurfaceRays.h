@@ -4,8 +4,8 @@
 #include "TraceTypes.h"
 
 // The secondary rays traced from surface records (TraceSurfaces.h): ambient
-// occlusion over the hemisphere, shadow rays toward lights and reflection
-// rays. Each writes samplesPerPixel TraceRay records per pixel (and per
+// occlusion and global illumination over the hemisphere, shadow rays toward
+// lights and reflection rays. Each writes samplesPerPixel TraceRay records per pixel (and per
 // light, for shadows), pixel-major: ray (pixel * lanes + lane) * samples +
 // sample, lanes 1 except for shadows. Each is dispatched over a grid
 // (width * lanes * samples) x height for a width x height trace grid, so a
@@ -65,6 +65,25 @@ struct OcclusionRayKernel final : GPU::ComputeProgram
 
     SurfaceRayUniforms common;
     // x: the occlusion radius.
+    GPU::Uniform<GPU::Float4> parameters;
+};
+
+// The same rays for global illumination, parameters.x long, drawn with random
+// numbers of their own.
+struct GlobalIlluminationRayKernel final : GPU::ComputeProgram
+{
+    GlobalIlluminationRayKernel() { compile(); }
+
+    void reflectMembers(GPU::ShaderVisitor& visitor) override
+    {
+        common.visit(visitor);
+        EACP_GPU_FIELDS(visitor, parameters)
+    }
+
+    void define() override;
+
+    SurfaceRayUniforms common;
+    // x: how far the light a surface gathers may come from.
     GPU::Uniform<GPU::Float4> parameters;
 };
 

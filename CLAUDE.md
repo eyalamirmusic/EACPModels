@@ -23,11 +23,13 @@ dependency fetched through CPM, never vendored or edited here.
   namespace `EACPModels::Blocks`: pieces a game builds its own renderer
   from (`Program`, `Mesh`, `Culling`, `Instances`, `Shadows`, `Shading`,
   `Sky`, `Quality`, `Bloom`, `GBuffer`, `Temporal`, `Exposure`, `Grading`,
-  `Trace`, `Volumetrics`, `Focus`, `Blur`).
+  `Trace`, `Volumetrics`, `Focus`, `Blur`, `Particles`, `Water`, `Lens`).
   `Apps/BlocksScene` assembles them as a game would.
 - `Lib/EACPModelsRender` — the `eacp-models-render` PBR renderer, namespace
   `EACPModels::Render`, included as `<EACPModelsRender/EACPModelsRender.h>`.
 - `Apps/Viewer` — the `Viewer` demo: a `GPU::GPUView` in a window.
+- `Apps/Conservatory` — the flagship demo (`Assets/src/Conservatory.py`):
+  traced GI, particles, water, lens finish; the README's entry has the rest.
 - `Tests` — the `EACPModelsTests` NanoTest suite (the framework eacp's own
   tests use).
 - `CMake/` — `CPM.cmake` (fetches CPM 0.40.2, eacp's version),

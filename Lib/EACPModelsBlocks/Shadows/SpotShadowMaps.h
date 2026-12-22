@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Culling/Frustum.h"
 #include "ShadowTargets.h"
 
 #include <EACPModels/Shadows/ShadowMaths.h>
@@ -59,6 +60,10 @@ public:
 
     int getNumSpots() const { return fits.size(); }
     const SpotShadowFit& getSpot(int spot) const { return fits[spot]; }
+
+    // What a spot light's casters are culled with: the map's whole clip
+    // volume, since the light is at its apex and nothing past the range casts.
+    Frustum getCasterFrustum(int spot) const;
 
     // Made on first use: settings.numSpots layers (at least one) of
     // settings.size on a side.

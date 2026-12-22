@@ -119,6 +119,8 @@ BlocksSceneView::BlocksSceneView(const SceneSettings& settingsToUse)
 
     setDepth(true);
     setSampleCount(1);
+    setHandlesMouseEvents(true);
+    setGrabsFocusOnMouseDown(true);
 
     light.towardKey = eacp::Maths::normalize(Vec3 {0.5f, 0.9f, 0.35f});
     light.keyColour = {1.1f, 1.f, 0.86f};
@@ -365,9 +367,21 @@ void BlocksSceneView::drawCascadedShadows(GPU::Frame& frame, float aspect)
     }
 }
 
+void BlocksSceneView::keyDown(const eacp::Graphics::KeyEvent& event)
+{
+    if (event.keyCode != eacp::Graphics::KeyCode::U)
+        return passKeyOn();
+
+    resolution.cycle();
+    repaint();
+}
+
 void BlocksSceneView::render(GPU::Frame& frame)
 {
     preparePipelines(frame);
+    scaledTarget.prepare(frame,
+                         resolution.update(frame.pixelSize()),
+                         {.sampleCount = sampleCount(), .depth = true});
 
     auto bounds = getLocalBounds();
     auto aspect = bounds.h > 0.f ? bounds.w / bounds.h : 1.f;
@@ -420,16 +434,33 @@ void BlocksSceneView::render(GPU::Frame& frame)
     skyFog.haze = haze;
     sky.setHaze(skyFog, eye);
 
+    drawScene(frame);
+    presentScene(frame);
+}
+
+void BlocksSceneView::drawScene(GPU::Frame& frame)
+{
     auto descriptor = GPU::RenderPassDescriptor {};
     descriptor.label = "scene";
-    auto pass = frame.beginPass(descriptor);
+    auto pass = scaledTarget.beginScenePass(frame, descriptor);
 
-    if (cascaded)
+    if (settings.shadowKind == SceneShadowKind::Cascades)
         Blocks::drawInstances(pass, cascadedSurface, meshes, scenePass);
     else
         Blocks::drawInstances(pass, surface, meshes, scenePass);
 
     sky.draw(pass);
+}
+
+void BlocksSceneView::presentScene(GPU::Frame& frame)
+{
+    if (!scaledTarget.isScaled())
+        return;
+
+    auto descriptor = GPU::RenderPassDescriptor {};
+    descriptor.label = "present";
+    auto pass = frame.beginPass(descriptor);
+    scaledTarget.present(pass);
 }
 
 eacp::Graphics::Image BlocksSceneView::renderImage(int width, int height)

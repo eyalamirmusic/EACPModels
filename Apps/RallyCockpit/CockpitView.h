@@ -2,6 +2,7 @@
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
+#include <EACPModelsUI/EACPModelsUI.h>
 
 #include <eacp/GPU/GPU.h>
 #include <eacp/Graphics/Graphics.h>
@@ -26,7 +27,8 @@ ImportResult importCockpit();
 // between the onboard and an orbit camera (a right drag or the wheel also
 // switches to orbiting), R reframes the orbit camera, S turns shadows on
 // and off, M the mist, B motion blur, W the rain, A temporal antialiasing,
-// T ray-traced reflections, shadows and occlusion, = and - change exposure.
+// T ray-traced reflections, shadows and occlusion, = and - change exposure,
+// U cycles the render resolution.
 struct CockpitView final : TouchNavigable<GPU::GPUView>
 {
     // Opens file, or the cockpit the app carries when none is given.
@@ -60,9 +62,10 @@ struct CockpitView final : TouchNavigable<GPU::GPUView>
     DeviceQuality quality = qualityForThisDevice();
     RenderOptions options;
     Renderer renderer;
+    RenderResolution resolution {quality};
+    Controls::SettingsOverlay settings {*this, resolution};
 
 private:
-    void chooseRenderScale(Graphics::Point pixelSize);
     void cut();
     void useOvercastSky();
     void reframe();

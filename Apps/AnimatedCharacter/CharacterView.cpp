@@ -37,6 +37,11 @@ CharacterView::CharacterView(const std::optional<FilePath>& file, int startClip)
     setHandlesMouseEvents(true);
     setGrabsFocusOnMouseDown(true);
     setAcceptsFileDrops(true);
+    settings.onResolutionChange = [this] { updateContinuous(); };
+    settings.addToggle(
+        "Skeleton",
+        [this] { return showSkeleton; },
+        [this](bool on) { showSkeleton = on; });
 
     auto chosen = file ? file : defaultCharacterFile();
 
@@ -62,9 +67,14 @@ void CharacterView::loadModel(Model newModel, const std::string& name)
 
     character.refreshPose();
     frameCamera();
-    setContinuous(clipCount() > 0);
+    updateContinuous();
     updateTitle();
     repaint();
+}
+
+void CharacterView::updateContinuous()
+{
+    setContinuous(clipCount() > 0 || resolution.upscales());
 }
 
 bool CharacterView::loadModelFile(const FilePath& path)
@@ -186,6 +196,7 @@ void CharacterView::update(Threads::FrameTime time)
 
 void CharacterView::render(GPU::Frame& frame)
 {
+    resolution.apply(options, frame.pixelSize());
     renderer.render(
         frame, character.getGpuModel(), camera, options, character.deformation());
 
@@ -273,11 +284,14 @@ void CharacterView::keyDown(const Graphics::KeyEvent& event)
         player().setLooping(!player().isLooping());
     else if (event.keyCode == R)
         frameCamera();
+    else if (event.keyCode == U)
+        resolution.cycle();
     else if (event.keyCode == O)
         openFilePicker();
     else
         return passKeyOn();
 
+    settings.refresh();
     updateTitle();
     repaint();
 }

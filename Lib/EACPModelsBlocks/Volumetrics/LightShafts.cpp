@@ -37,20 +37,6 @@ void prepareFullscreen(OwningPointer<Program>& program)
     program->prepare(descriptor);
 }
 
-void setUnshadowedSun(CascadedShadowReceiverUniforms& sun, const GPU::Texture& maps)
-{
-    for (auto& viewProjection: sun.viewProjections)
-        viewProjection = Mat4 {};
-
-    auto unused = CascadedShadowReceiverUniforms::unusedCascadeDistance;
-    sun.maps = maps;
-    sun.farDistances = Vec4 {unused, unused, unused, unused};
-    sun.blendStartDistances = Vec4 {unused, unused, unused, unused};
-    sun.texelWorldSizes = Vec4 {};
-    sun.viewDepthAxis = Vec4 {};
-    sun.parameters = Vec4 {};
-}
-
 bool hasMap(const LightShaftSpot& spot)
 {
     return spot.shadow != nullptr && spot.layer >= 0
@@ -163,7 +149,7 @@ bool LightShafts::render(GPU::Frame& frame,
     if (lights.sun.has_value() && lights.sun->shadow != nullptr)
         march.sun.set(*lights.sun->shadow);
     else
-        setUnshadowedSun(march.sun, *standInMaps);
+        march.sun.setUnshadowed(*standInMaps);
 
     auto sun = lights.sun.value_or(LightShaftSun {});
     march.sunLight = withW(sun.travel, sun.shadow != nullptr ? 1.f : 0.f);

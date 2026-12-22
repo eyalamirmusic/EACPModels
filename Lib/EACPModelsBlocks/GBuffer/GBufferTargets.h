@@ -60,6 +60,10 @@ public:
     // pass. getMotionSnapshot reads the motion half.
     bool snapshotLayer(GPU::Frame& frame);
 
+    // Copies the motion target apart from those two, for a frame that needs
+    // it both before any glass (DepthPriming) and before its thin glass.
+    bool snapshotSolid(GPU::Frame& frame);
+
     // The pipeline state of a program drawing into that pass: both formats,
     // single-sampled, a LessEqual depth test that writes. Culling and
     // topology are the caller's.
@@ -77,6 +81,9 @@ public:
     // The last snapshotLayer's surface copy, without the depth; null before one.
     const GPU::Texture* getSurfaceSnapshot() const;
 
+    // The last snapshotSolid copy; null before one.
+    const GPU::Texture* getSolidSnapshot() const;
+
 private:
     GPU::RenderPass openPass(GPU::Frame& frame,
                              std::string_view label,
@@ -91,5 +98,6 @@ private:
     std::optional<GPU::Texture> motion;
     std::optional<GPU::Texture> motionSnapshot;
     std::optional<GPU::Texture> surfaceSnapshot;
+    std::optional<GPU::Texture> solidSnapshot;
 };
 } // namespace EACPModels::Blocks

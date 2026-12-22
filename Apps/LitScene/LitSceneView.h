@@ -2,6 +2,7 @@
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
+#include <EACPModelsUI/EACPModelsUI.h>
 
 #include <eacp/GPU/GPU.h>
 #include <eacp/Graphics/Graphics.h>
@@ -23,8 +24,8 @@ std::optional<FilePath> defaultSceneFile();
 // flies it around. Space pauses the fly-through, F switches between it and
 // an orbit camera (a drag also switches to orbiting), S turns shadows on and
 // off, 1-9 toggle whether that light casts a shadow, E toggles the
-// environment light, = and - change exposure, R reframes the orbit camera, O
-// opens another glTF scene.
+// environment light, = and - change exposure, R reframes the orbit camera, U
+// cycles the render resolution, O opens another glTF scene.
 struct LitSceneView final : TouchNavigable<GPU::GPUView>
 {
     explicit LitSceneView(const std::optional<FilePath>& file = {});
@@ -62,8 +63,11 @@ struct LitSceneView final : TouchNavigable<GPU::GPUView>
     FlyThroughCamera camera;
     RenderOptions options;
     Renderer renderer;
+    RenderResolution resolution;
+    Controls::SettingsOverlay settings {*this, resolution};
 
 private:
+    void updateContinuous();
     Vector<Mat4> posedWorlds() const;
     void useOrbitCamera();
     void toggleFlyThrough();

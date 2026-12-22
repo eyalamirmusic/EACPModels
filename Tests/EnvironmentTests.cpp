@@ -286,6 +286,22 @@ auto tNight = test("SphericalHarmonics/nightEnvironmentIsDimAndBlue") = []
     check(moonward.z > away.z);
 };
 
+auto tBlueHour = test("SphericalHarmonics/blueHourIsBlueWithAWarmSunset") = []
+{
+    auto image = makeBlueHourEnvironment({0.f, 3.f, -1.f}, 64);
+    check(image.isValid() && image.width == 128 && image.height == 64);
+
+    auto irradiance = IrradianceSH::fromRadiance(projectEquirect(image));
+    auto above = irradiance.evaluate({0.f, 1.f, 0.f});
+    auto below = irradiance.evaluate({0.f, -1.f, 0.f});
+    auto sunward = irradiance.evaluate({0.f, 0.f, -1.f});
+    auto away = irradiance.evaluate({0.f, 0.f, 1.f});
+
+    check(above.z > above.y && above.y > above.x);
+    check(below.z < above.z);
+    check(sunward.x > away.x && sunward.x / sunward.z > away.x / away.z);
+};
+
 auto tOvercast =
     test("SphericalHarmonics/overcastEnvironmentIsBrightAboveDarkBelow") = []
 {

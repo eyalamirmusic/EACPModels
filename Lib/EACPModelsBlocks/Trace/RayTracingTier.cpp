@@ -7,12 +7,40 @@
 
 namespace EACPModels::Blocks
 {
+namespace
+{
+TraceGridSize scaledGrid(const TraceGridSize& grid, float requestedScale)
+{
+    auto scale = std::clamp(requestedScale, 0.05f, 1.f);
+    auto scaled = [&](int extent)
+    {
+        if (extent <= 0)
+            return 0;
+
+        auto size =
+            static_cast<int>(std::lround(static_cast<float>(extent) * scale));
+        return std::max(size, 1);
+    };
+
+    return {scaled(grid.width), scaled(grid.height)};
+}
+} // namespace
+
 RayTracingTier makeRayTracingTier(RayTracingProfile profile)
 {
     auto tier = RayTracingTier {};
 
     if (profile == RayTracingProfile::Full)
         return tier;
+
+    if (profile == RayTracingProfile::Balanced)
+    {
+        constexpr auto halfTheImage = 2.f / 3.f;
+        tier.resolutionScale = 0.75f;
+        tier.softLightingScale = halfTheImage;
+        tier.overlayScale = halfTheImage;
+        return tier;
+    }
 
     tier.resolutionScale = 0.5f;
     tier.occlusionRaysPerPixel = 1;
@@ -22,6 +50,7 @@ RayTracingTier makeRayTracingTier(RayTracingProfile profile)
     if (profile == RayTracingProfile::Mobile)
     {
         tier.occlusion = false;
+        tier.globalIllumination = false;
         tier.memoryBudgetBytes = mobileTraceMemoryBudget;
     }
 
@@ -49,18 +78,17 @@ RayTracingTier chooseRayTracingTier()
 
 TraceGridSize traceGridSize(int width, int height, const RayTracingTier& tier)
 {
-    auto scale = std::clamp(tier.resolutionScale, 0.05f, 1.f);
-    auto scaled = [&](int extent)
-    {
-        if (extent <= 0)
-            return 0;
+    return scaledGrid({width, height}, tier.resolutionScale);
+}
 
-        auto size =
-            static_cast<int>(std::lround(static_cast<float>(extent) * scale));
-        return std::max(size, 1);
-    };
+TraceGridSize softLightingGrid(const TraceGridSize& grid, const RayTracingTier& tier)
+{
+    return scaledGrid(grid, tier.softLightingScale);
+}
 
-    return {scaled(width), scaled(height)};
+TraceGridSize overlayGrid(const TraceGridSize& grid, const RayTracingTier& tier)
+{
+    return scaledGrid(grid, tier.overlayScale);
 }
 
 std::int64_t largestTraceBytesPerPixel(const RayTracingTier& tier)
@@ -70,7 +98,8 @@ std::int64_t largestTraceBytesPerPixel(const RayTracingTier& tier)
     auto rays =
         std::max({atLeastOne(tier.reflectionRaysPerPixel),
                   maxTracedShadowLights * atLeastOne(tier.shadowRaysPerPixel),
-                  atLeastOne(tier.occlusionRaysPerPixel)});
+                  atLeastOne(tier.occlusionRaysPerPixel),
+                  atLeastOne(tier.globalIlluminationRaysPerPixel)});
     auto rayBytes = rays * static_cast<std::int64_t>(sizeof(TraceRay));
     auto recordBytes =
         tracedLightingRecordCount * static_cast<std::int64_t>(sizeof(Vec4));

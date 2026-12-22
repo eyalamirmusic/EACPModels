@@ -203,6 +203,35 @@ int expectReference(Tracer& tracer,
     return hits;
 }
 
+// The closest hits a frame's own pass traces, prepared in that frame.
+Vector<TraceHit> traceInFrame(Tracer& tracer, const Vector<TraceRay>& rays)
+{
+    auto rayBuffer = storageOf(rays);
+    auto hits = Device::shared().makeBuffer(
+        traceResultBytes(TraceQuery::ClosestHit, rays.size()), BufferUsage::Storage);
+
+    auto view = TracedOverlayScene::FrameView {};
+    view.setBounds({0.f, 0.f, 4.f, 4.f});
+    view.draw = [&](GPU::Frame& frame)
+    {
+        tracer.prepare(frame);
+        auto pass = frame.beginCompute("Trace");
+        tracer.trace(pass, TraceQuery::ClosestHit, {&rayBuffer, rays.size()}, hits);
+    };
+    view.renderToImage(1.f);
+    return readBack<TraceHit>(hits, rays.size());
+}
+
+int countDifferent(const Vector<TraceHit>& a, const Vector<TraceHit>& b)
+{
+    auto different = 0;
+
+    for (int i = 0; i < a.size(); ++i)
+        different += sameClosestHit(a[i], b[i]) ? 0 : 1;
+
+    return different;
+}
+
 // Device::setRayQueryFallback for one run, put back as it was when it ends.
 struct ScopedRayQueryPath
 {
@@ -418,6 +447,52 @@ auto tDeviceRefit = test("TraceDevice/refitsMatchTheReference") = onEveryPath(
         check(!tracer.updateInstances(fewer),
               "a different set of instances is refused");
     });
+
+auto tRecordsWritten = test(
+    "TraceDevice/framesWriteOnlyMovedInstancesAndTraceThemAtOnce") =
+    onEveryPath(
+        []
+        {
+            auto scene = mixedScene();
+            auto tracer = Tracer {};
+            check(tracer.setScene(scene));
+            auto rays = randomRays(2048, 41);
+            auto instances = static_cast<int>(scene.instances.size());
+
+            for (int i = 0; i < GPU::StreamingBuffers::framesInFlight; ++i)
+            {
+                traceInFrame(tracer, rays);
+                check(tracer.instanceRecordsWritten() > 0,
+                      "each frame in flight takes the scene once");
+            }
+
+            check(tracer.updateInstances(scene.instances));
+            check(tracer.isReady(), "nothing moved, so nothing to refit");
+            traceInFrame(tracer, rays);
+            check(tracer.instanceRecordsWritten() == 0, "and nothing to write");
+
+            auto& moved = scene.instances[instances / 2];
+            moved.transform =
+                Mat4::translation({0.7f, 0.2f, -0.4f}) * moved.transform;
+            check(tracer.updateInstances(scene.instances));
+            check(!tracer.isReady(), "a moved instance waits for its refit");
+
+            auto fresh = Tracer {};
+            check(fresh.setScene(scene));
+            auto expected = traceInFrame(fresh, rays);
+
+            for (int i = 0; i < GPU::StreamingBuffers::framesInFlight; ++i)
+            {
+                auto traced = traceInFrame(tracer, rays);
+                check(tracer.instanceRecordsWritten() == 1,
+                      "only the moved instance is written");
+                check(countDifferent(traced, expected) <= 2,
+                      "it is traced where it now is");
+            }
+
+            traceInFrame(tracer, rays);
+            check(tracer.instanceRecordsWritten() == 0, "until every frame has it");
+        });
 
 auto tDeviceEmpty = test("TraceDevice/anEmptySceneMisses") = onEveryPath(
     []
@@ -1049,7 +1124,8 @@ auto tTracedBytes = test("TraceDevice/tracedLightingAllocatesWhatItEstimates") =
         check(Overlay::renderOverlay(traced, gBuffers, settings), "the overlay");
 
         auto grid = tracedLightingGrid(Overlay::side, Overlay::side, settings);
-        check(traced.gridSize() == grid && traced.overlayGridSize() == grid);
+        check(traced.gridSize() == grid
+              && traced.overlayGridSize() == overlayGrid(grid, settings.tier));
         check(traced.gridBufferBytes() == tracedLightingBytes(grid, settings),
               "allocated as estimated");
     };
@@ -1059,7 +1135,81 @@ auto tTracedBytes = test("TraceDevice/tracedLightingAllocatesWhatItEstimates") =
     everything.occlusion = true;
     allocatesTheEstimate(everything);
 
+    everything.globalIllumination = true;
+    allocatesTheEstimate(everything);
+
+    auto balanced = everything;
+    balanced.tier = makeRayTracingTier(RayTracingProfile::Balanced);
+    allocatesTheEstimate(balanced);
+
     auto mobile = everything;
     mobile.tier = makeRayTracingTier(RayTracingProfile::Mobile);
     allocatesTheEstimate(mobile);
+};
+
+auto tUpsample = test("TraceDevice/upsamplingKeepsToEachSurface") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    constexpr auto fine = TraceGridSize {8, 4};
+    constexpr auto coarse = TraceGridSize {4, 2};
+    constexpr auto facing = Vec3 {0.f, 0.f, 1.f};
+
+    // Near on the left, far in the middle, nothing on the right quarter; the
+    // edge between near and far falls inside a coarse pixel's reach.
+    auto surfacesOf = [&](const TraceGridSize& grid)
+    {
+        auto records = Vector<Vec4> {};
+
+        for (int y = 0; y < grid.height; ++y)
+            for (int x = 0; x < grid.width; ++x)
+            {
+                auto across = (static_cast<float>(x) + 0.5f) / grid.width;
+                auto depth = across < 0.5f ? 2.f : across < 0.75f ? 10.f : -1.f;
+                records.add(Vec4 {facing.x, facing.y, facing.z, depth});
+                records.add(Vec4 {across, 0.f, -depth, 0.5f});
+            }
+
+        return records;
+    };
+
+    auto signal = Vector<Vec4> {};
+
+    for (int y = 0; y < coarse.height; ++y)
+        for (int x = 0; x < coarse.width; ++x)
+        {
+            auto value = x < 2 ? 0.25f : x == 2 ? 0.75f : 100.f;
+            signal.add(Vec4 {value, value, value, 1.f});
+        }
+
+    auto coarseSignal = storageOf(signal);
+    auto coarseSurfaces = storageOf(surfacesOf(coarse));
+    auto fineSurfaces = storageOf(surfacesOf(fine));
+    auto upsampled = storageOf(filled(fine.pixels(), Vec4 {}));
+
+    auto kernel = TraceUpsampleKernel {};
+    kernel.prepare();
+    check(kernel.isValid());
+    kernel.coarseSignal = coarseSignal;
+    kernel.coarseSurfaces = coarseSurfaces;
+    kernel.surfaces = fineSurfaces;
+    kernel.signal = upsampled;
+    kernel.coarseSize = Vec4 {static_cast<float>(coarse.width),
+                              static_cast<float>(coarse.height),
+                              0.f,
+                              0.f};
+    kernel.nothingNear = Vec4 {1.f, 1.f, 1.f, 1.f};
+    recordAndWait([&](eacp::GPU::ComputePass& pass)
+                  { pass.dispatch(kernel, fine.width, fine.height); });
+
+    auto values = readBack<Vec4>(upsampled, fine.pixels());
+
+    for (int y = 0; y < fine.height; ++y)
+        for (int x = 0; x < fine.width; ++x)
+        {
+            auto expected = x < 4 ? 0.25f : x < 6 ? 0.75f : 1.f;
+            check(std::abs(values[y * fine.width + x].x - expected) < 0.01f,
+                  "pixel " + std::to_string(x));
+        }
 };

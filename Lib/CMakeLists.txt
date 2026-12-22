@@ -8,5 +8,6 @@ if (EACP_HAS_GPU)
 
     if (EACP_MODELS_BUILD_RENDER)
         add_subdirectory(EACPModelsRender)
+        add_subdirectory(EACPModelsUI)
     endif ()
 endif ()

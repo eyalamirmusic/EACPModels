@@ -12,8 +12,7 @@ struct QueriedRay
     Bool active;
 };
 
-// A ray with tMax <= tMin is inactive and misses; the query still runs, over
-// an empty interval, since every API wants tMin <= tMax.
+// A ray with tMax <= tMin is inactive and misses: no query runs for it.
 QueriedRay readRay(const InputBuffer& rays, const UInt& ray)
 {
     auto originRecord = rays.read4(ray * 2u);
@@ -29,9 +28,8 @@ void RayQueryClosestHitKernel::define()
 {
     auto ray = threadId();
     auto queried = readRay(rays, ray);
-    auto hit = traceRay(scene, queried.description, rayMask);
 
-    auto writeHit = [&]
+    auto writeHit = [&](const RayQueryHit& hit)
     {
         auto record = var(hit.instanceId);
         auto bases = instanceBases.read4(record.get());
@@ -59,19 +57,31 @@ void RayQueryClosestHitKernel::define()
         write(results, ray * 2u + 1u, float4(constant(0.f), 0.f, -1.f, -1.f));
     };
 
-    ifThen(queried.active && hit.hit, writeHit, writeMiss);
+    auto traceActive = [&]
+    {
+        auto hit = traceRay(scene, queried.description, rayMask);
+        ifThen(hit.hit, [&] { writeHit(hit); }, writeMiss);
+    };
+
+    ifThen(queried.active, traceActive, writeMiss);
 }
 
 void RayQueryAnyHitKernel::define()
 {
     auto ray = threadId();
     auto queried = readRay(rays, ray);
-    auto blocked = traceRay(scene,
-                            queried.description,
-                            rayMask,
-                            RayQueryOptions {.acceptFirstHit = true});
-    write(results,
-          ray,
-          select(queried.active && blocked.hit, constant(0.f), constant(1.f)));
+    auto visible = var(constant(1.f));
+
+    auto traceActive = [&]
+    {
+        auto blocked = traceRay(scene,
+                                queried.description,
+                                rayMask,
+                                RayQueryOptions {.acceptFirstHit = true});
+        visible = select(blocked.hit, constant(0.f), constant(1.f));
+    };
+
+    ifThen(queried.active, traceActive);
+    write(results, ray, visible.get());
 }
 } // namespace EACPModels::Blocks

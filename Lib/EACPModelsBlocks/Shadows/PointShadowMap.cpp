@@ -36,6 +36,12 @@ Mat4 PointShadowMap::getFaceViewProjection(int face) const
     return pointShadowFaceViewProjection(position, face, depthRange);
 }
 
+Frustum PointShadowMap::getCasterFrustum(int face) const
+{
+    return Frustum::fromViewProjection(getFaceViewProjection(face),
+                                       FrustumPlanes::SidesNearAndFar);
+}
+
 const GPU::Texture& PointShadowMap::getTarget()
 {
     if (!target.has_value())

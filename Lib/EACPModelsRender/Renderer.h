@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Deformation.h"
+#include "DrawCulling.h"
 #include "Environment/EnvironmentLighting.h"
 #include "Environment/SkyRenderer.h"
 #include "GpuModel.h"
@@ -17,14 +18,18 @@
 #include <EACPModelsBlocks/Blur/MotionBlur.h>
 #include <EACPModelsBlocks/Exposure/AutoExposure.h>
 #include <EACPModelsBlocks/Focus/DepthOfField.h>
+#include <EACPModelsBlocks/GBuffer/DepthPriming.h>
 #include <EACPModelsBlocks/GBuffer/GBufferTargets.h>
 #include <EACPModelsBlocks/Grading/ColourGrading.h>
+#include <EACPModelsBlocks/Lens/LensSettings.h>
+#include <EACPModelsBlocks/Particles/Particles.h>
 #include <EACPModelsBlocks/Shading/Haze.h>
 #include <EACPModelsBlocks/Shading/RainOnGlass.h>
 #include <EACPModelsBlocks/Temporal/TemporalAntialiasing.h>
 #include <EACPModelsBlocks/Temporal/TemporalUpscaling.h>
 #include <EACPModelsBlocks/Trace/TracedLighting.h>
 #include <EACPModelsBlocks/Volumetrics/LightShafts.h>
+#include <EACPModelsBlocks/Water/Water.h>
 #include <eacp/GPU/GPU.h>
 #include <eacp/Graphics/Graphics.h>
 
@@ -43,6 +48,13 @@ struct GBufferShader;
 struct RenderOptions
 {
     bool unlit = false;
+
+    // Leaves the primitives and instances outside the camera's view out of
+    // the scene and G-buffer passes (SceneDraws counts them). Skinned and
+    // morphed primitives are always drawn. Ray tracing sees the whole scene,
+    // and each shadow map is culled to its own volume
+    // (ShadowSettings::cullCasters).
+    bool frustumCulling = true;
 
     // Linear HDR radiance behind the model when the sky is hidden.
     Graphics::Color clearColor {0.040f, 0.042f, 0.046f, 1.0f};
@@ -121,8 +133,9 @@ struct RenderOptions
     // light shafts are drawn at the smaller input size through a jittered
     // projection and rebuilt at the output's by the blocks' temporal
     // upscaling (the platform's upscaler where there is one) in place of
-    // temporal antialiasing; depth of field, exposure, bloom and the
-    // tonemap then run at the output size.
+    // temporal antialiasing and MSAA (sampleCount counts again at scale 1);
+    // depth of field, exposure, bloom and the tonemap then run at the output
+    // size.
     float renderScale = 1.f;
 
     // The upscaler's settings; upscaling.enabled turns it on at a render
@@ -140,6 +153,18 @@ struct RenderOptions
     // temporal antialiasing, which turns it on by itself.
     bool gBuffer = false;
 
+    // With a G-buffer and a single-sampled scene, starts the scene pass from
+    // the G-buffer's depth (Blocks::DepthPriming), so each pixel is shaded
+    // once however many surfaces overlap in it. The picture is the same.
+    bool primeSceneDepth = true;
+
+    // Fades every point and spot light out (KHR_lights_punctual's range
+    // window) where it falls to this illuminance, in lux, and skips it past
+    // that, which a scene of many lights without a range needs: each pixel
+    // then shades only those near it. 0 leaves the lights as they are, and
+    // rect and directional lights always are.
+    float lightCutoff = 0.f;
+
     // The blocks' auto-exposure, measured from the scene after temporal
     // antialiasing and before bloom; `exposure` above then scales what it
     // chooses, as an exposure compensation. Off by default.
@@ -149,22 +174,37 @@ struct RenderOptions
     // Off by default.
     Blocks::ColourGradingSettings colourGrading;
 
+    // The blocks' camera lens: distortion, chromatic aberration and a
+    // vignette on the HDR scene as the tonemap reads it, a star of streaks in
+    // the bloom (which has to be on), and film grain on the display colour,
+    // animated by timeSeconds. Off by default.
+    Blocks::LensSettings lens;
+
     // Ray-traced lighting (Blocks::TracedLighting), traced from the G-buffer
     // (which any of these turns on) against the model's trace geometry and
     // read by the scene's shading: reflections replace the environment's
     // where a surface is smoother than the tier's roughness cutoff, shadows
     // replace the maps' for up to three lights (rect lights first, which
-    // have no map) with soft shadows from their size, and occlusion darkens
-    // the ambient light. All off by default.
+    // have no map) with soft shadows from their size, occlusion darkens the
+    // ambient light, and global illumination (where the tier traces it)
+    // replaces the environment's diffuse light, and the occlusion of it, with
+    // one bounce off the surfaces around. All off by default.
     bool rtReflections = false;
     bool rtShadows = false;
     bool rtAo = false;
+    bool rtGlobalIllumination = false;
 
     // How much tracing: the platform's tier unless a game picks its own.
     Blocks::RayTracingTier rayTracingTier = Blocks::chooseRayTracingTier();
 
     // How far ray-traced occlusion reaches, in world units.
     float rtAoRadius = 1.f;
+
+    // How far away a surface may be and still bounce light, in world units
+    // (past it rays see the environment, so indoors it should span the
+    // room), and the brightest one ray may be, 0 for no limit.
+    float rtGlobalIlluminationReach = 20.f;
+    float rtGlobalIlluminationClamp = 10.f;
 
     // The blocks' volumetric light shafts, marched against the shadow maps
     // (so best with shadows on) for the first directional and first spot
@@ -192,11 +232,41 @@ struct RenderOptions
     // default.
     Blocks::RainOnGlass rainOnGlass;
 
-    // The scene's clock, which animates the rain; 0 keeps a frame the same
-    // every time it is drawn.
+    // The blocks' rippling water: its waves and rings tilt the normal of the
+    // surfaces drawn with waterMaterials, and it casts caustics from the
+    // punctual lights (not rect ones, and only direct light) onto every
+    // other surface below its level and inside its rectangle, animated by
+    // timeSeconds. Off by default.
+    Blocks::WaterSettings water;
+
+    // GpuModel::materials' indices, which are the Model's
+    // (findMaterialIndex finds one by name).
+    Vector<int> waterMaterials;
+
+    // The blocks' fireflies, pollen and dust motes, moved by timeSeconds.
+    // Lit fields scatter the model's lights (the first directional one
+    // through its cascades, with shadows on) and the environment's mean
+    // light. With a G-buffer they are drawn after temporal antialiasing or
+    // upscaling, at the output's size, soft against the scene's depth and
+    // seen through thin clear glass; without one, last in the scene's pass
+    // behind its depth test, which turns lumaWeightedResolve off. They come
+    // after depth of field, each spread by its own circle of confusion, and
+    // before motion blur, exposure and bloom. render() only; drawScene()
+    // leaves them out.
+    Vector<Blocks::ParticleField> particles;
+
+    // The scene's clock, which animates the rain, the water, the particles
+    // and the lens's grain; 0 keeps a frame the same every time it is drawn.
     float timeSeconds = 0.f;
 
-    bool anyRayTracing() const { return rtReflections || rtShadows || rtAo; }
+    bool anyRayTracing() const
+    {
+        return rtReflections || rtShadows || rtAo || rtGlobalIllumination;
+    }
+
+    // What these options ask of Blocks::TracedLighting, before the tier
+    // leaves anything out (Blocks::tracedSettingsWithinTier).
+    Blocks::TracedLightingSettings tracedLightingSettings() const;
 };
 
 // The scene pass's draw calls and the instances they drew: an instanced node
@@ -206,13 +276,21 @@ struct RenderOptions
 // sceneColourCopied says whether they saw the opaque scene through a copy of
 // it (render() makes one when there are any) rather than the environment.
 // transmissionLayers counts the copies made, one per layer (see Renderer).
+// culledDraws and culledInstances are what RenderOptions::frustumCulling left
+// out: added to draws and instances they give the counts without it.
 struct SceneDraws
 {
     int draws = 0;
     int instances = 0;
+    int culledDraws = 0;
+    int culledInstances = 0;
     int transmissiveDraws = 0;
     int transmissionLayers = 0;
     bool sceneColourCopied = false;
+
+    // What went into the shadow maps before it, which ShadowSettings cull on
+    // their own and keep between frames.
+    ShadowDraws shadows;
 };
 
 // The most scene copies transmissive draws are layered over.
@@ -443,6 +521,14 @@ private:
     const GPU::Texture& expandedScene(GPU::Frame& frame, const GPU::Texture& target);
     PbrEnvironment pbrEnvironment(const RenderOptions& options) const;
     GPU::BufferRange streamPalette(Span<const Mat4> palette);
+
+    // The batch's instances the camera sees, streamed when some are culled;
+    // the whole batch without a view-projection to cull with.
+    VisibleInstances visibleInstances(const GpuPrimitive& primitive,
+                                      bool skinned,
+                                      const InstanceBatch& batch,
+                                      const Mat4& nodeWorld,
+                                      const std::optional<Mat4>& cullViewProjection);
     Vector<ShadowCaster> shadowCasters(const GpuModel& model,
                                        const ModelDeformation& deformation);
 
@@ -495,6 +581,9 @@ private:
                                         const RenderOptions& options,
                                         float aspect);
 
+    Blocks::ParticleLighting particleLighting(const GpuModel& model,
+                                              const RenderOptions& options);
+
     // Returns how many transmission layers the transmissive draws make.
     int drawScenePart(GPU::RenderPass& pass,
                       const GpuModel& model,
@@ -527,6 +616,8 @@ private:
     std::optional<EnvironmentLighting> environmentLighting;
     SkyRenderer sky;
     OwningPointer<GPU::StreamingBuffers> jointPalettes;
+    OwningPointer<GPU::StreamingBuffers> culledTransforms;
+    GatheredTransforms gatheredTransforms;
     ShadowRenderer shadowMaps;
     SceneColourPyramid sceneColourPyramid;
     Blocks::Bloom bloomChain;
@@ -537,6 +628,10 @@ private:
     Vec2 projectionJitter;
     Vector<GBufferEntry> gBufferPipelines;
     Blocks::GBufferTargets gBufferTargets;
+    Blocks::DepthPriming depthPriming;
+    // Within a frame, the motion of its solid surfaces alone, which the scene
+    // pass's depth starts from; null where it should start empty.
+    const GPU::Texture* solidMotion = nullptr;
     Blocks::TemporalAntialiasing temporal;
     Blocks::TemporalUpscaling upscaler;
     Blocks::AutoExposure exposureChain;
@@ -561,5 +656,8 @@ private:
     // Whether this frame's G-buffer kept a motion snapshot from before its
     // thin glass, which depth of field reads so it focuses past the glass.
     bool focusSeesPastGlass = false;
+    Blocks::Particles particles;
+    // The same for the particles, whatever made the snapshot.
+    bool particlesSeePastGlass = false;
 };
 } // namespace EACPModels::Render

@@ -257,8 +257,9 @@ void bindMaterial(PbrShader& shader,
     bindMaterialExtensions(shader, model, material.extensions);
 }
 
-void bindLights(PbrShader& shader, const GpuModel& model)
+void bindLights(PbrShader& shader, const GpuModel& model, float lightCutoff)
 {
+    shader.lightCutoff = std::max(lightCutoff, 0.f);
     shader.lights = *model.lightBuffer;
     shader.lightCount = static_cast<std::uint32_t>(model.lights.size());
     shader.shadingTables = *model.shadingTables;

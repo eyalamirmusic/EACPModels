@@ -1,5 +1,6 @@
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
+#include <EACPModelsUI/EACPModelsUI.h>
 
 #include <eacp/Core/App/App.h>
 #include <eacp/Core/App/Args.h>
@@ -75,6 +76,8 @@ struct ShowcaseView final : TouchNavigable<GPU::GPUView>
         setHandlesMouseEvents(true);
         setGrabsFocusOnMouseDown(true);
         setAcceptsFileDrops(true);
+        settings.onResolutionChange = [this]
+        { setContinuous(resolution.upscales()); };
 
         auto builtInCount = environments.size();
 
@@ -266,6 +269,8 @@ struct ShowcaseView final : TouchNavigable<GPU::GPUView>
             toggleEnvironmentLight();
         else if (event.keyCode == Graphics::KeyCode::O)
             openFilePicker();
+        else if (event.keyCode == Graphics::KeyCode::U)
+            resolution.cycle();
         else if (event.keyCode == Graphics::KeyCode::T)
             nextTonemapperChoice();
         else if (event.keyCode == Graphics::KeyCode::Equals)
@@ -337,6 +342,7 @@ struct ShowcaseView final : TouchNavigable<GPU::GPUView>
 
     void render(GPU::Frame& frame) override
     {
+        resolution.apply(options, frame.pixelSize());
         renderer.render(frame, gpuModel, camera, options);
     }
 
@@ -351,6 +357,8 @@ struct ShowcaseView final : TouchNavigable<GPU::GPUView>
     OrbitCamera camera;
     RenderOptions options;
     Renderer renderer;
+    RenderResolution resolution;
+    Controls::SettingsOverlay settings {*this, resolution};
 };
 
 Graphics::WindowOptions showcaseWindowOptions()
@@ -393,11 +401,21 @@ int main(int argc, char** argv)
                    "optional .hdr environments and .glb or .gltf models, shown "
                    "instead of the sphere grid; N steps through them");
 
+    auto capture = EACPModels::Controls::CaptureOptions {};
+    addCaptureOptions(cli, capture);
+
     if (auto code = cli.exitCodeFor(cli.parse(argc, argv)))
         return *code;
 
     auto inputs = MaterialShowcaseDemo::sortFiles(paths);
     inputs.startWithExtensions = startWithExtensions;
+
+    if (capture.isWanted())
+    {
+        auto view = MaterialShowcaseDemo::ShowcaseView {inputs};
+        return renderCapture(
+            view, view.settings, view.resolution, capture, "MaterialShowcase");
+    }
 
     return eacp::Apps::run<MaterialShowcaseDemo::ShowcaseApp>(inputs);
 }

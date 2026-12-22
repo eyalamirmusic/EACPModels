@@ -2,6 +2,7 @@
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
+#include <EACPModelsUI/EACPModelsUI.h>
 
 #include <eacp/GPU/GPU.h>
 #include <eacp/Graphics/Graphics.h>
@@ -24,7 +25,8 @@ ImportResult importWorkshop();
 // Space pauses, F switches between the fly-through and an orbit camera (a
 // drag also switches to orbiting), R reframes the orbit camera, S turns
 // shadows on and off, G bloom, A temporal antialiasing, T ray-traced
-// reflections, shadows and occlusion, = and - change exposure.
+// reflections, shadows and occlusion, = and - change exposure, U cycles the
+// render resolution.
 struct WorkshopView final : TouchNavigable<GPU::GPUView>
 {
     // Opens file, or the workshop the app carries when none is given.
@@ -64,9 +66,12 @@ struct WorkshopView final : TouchNavigable<GPU::GPUView>
     DeviceQuality quality = qualityForThisDevice();
     RenderOptions options;
     Renderer renderer;
+    RenderResolution resolution {quality};
+    Controls::SettingsOverlay settings {*this, resolution};
 
 private:
-    void chooseRenderScale(Graphics::Point pixelSize);
+    void addSettings();
+    void updateContinuous();
     // Starts temporal antialiasing's and the traced lighting's history
     // afresh, as after a jump in time or a camera switch.
     void cut();

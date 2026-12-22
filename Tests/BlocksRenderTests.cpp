@@ -377,6 +377,22 @@ auto tPrecompiled = test("BlocksRender/theBlocksOwnProgramsArePrecompiled") = []
     auto adapt = Blocks::ExposureAdaptProgram {};
     adapt.prepare(adaptDescriptor);
     check(adapt.isPrecompiled(), "the exposure adaptation");
+
+    auto emissiveParticles = Blocks::EmissiveParticleProgram {};
+    emissiveParticles.prepare(bloomDescriptor);
+    check(emissiveParticles.isPrecompiled(), "the emissive particles");
+
+    auto streaks = Blocks::LensStreakProgram {};
+    streaks.prepare(bloomDescriptor);
+    check(streaks.isPrecompiled(), "the lens streaks");
+
+    auto litParticles = Blocks::LitParticleProgram {};
+    litParticles.prepare(bloomDescriptor);
+    check(litParticles.isPrecompiled(), "the lit particles");
+
+    auto upscale = Blocks::UpscaleProgram {};
+    upscale.prepare(descriptor);
+    check(upscale.isPrecompiled(), "the upscale");
 };
 #endif
 
@@ -1653,4 +1669,400 @@ auto tGBufferSnapshot =
           "the motion as it stood");
     check(std::abs(centreValueOf(targets.getSurface()) - 0.75f) < 1e-3f,
           "the targets drawn on after it");
+};
+
+namespace BlocksParticleTests
+{
+namespace
+{
+constexpr auto width = 480;
+constexpr auto height = 320;
+constexpr auto fieldDepth = 4.f;
+constexpr auto wallDepth = 2.f;
+constexpr auto backgroundDepth = 40.f;
+
+using EACPModels::LightType;
+using EACPModels::PunctualLight;
+using EACPModels::Span;
+
+using DepthAt = std::function<float(int x, int y)>;
+
+struct Shot final
+{
+    bool drawn = false;
+    Vector<Vec3> colours;
+
+    Vec3 at(int x, int y) const { return colours[y * width + x]; }
+};
+
+GPU::Texture makeHdr(const std::function<Vec4(int x, int y)>& texelAt)
+{
+    auto halves = Vector<std::uint16_t> {};
+
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+        {
+            auto texel = texelAt(x, y);
+
+            for (int channel = 0; channel < 4; ++channel)
+                halves.add(GPU::halfFromFloat(texel[channel]));
+        }
+
+    auto descriptor = GPU::TextureDescriptor {};
+    descriptor.width = width;
+    descriptor.height = height;
+    descriptor.format = GPU::TextureFormat::RGBA16Float;
+    return Device::shared().makeTexture(descriptor, halves.data());
+}
+
+Vec3 backgroundAt(int, int y)
+{
+    auto down = static_cast<float>(y) / height;
+    return Vec3 {0.004f, 0.007f, 0.016f} * (1.f + 2.f * down);
+}
+
+Mat4 projection()
+{
+    return Mat4::perspective(static_cast<float>(width) / height, 0.8f, 0.1f, 100.f);
+}
+
+float openAir(int, int)
+{
+    return backgroundDepth;
+}
+
+Shot shoot(const Vector<Blocks::ParticleField>& fields,
+           const DepthAt& depthAt,
+           const Blocks::ParticleLighting& lighting = {},
+           float seconds = 3.f,
+           const Blocks::DepthOfFieldSettings& lens = {})
+{
+    auto scene = makeHdr(
+        [](int x, int y)
+        {
+            auto colour = backgroundAt(x, y);
+            return Vec4 {colour.x, colour.y, colour.z, 1.f};
+        });
+    auto depth =
+        makeHdr([&](int x, int y) { return Vec4 {0.f, 0.f, depthAt(x, y), 1.f}; });
+    auto particles = Blocks::Particles {};
+    auto view = Blocks::ParticleView::from(Mat4 {}, projection(), seconds);
+    view.sceneDepth = &depth;
+    view.lens = lens;
+    auto shot = Shot {};
+
+    auto frameView = BlocksMotionBlurTests::FrameView {};
+    frameView.setBounds({0.f, 0.f, 4.f, 4.f});
+    frameView.draw = [&](GPU::Frame& frame)
+    {
+        shot.drawn = particles.drawOver(
+            frame,
+            scene,
+            Span<const Blocks::ParticleField>(fields.data(), fields.size()),
+            view,
+            lighting);
+    };
+    frameView.renderToImage(1.f);
+
+    if (const auto* output = particles.getResult())
+    {
+        auto halves = Vector<std::uint16_t> {};
+        halves.resize(width * height * 4);
+        output->read(halves.data());
+
+        for (int i = 0; i < width * height; ++i)
+            shot.colours.add({GPU::halfToFloat(halves[i * 4]),
+                              GPU::halfToFloat(halves[i * 4 + 1]),
+                              GPU::halfToFloat(halves[i * 4 + 2])});
+    }
+
+    return shot;
+}
+
+float addedAt(const Shot& shot, int x, int y)
+{
+    auto added = shot.at(x, y) - backgroundAt(x, y);
+    return (added.x + added.y + added.z) / 3.f;
+}
+
+float totalAdded(const Shot& shot)
+{
+    auto total = 0.f;
+
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+            total += addedAt(shot, x, y);
+
+    return total;
+}
+
+Vec2 pixelOf(const Vec3& point)
+{
+    auto clip = projection() * Vec4 {point.x, point.y, point.z, 1.f};
+    return {(clip.x / clip.w * 0.5f + 0.5f) * width,
+            (0.5f - clip.y / clip.w * 0.5f) * height};
+}
+
+void save(const Shot& shot, std::string_view name)
+{
+    auto image = Image {width, height};
+    auto display = [](float value)
+    { return std::pow(1.f - std::exp(-value * 1.5f), 1.f / 2.2f); };
+
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+        {
+            auto colour = shot.at(x, y);
+            image.set(
+                x,
+                y,
+                Color {
+                    display(colour.x), display(colour.y), display(colour.z), 1.f});
+        }
+
+    BlocksRenderTests::saveForInspection(image, name);
+}
+
+Blocks::ParticleField fireflies()
+{
+    auto field = Blocks::ParticleField {};
+    field.centre = {0.f, 0.f, -fieldDepth};
+    field.halfExtents = {1.2f, 0.7f, 0.8f};
+    field.count = 90;
+    field.minSize = 0.06f;
+    field.maxSize = 0.2f;
+    field.colour = {1.f, 0.72f, 0.2f};
+    field.intensity = 4.f;
+    field.wanderAmplitude = 0.2f;
+    field.flickerRate = 0.4f;
+    field.flickerDepth = 0.8f;
+    return field;
+}
+
+Blocks::ParticleField dust()
+{
+    auto field = Blocks::ParticleField {};
+    field.style = Blocks::ParticleStyle::Lit;
+    field.centre = {0.f, 0.f, -fieldDepth};
+    field.halfExtents = {2.2f, 1.4f, 1.5f};
+    field.count = 3000;
+    field.minSize = 0.008f;
+    field.maxSize = 0.03f;
+    field.drift = {0.03f, -0.02f, 0.f};
+    return field;
+}
+
+PunctualLight lamp()
+{
+    auto light = PunctualLight {};
+    light.type = LightType::Point;
+    light.position = {-0.9f, 0.2f, -fieldDepth};
+    light.colour = {1.f, 0.65f, 0.35f};
+    light.intensity = 6.f;
+    return light;
+}
+
+Blocks::ParticleLighting lightingFrom(const PunctualLight& light)
+{
+    auto lighting = Blocks::ParticleLighting {};
+    lighting.lights = Span<const PunctualLight>(&light, 1);
+    return lighting;
+}
+} // namespace
+} // namespace BlocksParticleTests
+
+auto tParticlesGlow = test("BlocksParticles/glowWhereTheCpuPutsThem") = []
+{
+    using namespace BlocksParticleTests;
+
+    if (!Device::shared().isValid())
+        return;
+
+    auto field = fireflies();
+    auto shot = shoot({field}, openAir);
+    check(shot.drawn && shot.colours.size() == width * height);
+
+    auto bounds = Blocks::getParticleBounds(field);
+    auto nearCorner =
+        pixelOf({bounds.minimum.x, bounds.maximum.y, bounds.maximum.z});
+    auto farCorner = pixelOf({bounds.maximum.x, bounds.minimum.y, bounds.maximum.z});
+    auto litOutside = 0;
+    auto litInside = 0;
+
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+        {
+            auto outside = x < nearCorner.x - 3.f || x > farCorner.x + 3.f
+                           || y < nearCorner.y - 3.f || y > farCorner.y + 3.f;
+            auto lit = addedAt(shot, x, y) > 0.001f;
+            litOutside += outside && lit ? 1 : 0;
+            litInside += !outside && lit ? 1 : 0;
+        }
+
+    check(litOutside == 0, "none outside the volume");
+    check(litInside > 500, "and plenty inside");
+
+    auto bright = 0;
+    auto found = 0;
+
+    for (int index = 0; index < field.count; ++index)
+    {
+        auto state = Blocks::getParticleAt(field, index, 3.f);
+
+        if (state.brightness < 0.3f)
+            continue;
+
+        auto pixel = pixelOf(state.position);
+        auto expected = field.intensity * state.brightness
+                        * (field.colour.x + field.colour.y + field.colour.z) / 3.f;
+        ++bright;
+        found += addedAt(shot, static_cast<int>(pixel.x), static_cast<int>(pixel.y))
+                         > expected * 0.5f
+                     ? 1
+                     : 0;
+    }
+
+    check(bright > 10 && found == bright, "each at its place on the CPU");
+};
+
+auto tParticlesDepth =
+    test("BlocksParticles/hideBehindAndSoftenAgainstTheScene") = []
+{
+    using namespace BlocksParticleTests;
+
+    if (!Device::shared().isValid())
+        return;
+
+    auto field = fireflies();
+    auto open = shoot({field}, openAir);
+    auto halfWall = shoot({field},
+                          [](int x, int)
+                          { return x < width / 2 ? wallDepth : backgroundDepth; });
+    auto behindWall = 0.f;
+    auto change = 0.f;
+
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+            if (x < width / 2)
+                behindWall = std::max(behindWall, addedAt(halfWall, x, y));
+            else
+                change = std::max(change, length(halfWall.at(x, y) - open.at(x, y)));
+
+    check(behindWall < 1e-3f, "nothing shows through the wall");
+    check(change < 1e-3f, "nothing changes beside it");
+
+    auto throughMiddle = [](int, int) { return fieldDepth; };
+    auto hard = field;
+    hard.softDistance = 1e-3f;
+    auto soft = field;
+    soft.softDistance = 0.6f;
+    auto hardLight = totalAdded(shoot({hard}, throughMiddle));
+    auto softLight = totalAdded(shoot({soft}, throughMiddle));
+    auto openLight = totalAdded(open);
+    check(hardLight < openLight * 0.9f, "a plane through the field hides some");
+    check(softLight < hardLight * 0.9f && softLight > 0.f, "and softens the rest");
+};
+
+auto tParticlesLit = test("BlocksParticles/litOnesScatterTheLightThatArrives") = []
+{
+    using namespace BlocksParticleTests;
+
+    if (!Device::shared().isValid())
+        return;
+
+    auto light = lamp();
+    check(std::abs(totalAdded(shoot({dust()}, openAir))) < 1.f,
+          "dark without a light");
+
+    auto lit = shoot({dust()}, openAir, lightingFrom(light));
+    auto beside = 0.f;
+    auto across = 0.f;
+
+    for (int y = 0; y < height; ++y)
+        for (int x = 0; x < width; ++x)
+            (x < width / 2 ? beside : across) += addedAt(lit, x, y);
+
+    check(beside > across * 2.f && across > 0.f, "brightest around the lamp");
+
+    auto ambient = Blocks::ParticleLighting {};
+    ambient.ambient = {0.2f, 0.2f, 0.2f};
+    check(totalAdded(shoot({dust()}, openAir, ambient)) > 5.f);
+
+    save(shoot({dust(), fireflies()}, openAir, lightingFrom(light)), "Particles");
+};
+
+auto tParticlesOutOfFocus =
+    test("BlocksParticles/outOfFocusTheyAreDiscsOfTheSameLight") = []
+{
+    using namespace BlocksParticleTests;
+
+    if (!Device::shared().isValid())
+        return;
+
+    auto litPixels = [](const Shot& shot)
+    {
+        auto lit = 0;
+
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x)
+                lit += addedAt(shot, x, y) > 0.002f ? 1 : 0;
+
+        return lit;
+    };
+
+    auto focusedAt = [](float distance)
+    {
+        auto lens = Blocks::DepthOfFieldSettings {};
+        lens.enabled = true;
+        lens.focusDistance = distance;
+        lens.focalLength = 0.1f;
+        return lens;
+    };
+
+    auto firefly = fireflies();
+    firefly.count = 1;
+    firefly.halfExtents = {0.4f, 0.3f, 0.01f};
+    firefly.wanderAmplitude = 0.f;
+    firefly.flickerDepth = 0.f;
+    firefly.lifetime = 0.f;
+    firefly.intensity = 40.f;
+
+    auto mote = firefly;
+    mote.style = Blocks::ParticleStyle::Lit;
+    mote.intensity = 200.f;
+    auto ambient = Blocks::ParticleLighting {};
+    ambient.ambient = {1.f, 1.f, 1.f};
+
+    for (const auto& field: {firefly, mote})
+    {
+        auto plain = shoot({field}, openAir, ambient);
+        auto sharp = shoot({field}, openAir, ambient, 3.f, focusedAt(fieldDepth));
+        auto soft = shoot({field}, openAir, ambient, 3.f, focusedAt(1.f));
+
+        check(std::abs(totalAdded(sharp) / totalAdded(plain) - 1.f) < 0.02f,
+              "in focus it keeps its light");
+        check(litPixels(soft) > litPixels(sharp) * 3 / 2,
+              eacp::Strings::format(
+                  "it spreads: {} -> {} pixels", litPixels(sharp), litPixels(soft)));
+        check(std::abs(totalAdded(soft) / totalAdded(sharp) - 1.f) < 0.05f,
+              eacp::Strings::format("its light: {:.2f} -> {:.2f}",
+                                    totalAdded(sharp),
+                                    totalAdded(soft)));
+    }
+
+    save(shoot({fireflies()}, openAir, {}, 3.f, focusedAt(1.f)),
+         "ParticlesOutOfFocus");
+};
+
+auto tParticlesNone = test("BlocksParticles/nothingToDrawMakesNoResult") = []
+{
+    using namespace BlocksParticleTests;
+
+    if (!Device::shared().isValid())
+        return;
+
+    auto none = fireflies();
+    none.count = 0;
+    check(!shoot({}, openAir).drawn);
+    check(!shoot({none}, openAir).drawn);
 };

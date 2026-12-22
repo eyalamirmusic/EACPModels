@@ -2,6 +2,7 @@
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
+#include <EACPModelsUI/EACPModelsUI.h>
 
 #include <eacp/GPU/GPU.h>
 #include <eacp/Graphics/Graphics.h>
@@ -21,7 +22,8 @@ std::optional<FilePath> defaultCharacterFile();
 // Plays a skinned, morphing glTF character. Space pauses, the arrows scrub
 // (left/right) and change speed (up/down), 1-9 cut to a clip, [ and ] crossfade
 // to the previous or next clip, C crossfades back to the clip before, K shows
-// the skeleton, L toggles looping, R frames the model, O opens a file.
+// the skeleton, L toggles looping, R frames the model, U cycles the render
+// resolution, O opens a file.
 struct CharacterView final : TouchNavigable<GPU::GPUView>
 {
     // startClip is zero-based; one out of range plays the first clip.
@@ -66,8 +68,11 @@ struct CharacterView final : TouchNavigable<GPU::GPUView>
     float crossfadeSeconds = 0.4f;
     int clipBefore = -1;
     int firstClip = 0;
+    RenderResolution resolution;
+    Controls::SettingsOverlay settings {*this, resolution};
 
 private:
+    void updateContinuous();
     void scrub(float seconds);
     void changeSpeed(float factor);
     void updateTitle();

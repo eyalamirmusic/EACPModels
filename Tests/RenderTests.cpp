@@ -949,6 +949,51 @@ auto tTracingAffordable =
     check(options.rtAo && options.rayTracingTier.memoryBudgetBytes == 0);
 };
 
+auto tGlobalIlluminationTier =
+    test("DeviceQuality/globalIlluminationWhereAskedForAndTheTierTracesIt") = []
+{
+    auto options = RenderOptions {};
+    check(!options.rtGlobalIllumination, "off by default");
+
+    enableRayTracedLighting(options, DeviceQuality::Full, 1.f);
+    check(!options.rtGlobalIllumination, "off unless asked for");
+
+    enableRayTracedLighting(options, DeviceQuality::Full, 1.f, true);
+    check(options.rtGlobalIllumination);
+
+    setRayTracedLighting(options, false, true);
+    check(!options.rtGlobalIllumination && !options.anyRayTracing());
+
+    enableRayTracedLighting(options, DeviceQuality::Reduced, 1.f, true);
+    check(!options.rtGlobalIllumination, "phones trace none");
+};
+
+auto tGlobalIlluminationSettings =
+    test("RenderOptions/globalIlluminationReachesTheTracedLighting") = []
+{
+    auto options = RenderOptions {};
+    check(!options.tracedLightingSettings().anyEnabled());
+
+    options.rtGlobalIllumination = true;
+    options.rtGlobalIlluminationReach = 7.f;
+    options.rtGlobalIlluminationClamp = 3.f;
+    options.rayTracingTier =
+        Blocks::makeRayTracingTier(rayTracingProfileFor(DeviceQuality::Full));
+    check(options.anyRayTracing());
+
+    auto settings = options.tracedLightingSettings();
+    check(settings.globalIllumination);
+    check(!settings.reflections && !settings.shadows && !settings.occlusion);
+    check(settings.globalIlluminationReach == 7.f);
+    check(settings.globalIlluminationClamp == 3.f);
+    check(Blocks::tracedSettingsWithinTier(settings).globalIllumination);
+
+    options.rayTracingTier =
+        Blocks::makeRayTracingTier(rayTracingProfileFor(DeviceQuality::Reduced));
+    check(!Blocks::tracedSettingsWithinTier(options.tracedLightingSettings())
+               .globalIllumination);
+};
+
 auto tQualityBudget = test("DeviceQuality/reducedQualityDrawsAboutAMegapixel") = []
 {
     check(renderPixelBudgetFor(DeviceQuality::Full)

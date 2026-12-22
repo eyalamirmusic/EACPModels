@@ -93,6 +93,22 @@ struct CascadedShadowReceiverUniforms final
                            static_cast<float>(numCascades)};
     }
 
+    // No cascades: everything is lit. standIn is any depth 2D array, bound
+    // but not read.
+    void setUnshadowed(const GPU::Texture& standIn)
+    {
+        for (auto& viewProjection: viewProjections)
+            viewProjection = Mat4 {};
+
+        auto unused = unusedCascadeDistance;
+        maps = standIn;
+        farDistances = Vec4 {unused, unused, unused, unused};
+        blendStartDistances = Vec4 {unused, unused, unused, unused};
+        texelWorldSizes = Vec4 {};
+        viewDepthAxis = Vec4 {};
+        parameters = Vec4 {};
+    }
+
     Array<GPU::Uniform<GPU::Float4x4>, maxCascades> viewProjections;
     GPU::Uniform<GPU::TextureDepth2DArray> maps;
     // Per cascade (x to w): where its slice ends and where receivers start
@@ -117,6 +133,12 @@ GPU::Float sampleShadow(ComposedProgram& program,
                         const GPU::Int& filter,
                         const GPU::Float3& world,
                         const GPU::Float3& normal);
+
+// The same for a point in the air, which has no normal: one comparison, no
+// normal offset and no fade into the next cascade.
+GPU::Float sampleShadowInAir(ComposedProgram& program,
+                             const CascadedShadowReceiverUniforms& shadow,
+                             const GPU::Float3& world);
 
 // The cascade a receiver at `world` reads, 0 to the number of cascades (one
 // past the last: beyond them all), for a shader that shows or tints by it.

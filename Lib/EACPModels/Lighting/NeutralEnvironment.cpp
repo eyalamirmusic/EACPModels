@@ -50,6 +50,20 @@ Vec3 nightRadiance(const Vec3& direction, const Vec3& towardsMoon)
     return base + Vec3 {0.75f, 0.82f, 1.f} * halo;
 }
 
+Vec3 blueHourRadiance(const Vec3& direction, const Vec3& towardsSunset)
+{
+    auto up = direction.y;
+    auto horizon = Vec3 {0.15f, 0.21f, 0.36f};
+    auto zenith = Vec3 {0.03f, 0.09f, 0.2f};
+    auto ground = Vec3 {0.006f, 0.008f, 0.011f};
+    auto sky = horizon + (zenith - horizon) * std::sqrt(std::max(up, 0.f));
+    auto base = ground + (sky - ground) * smoothStep(-0.04f, 0.02f, up);
+
+    auto facing = std::max(dot(direction, towardsSunset), 0.f);
+    auto low = std::exp(-9.f * std::max(up, 0.f)) * smoothStep(-0.04f, 0.02f, up);
+    return base + Vec3 {0.42f, 0.2f, 0.09f} * (std::pow(facing, 5.f) * low);
+}
+
 Vec3 overcastRadiance(const Vec3& direction, const Vec3& towardsSun)
 {
     auto up = direction.y;
@@ -98,6 +112,14 @@ HdrImage makeNightEnvironment(const Vec3& towardsMoon, int height)
     return makeEquirect(height,
                         [&](const Vec3& direction)
                         { return nightRadiance(direction, moon); });
+}
+
+HdrImage makeBlueHourEnvironment(const Vec3& towardsSunset, int height)
+{
+    auto sunset = normalize(Vec3 {towardsSunset.x, 0.f, towardsSunset.z});
+    return makeEquirect(height,
+                        [&](const Vec3& direction)
+                        { return blueHourRadiance(direction, sunset); });
 }
 
 HdrImage makeOvercastEnvironment(const Vec3& towardsSun, int height)

@@ -3,7 +3,7 @@
 3D models (glTF 2.0, for example made in [Blender](https://www.blender.org)),
 loaded and rendered with [eacp](https://github.com/eyalamirmusic/eacp).
 
-Three static libraries and six demo apps:
+Four static libraries and nine demo apps:
 
 - `eacp-models` (`<EACPModels/EACPModels.h>`) loads glTF 2.0
   (`.gltf`, `.glb`), OBJ and, through a headless Blender, `.blend` scenes into
@@ -23,6 +23,10 @@ Three static libraries and six demo apps:
   shaders: vertex layouts, instancing, culling, shadow maps (directional,
   cascaded, spot and point), stylised shading, a sky and a quality governor. See
   [Building blocks for a game's own shaders](#building-blocks-for-a-games-own-shaders).
+- `eacp-models-ui` (`<EACPModelsUI/EACPModelsUI.h>`) is on-screen controls
+  over a view that draws with the renderer or the blocks: the settings button and
+  panel of [Render resolution](#render-resolution), and the command line
+  options that draw a demo off-screen (`Capture.h`).
 
 ```cpp
 #include <EACPModels/EACPModels.h>
@@ -123,8 +127,11 @@ into a pass the caller opened.
 | `Temporal/` | `TemporalAntialiasing`, a resolve that blends the scene with its reprojected history (`TemporalResolveProgram`); `getTemporalJitter`, `getJitteredProjection`, `getMotionInUv`; `TemporalSettings` |
 | `Exposure/` | `AutoExposure`, the scene's mean log luminance measured and adapted on the GPU into a 1 x 1 texture; `ExposureUniforms` with `exposureOf` for a game's present program; `AutoExposureSettings`, `adaptLuminance` |
 | `Grading/` | `ColourGradingUniforms` with `applyColourGrading` (contrast, saturation, lift, gamma, gain) for a game's present program; `ColourGradingSettings`, `gradeColour` |
-| `Quality/` | `QualityGovernor`, a level picked from the GPU's frame times |
-| `Trace/` | Ray tracing: `Tracer` (`makeTracer`) on eacp's ray queries, hardware where the device has them and eacp's compute fallback elsewhere, camera and G-buffer rays, shading at hits, `TraceDenoiser` (temporal accumulation and a-trous passes); `TracedLighting`, ray-traced reflections, shadows and ambient occlusion from a G-buffer; `RayTracingTier` (`chooseRayTracingTier`: `Full`, or `Reduced` on the web) |
+| `Lens/` | `LensUniforms` with `loadThroughLens` (chromatic aberration and barrel distortion), `applyVignette` and `applyGrain` for a game's present program, packed by `packLens`; the star streaks `Bloom::render` draws; `LensSettings` |
+| `Particles/` | `Particles`, fireflies, pollen and dust motes placed in the vertex shader from the time alone: soft round sprites, `Emissive` or `Lit` by the scene's lights through the sun's cascades; `ParticleField` |
+| `Present/` | `ScaledTarget`, the scene drawn at fewer pixels and presented to the frame through `UpscaleProgram` (a sharp Catmull-Rom filter without ringing), for a renderer without the depth and motion `TemporalUpscaling` needs |
+| `Quality/` | `QualityGovernor`, a level picked from the GPU's frame times; `ResolutionSetting`, the render scale a person picks or Auto within a pixel budget |
+| `Trace/` | Ray tracing: `Tracer` (`makeTracer`) on eacp's ray queries, hardware where the device has them and eacp's compute fallback elsewhere, camera and G-buffer rays, shading at hits, `TraceDenoiser` (temporal accumulation and a-trous passes); `TracedLighting`, ray-traced reflections, shadows, ambient occlusion and one-bounce global illumination from a G-buffer; `RayTracingTier` (`chooseRayTracingTier`: `Full`, or `Reduced` on the web) |
 | `Volumetrics/` | `LightShafts`, the light a thin haze scatters toward the camera, marched against the shadow maps for a sun and up to `maxLightShaftSpots` spots; `LightShaftSettings` |
 | `Focus/` | `DepthOfField`, a thin lens's circle of confusion (`circleOfConfusion`) from the G-buffer's view depth, near and far in one gather; `DepthOfFieldSettings` |
 
@@ -158,7 +165,8 @@ into a pass the caller opened.
 - **Spot and point lights.** `SpotShadowMaps` keeps several spot lights'
   perspective maps as layers of one depth 2D array (`fitSpot` from the
   light and its `localShadowRange`), and `PointShadowMap` a point light's
-  depth cube, one caster pass per face. Both draw through `ShadowCasters`.
+  depth cube, one caster pass per face. Both draw through `ShadowCasters`,
+  and give the volume to cull a pass's casters with (`getCasterFrustum`).
 - **Lookups over your own data.** `sampleCascadedShadow`,
   `sampleSpotShadow` and `samplePointShadow` take what they read as
   expressions (`CascadedShadowLookup`, `SpotShadowLookup`,
@@ -172,7 +180,10 @@ into a pass the caller opened.
   `SpotShadowMaps` and its point light in a `PointShadowMap`, draws its
   skinned, morphed and alpha-tested casters through the blocks' caster
   pipeline, and reads them in `PbrShader` through the blocks' lookups with
-  `ShadowFilter::Taps9` fixed.
+  `ShadowFilter::Taps9` fixed. Each map draws only the casters in its own
+  volume (`ShadowSettings::cullCasters`) and is kept while its light and they
+  are still (`reuseMaps`); `farCascadeInterval` draws the far cascades by
+  turns. `SceneDraws::shadows` counts what was drawn, culled and reused.
 - **Bloom.** `Bloom::render(frame, hdrTarget, settings)`, with no pass open,
   downsamples the resolved HDR scene through `mipCount` half-size levels
   and tent-filters back up, each level adding to the one above, in passes of
@@ -184,6 +195,11 @@ into a pass the caller opened.
   1 glows (knee 0.5, intensity 0.5) and the dim scene is left as it was; 0
   blooms everything. Disabled settings draw nothing and keep no targets.
   The PBR renderer turns it on with `RenderOptions::bloom.enabled`.
+- **Frustum culling.** The PBR renderer draws only the primitives, and the
+  `EXT_mesh_gpu_instancing` instances, whose bounds the camera sees
+  (`RenderOptions::frustumCulling`, on by default; `lastSceneDraws()` counts
+  what it left out). Skinned and morphed primitives are always drawn, and
+  shadow maps and ray tracing keep the whole scene.
 - **Antialiasing.** MSAA (`RenderOptions::sampleCount`, 4 by default)
   smooths edges but shades once per pixel, so a highlight running along a
   tube a pixel wide still crawls. `sampleShading` shades every covered
@@ -232,7 +248,13 @@ into a pass the caller opened.
   surface is smoother than the tier's `reflectionRoughnessCutoff`; shadows
   cover up to three lights (rect lights first, which have no map), soft
   from each light's size; occlusion darkens the ambient light within
-  `occlusionRadius`. Each effect is denoised on its own, reprojected through
+  `occlusionRadius`. Global illumination
+  (`TracedLightingSettings::globalIllumination`, off by default) gathers one
+  bounce of diffuse light from surfaces within `globalIlluminationReach`,
+  each lit by its own emission and by one light drawn at random and
+  shadow-tested, so light does not leak through walls, and from the
+  environment where a ray finds nothing; the third record holds it as
+  irradiance over pi, and phones (`Mobile`) trace none. Each effect is denoised on its own, reprojected through
   the G-buffer's motion, and `result()` holds three records per trace pixel
   for the scene's shader to read. The `RayTracingTier` sets the trace grid's
   size, the rays per pixel, the roughness reached and the denoiser's passes:
@@ -242,12 +264,18 @@ into a pass the caller opened.
   `maxTraceBindingBytes` (128 MiB, the smallest storage binding every
   backend allows, WebGPU's default included), so a 1080p `Full` trace runs
   on about two thirds of the pixels. The PBR
-  renderer turns them on with `RenderOptions::rtReflections`, `rtShadows`
-  and `rtAo` (`rayTracingTier`, `rtAoRadius`), all off by default, over the
-  trace geometry each `GpuModel` builds at upload (rest pose: skinning and
+  renderer turns them on with `RenderOptions::rtReflections`, `rtShadows`,
+  `rtAo` and `rtGlobalIllumination` (`rayTracingTier`, `rtAoRadius`,
+  `rtGlobalIlluminationReach`, `rtGlobalIlluminationClamp`), all off by
+  default. Global illumination replaces the environment's diffuse light
+  wherever it was traced, under the material's own occlusion alone; glass
+  drawn over the traced layer, and tiers that trace none, keep the
+  environment's. The effects run over the trace geometry each `GpuModel` builds at upload (rest pose: skinning and
   morphs are not followed; instanced nodes are), where glass and blended
   surfaces leave `tracedOccluderMask` out of their instances' masks, so
-  they show in reflections but cast no traced shadow. Its `PbrShader` reads the
+  they show in reflections but cast no traced shadow. A traced surface has one
+  material all over: its factors times the average of its base colour,
+  metallic-roughness and emissive textures. Its `PbrShader` reads the
   records in the `hasTracedLighting` variant.
 - **Light shafts and depth of field.** `LightShafts::render` marches the
   haze behind each pixel at a reduced size against the shadow maps drawn
@@ -260,11 +288,49 @@ into a pass the caller opened.
   auto-exposure and bloom. The PBR renderer has them as
   `RenderOptions::lightShafts` and `RenderOptions::depthOfField`, off by
   default; either turns the G-buffer on.
+- **Particles.** A `ParticleField` is one population in a box: its count (up
+  to `maxParticlesPerField`), sizes, colour, drift, wander, flicker and
+  lifetime. Nothing is simulated or uploaded: `ParticleMotion` works out
+  each sprite from its index and the time in the vertex shader, and
+  `getParticleAt` gives the same answer on the CPU. `Lit` fields scatter
+  the sun, read through its `CascadedShadowMap` so motes glint inside the
+  shafts, the `maxParticleLights` (eight) local lights that reach the box
+  most brightly, unshadowed, and an ambient term. `Particles::draw` draws
+  into the scene's pass; `Particles::drawOver` adds them after the temporal
+  resolve and depth of field, soft against a G-buffer's depth. With
+  `ParticleView::lens` set to the depth of field's settings each one out of
+  focus is an even disc as wide as its own circle of confusion, holding the
+  light it had. The PBR renderer has them as `RenderOptions::particles`,
+  moved by `RenderOptions::timeSeconds`.
+- **Lens.** `RenderOptions::lens`, off by default, is a camera's finish, read
+  by the tonemap through uniforms: barrel distortion and chromatic aberration
+  as it samples the HDR scene, a cos^4 vignette before the exposure, and film
+  grain on the display colour, which keeps its mean. `lens.streaks` draws a
+  star of 2, 4 or 6 points around what passes the bloom's threshold, into the
+  bloom's own chain, so it needs bloom on.
 
 `Apps/BlocksScene` is the worked example a game would follow: its view
 assembles every block in passes it opens, with one shadow map or, with
 `--cascades`, cascaded shadows over the whole field, and `SceneShaderSet.cpp`
-lists its programs' D3D12 variants.
+lists its programs' D3D12 variants. It draws the scene at the resolution its
+`ResolutionSetting` picks, through a `ScaledTarget`:
+
+```cpp
+scaledTarget.prepare(frame, resolution.update(frame.pixelSize()));
+
+{
+    auto pass = scaledTarget.beginScenePass(frame);
+    // the scene, through the pipelines that draw into the frame
+}
+
+if (scaledTarget.isScaled())
+{
+    auto pass = frame.beginPass();
+    scaledTarget.present(pass);
+}
+```
+
+At full scale the scene pass is the frame's own, so nothing is copied.
 
 ## Compact exports
 
@@ -541,12 +607,68 @@ or excluded from the view layer; it exports all the same (Blender 5.3).
 `Tools/blender/make_game_markers.py` builds `Assets/src/GameMarkers.blend`,
 a small example of all three.
 
+## Render resolution
+
+`RenderOptions::renderScale` below 1 draws the scene at fewer pixels and
+upscales it temporally to the view's. `RenderResolution`
+(`EACPModelsRender/RenderResolution.h`) picks it: a fixed scale, or Auto,
+which keeps each frame within a pixel budget (`renderPixelBudgetFor` the
+device's quality, or `setPixelBudget` for a scene that needs fewer). It
+steps through Auto, 100%, 75%, 67% and 50% with `cycle()`, takes the bench's
+scale and describes what it draws ("Auto: 1707x960 (67%)").
+`Controls::SettingsOverlay` (`eacp-models-ui`) puts it on screen: a
+"Settings" button in the view's top left corner, inside the safe area, that
+opens a panel with the choices, the size being drawn and the app's own
+checkboxes. A view adopts both with two members and a call before it renders:
+
+```cpp
+RenderResolution resolution {quality};
+Controls::SettingsOverlay settings {*this, resolution};
+
+resolution.apply(options, frame.pixelSize());
+
+settings.addToggle(
+    "Ray tracing",
+    [this] { return options.anyRayTracing(); },
+    [this](bool on) { setRayTracing(on); });
+```
+
+The app calls `settings.refresh()` after a key changes something a checkbox
+shows, and hides the overlay with `setVisible(false)` while timing frames;
+`renderStill` leaves it out unless `StillSettings::withControls`. While it
+upscales, a view has to draw continuously, since the upscaler gathers its
+detail over several frames, so one that draws on demand follows the
+resolution:
+
+```cpp
+settings.onResolutionChange = [this]
+{ setContinuous(isPlaying() || resolution.upscales()); };
+```
+
+The upscaler antialiases by itself: below 100% the renderer draws the scene
+with one sample a pixel whatever `RenderOptions::sampleCount` asks for, and
+MSAA is back at 100%. Where eacp has no text to draw with, the overlay keeps
+its interface and shows nothing, so an app needs no conditional.
+
+`RenderResolution` is the blocks' `ResolutionSetting` with `apply()` and the
+device's budget added. The overlay takes either, so a game that draws with the
+blocks alone can show the same control over its own renderer.
+
 ## Demo apps
 
 Each app opens models given on the command line, picked with `O` or dropped
 on its window. Drag to orbit, shift-drag or right-drag to pan, scroll or pinch
 to zoom, `R` to frame the model. The apps are demos only: the test suites
 cover the libraries, not the apps.
+
+Every app has a Settings button in its top left corner that
+sets the [render resolution](#render-resolution) and the app's heaviest
+effects, such as ray tracing; `U` steps through the resolutions. They start on
+Auto, which draws a window of up to 2560 x 1440 pixels in full and a larger one
+(or, at `Reduced` quality in the apps that use the PBR renderer, one larger
+than 1280 x 720) at about that many, upscaled. `--still out.png` draws any of them off-screen, `--settings-open`
+with the panel in the picture; `--size 1920x1080` and `--render-scale 0.5` set
+the picture's size and scale (the Vault takes `--width` and `--height`).
 
 - **Viewer**: any `.glb`, `.gltf`, `.obj` or `.blend`, with an `.hdr`
   environment. Every model it opens reloads when the file changes, and
@@ -600,7 +722,41 @@ cover the libraries, not the apps.
   fly-through or an orbit camera (`FlyThroughCamera`, which LitScene
   shares), `S` shadows, `G` bloom, `A` temporal antialiasing, `T` ray
   tracing, `=`/`-` exposure. `--bench` prints the time an off-screen frame takes, read back.
-- **Vault**: the flagship, a 36 s cinematic loop through a collector's
+- **Conservatory**: the flagship, a Victorian iron-and-glass palm house at
+  blue hour, `Assets/Conservatory.glb`, which `Assets/src/Conservatory.py`
+  generates (as the Vault, with `basisu`; quantized and meshopt-compressed)
+  and the app embeds on every platform: more than two million triangles of
+  cast iron, a glazed vault, an encaustic tile floor and a pool with a
+  tiered fountain, lit by nine swaying lanterns, the glowing doorway and a
+  cool sky (`makeBlueHourEnvironment`), with moonlight breaking through a
+  gapped layer of cloud (`CloudGaps`, above the house and single-sided, so
+  only its shadow shows) into separate shafts. A 128 s tour (`CameraPath`, a
+  closed curve through its points) starts on the file's camera and visits
+  the cafe table, the koi, the potting bench, orchids, the sundial, the
+  birdcage, a lantern and the gallery's scrollwork, pulling focus as it
+  goes. Ray-traced reflections,
+  shadows, ambient occlusion and one-bounce global illumination
+  (`enableRayTracedLighting`) light it over temporal antialiasing,
+  auto-exposure, a blue-hour grade, bloom, haze, light shafts and depth of
+  field, and `RenderOptions::particles` adds fireflies over the planter
+  beds, dust in the vault and the fountain's mist, in boxes found from the
+  model's named nodes. `RenderOptions::water` ripples the pool, with rings
+  where the fountain drips, and casts moving caustics on its floor. The
+  quality tier follows the device, as the Vault's does. Auto resolution
+  draws at most about 1600 x 900 while ray tracing is on and the quality's budget while it is
+  off. `Space` pause, `F` the tour or an orbit camera kept
+  inside the nave (a drag orbits, a double click or double tap returns to
+  the tour), `V` the file's own view, `1`–`9` a stop of the tour, `T` ray
+  tracing, `I` global illumination, `P` particles, `S` shadows, `G` bloom,
+  `A` temporal antialiasing, `E` auto-exposure, `C` colour grading, `H` the
+  haze and light shafts, `D` depth of field, `L` the lens's vignette,
+  aberration, streaks and grain, `W` the water, `=`/`-` exposure. `--settings-open` starts with the panel
+  open. `--still out.png --at 20` draws the tour's 20th second
+  off-screen and writes it (`renderStill`, which RallyCockpit shares), and
+  `--frames 600` times that many frames in the window (`FrameBench`, which
+  the Vault shares) and prints each GPU pass and the draws culled; `--hold`
+  keeps the camera at `--at` meanwhile, to time one view.
+- **Vault**: a 36 s cinematic loop through a collector's
   vault at night, `Assets/Vault.glb`, which `Assets/src/Vault.py`
   generates and the app embeds on every platform. Five exhibits each show
   one of the layered materials: a car-paint sculpture (metallic flakes
@@ -641,14 +797,17 @@ cover the libraries, not the apps.
 - **BlocksScene**: a scene built from `eacp-models-blocks` rather than
   opened from a file: instanced cubes and spheres on a ground, shadowed,
   hazed and under a gradient sky, with the camera turning round it.
-  `--cascades` shadows the whole field with cascaded shadows.
+  `--cascades` shadows the whole field with cascaded shadows. Below 100% it
+  upscales each frame by itself with the blocks' `ScaledTarget`. Built without
+  the PBR renderer it has no Settings button or `--still`, and `U` still
+  changes the resolution.
 
 The apps also build for the web (Emscripten and WebGPU), where files come in
 through the browser's chooser and drops on the canvas, and for iOS and
 Android. On those three each carries its default model inside the app (the
 Viewer `Assets/MultiMaterial.glb`, LitScene the room, AnimatedCharacter
-`Assets/TwoBoneRig.glb`, ClockworkWorkshop the workshop and Vault the vault
-on every platform). On a touch screen one finger orbits, a double tap
+`Assets/TwoBoneRig.glb`, ClockworkWorkshop the workshop, Conservatory the
+palm house and Vault the vault on every platform). On a touch screen one finger orbits, a double tap
 frames the model, and two fingers pinch to zoom and drag to pan.
 
 On the web `cmake --build build-web --target web-pages` writes each demo as

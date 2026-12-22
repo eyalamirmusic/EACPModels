@@ -45,7 +45,9 @@ struct Rendered
 Rendered renderFrames(const Model& model,
                       const Vector<PunctualLight>& lights,
                       const RenderOptions& options,
-                      const SceneCamera& camera = overheadCamera())
+                      const SceneCamera& camera = overheadCamera(),
+                      int size = shadowImageSize,
+                      int frames = settleFrames)
 {
     auto view = ModelImageView {GpuModel::upload(model), camera, options};
     replaceLights(view.gpuModel, lights);
@@ -53,8 +55,8 @@ Rendered renderFrames(const Model& model,
 
     auto image = Image {};
 
-    for (int frame = 0; frame < settleFrames; ++frame)
-        image = view.renderImage(shadowImageSize, shadowImageSize);
+    for (int frame = 0; frame < frames; ++frame)
+        image = view.renderImage(size, size);
 
     return {image, view.renderer.tracedLighting().result() != nullptr};
 }
@@ -227,6 +229,71 @@ Model groundAndCubeBehindGlass()
     addQuad(model, glass, {-2.f, 0.f, 1.2f}, {4.f, 0.f, 0.f}, {0.f, 2.f, 0.f});
     return model;
 }
+
+constexpr auto roomImageSize = 320;
+constexpr auto roomSettleFrames = 24;
+
+// A closed grey room 4 x 3 x 4 with a red wall on the left and a shelf in the
+// middle, which keeps the lamp under the ceiling off the floor below.
+Model roomWithARedWall()
+{
+    auto red = greyMatte();
+    red.baseColourFactor = {0.8f, 0.05f, 0.05f, 1.f};
+
+    auto model = Model {};
+    auto wall = addMaterial(model, greyMatte());
+    auto redWall = addMaterial(model, red);
+    addQuad(model, wall, {-2.f, 0.f, -2.f}, {0.f, 0.f, 4.f}, {4.f, 0.f, 0.f});
+    addQuad(model, wall, {-2.f, 3.f, -2.f}, {4.f, 0.f, 0.f}, {0.f, 0.f, 4.f});
+    addQuad(model, redWall, {-2.f, 0.f, -2.f}, {0.f, 3.f, 0.f}, {0.f, 0.f, 4.f});
+    addQuad(model, wall, {2.f, 0.f, -2.f}, {0.f, 0.f, 4.f}, {0.f, 3.f, 0.f});
+    addQuad(model, wall, {-2.f, 0.f, -2.f}, {4.f, 0.f, 0.f}, {0.f, 3.f, 0.f});
+    addQuad(model, wall, {-2.f, 0.f, 2.f}, {0.f, 3.f, 0.f}, {4.f, 0.f, 0.f});
+    addQuad(model, wall, {-1.2f, 1.62f, -1.2f}, {0.f, 0.f, 1.8f}, {1.8f, 0.f, 0.f});
+    addQuad(model, wall, {-1.2f, 1.6f, -1.2f}, {1.8f, 0.f, 0.f}, {0.f, 0.f, 1.8f});
+    return model;
+}
+
+SceneCamera insideTheRoom()
+{
+    auto orbit = OrbitCamera {};
+    orbit.target = {0.f, 1.1f, 0.f};
+    orbit.yaw = 0.f;
+    orbit.pitch = 0.1f;
+    orbit.distance = 1.9f;
+    orbit.nearPlane = 0.05f;
+    orbit.farPlane = 50.f;
+    auto camera = orbit.sceneCamera();
+    camera.verticalFov = 1.5f;
+    return camera;
+}
+
+Vector<PunctualLight> roomLamp()
+{
+    return {makePointLight({-0.4f, 2.6f, -0.3f}, 5.f)};
+}
+
+RenderOptions roomOptions()
+{
+    auto options = shadowOptions(false);
+    options.environmentIntensity = 0.02f;
+    options.rtShadows = true;
+    return options;
+}
+
+int addTexture(Model& model, const Array<std::uint8_t, 8>& twoTexels)
+{
+    auto image = ImageData {};
+    image.width = 2;
+    image.height = 1;
+
+    for (auto value: twoTexels)
+        image.rgba.add(value);
+
+    model.images.add(std::move(image));
+    model.textures.add(TextureRef {model.images.size() - 1, -1});
+    return model.textures.size() - 1;
+}
 } // namespace
 } // namespace TracedRenderTests
 
@@ -365,6 +432,60 @@ auto tTracedReflections = test("TracedRender/aMirrorFloorReflectsTheCube") = []
               < 0.03f,
           "the diffuse cube itself is unchanged");
     checkGolden(on.image, "TracedReflections");
+};
+
+auto tCutOutReflections =
+    test("TracedRender/reflectionsSeeTheSkyThroughADarkCutOut") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    auto mirror = Material {};
+    mirror.baseColourFactor = {0.9f, 0.9f, 0.9f, 1.f};
+    mirror.metallicFactor = 1.f;
+    mirror.roughnessFactor = 0.f;
+
+    auto options = shadowOptions(false);
+    options.exposure = 0.3f;
+    options.rtReflections = true;
+    auto camera = lowFrontCamera();
+
+    // The floor beside the cube mirrors a black wall behind it, whose texture
+    // hides half its texels when it is a cut-out.
+    auto floorBefore = [&](std::optional<AlphaMode> wallMode)
+    {
+        auto model = groundAndCubeApart(mirror);
+
+        if (wallMode)
+        {
+            auto black = Material {};
+            black.alphaMode = *wallMode;
+            black.doubleSided = true;
+            black.roughnessFactor = 1.f;
+            black.baseColourTexture.textureIndex =
+                addTexture(model, {0, 0, 0, 255, 0, 0, 0, 0});
+            auto wall = addMaterial(model, black);
+            addQuad(
+                model, wall, {-20.f, 0.f, -3.f}, {40.f, 0.f, 0.f}, {0.f, 20.f, 0.f});
+        }
+
+        auto rendered = renderFrames(model, {}, options, camera);
+        check(rendered.traced);
+        return rendered.image.isValid()
+                   ? brightnessAt(rendered.image, camera, {-1.4f, 0.f, 1.f})
+                   : 0.f;
+    };
+
+    auto open = floorBefore(std::nullopt);
+    auto behindCutOut = floorBefore(AlphaMode::Mask);
+    auto behindWall = floorBefore(AlphaMode::Opaque);
+    auto measured = eacp::Strings::format(
+        "open {:.3f}, cut-out {:.3f}, wall {:.3f}", open, behindCutOut, behindWall);
+
+    check(open > 0.1f, "the floor mirrors the sky: " + measured);
+    check(behindWall < open * 0.2f, "a solid wall hides it: " + measured);
+    check(behindCutOut > open * 0.5f, "a cut-out lets it by: " + measured);
+    check(behindCutOut < open * 0.85f, "in part: " + measured);
 };
 
 auto tLightShafts = test("TracedRender/lightShaftsBrightenTheAir") = []
@@ -524,4 +645,125 @@ auto tShadowBehindGlass =
     check(withoutGlass < 0.8f, "the cube shadows the ground: " + measured);
     check(std::abs(throughGlass - withoutGlass) < 0.1f,
           "the glass keeps the shadow: " + measured);
+};
+
+auto tGlobalIllumination =
+    test("TracedRender/aRedWallBouncesOntoTheShadowedFloor") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    auto options = roomOptions();
+    auto bouncing = options;
+    bouncing.rtGlobalIllumination = true;
+    bouncing.rayTracingTier.globalIllumination = true;
+
+    auto camera = insideTheRoom();
+    auto renderRoom = [&](const RenderOptions& roomLighting)
+    {
+        return renderFrames(roomWithARedWall(),
+                            roomLamp(),
+                            roomLighting,
+                            camera,
+                            roomImageSize,
+                            roomSettleFrames);
+    };
+
+    auto off = renderRoom(options);
+    auto on = renderRoom(bouncing);
+    check(on.traced && off.traced);
+
+    if (!on.image.isValid() || !off.image.isValid())
+        return;
+
+    auto shadowed = Vec3 {-1.f, 0.f, -0.4f};
+    auto viewProjection = camera.viewProjection(1.f);
+    auto before = pixelAt(off.image, viewProjection, shadowed);
+    auto after = pixelAt(on.image, viewProjection, shadowed);
+    auto measured = eacp::Strings::format(
+        "({:.3f} {:.3f}) -> ({:.3f} {:.3f})", before.r, before.g, after.r, after.g);
+
+    check(brightness(after) > brightness(before) + 0.05f,
+          "the shadowed floor brightens: " + measured);
+    check(after.r - after.g > before.r - before.g + 0.05f,
+          "and reddens: " + measured);
+
+    auto balanced = bouncing;
+    balanced.rayTracingTier =
+        Blocks::makeRayTracingTier(Blocks::RayTracingProfile::Balanced);
+    auto coarser = renderRoom(balanced);
+    check(coarser.traced);
+    auto balancedFloor = pixelAt(coarser.image, viewProjection, shadowed);
+    check(std::abs(brightness(balancedFloor) - brightness(after)) < 0.04f,
+          "a coarser grid gathers the same light");
+
+    auto withoutTier = bouncing;
+    withoutTier.rayTracingTier.globalIllumination = false;
+    auto untraced = renderRoom(withoutTier);
+    check(changedFraction(off.image, untraced.image, 0.f) == 0.f,
+          "a tier without global illumination keeps the environment's light");
+
+    GoldenImages::saveRender(off.image, "TracedGlobalIlluminationOff");
+    checkGolden(on.image, "TracedGlobalIllumination");
+};
+
+auto tTraceMaterialAverages =
+    test("TracedRender/traceMaterialsTakeTheirTexturesAverages") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto model = roomWithARedWall();
+    auto redThenBlack = addTexture(model, {255, 0, 0, 255, 0, 0, 0, 255});
+    auto glossyMetalThenNot = addTexture(model, {0, 0, 255, 255, 0, 255, 0, 255});
+    auto greenThenHidden = addTexture(model, {0, 255, 0, 255, 255, 0, 0, 0});
+
+    auto& textured = model.materials[0];
+    textured.baseColourFactor = {0.5f, 1.f, 1.f, 1.f};
+    textured.baseColourTexture.textureIndex = redThenBlack;
+    textured.metallicFactor = 1.f;
+    textured.roughnessFactor = 1.f;
+    textured.metallicRoughnessTexture.textureIndex = glossyMetalThenNot;
+    textured.emissiveFactor = {2.f, 2.f, 2.f};
+    textured.emissiveTexture.textureIndex = redThenBlack;
+
+    auto& masked = model.materials[1];
+    masked.baseColourFactor = {1.f, 1.f, 1.f, 1.f};
+    masked.alphaMode = AlphaMode::Mask;
+    masked.baseColourTexture.textureIndex = greenThenHidden;
+
+    auto uploaded = GpuModel::upload(model);
+    const auto& geometry = uploaded.traceGeometry;
+    check(geometry.materials.size() == model.meshes.size());
+
+    auto materialOfMesh = [&](int mesh)
+    {
+        for (int i = 0; i < geometry.placements.size(); ++i)
+        {
+            auto drawInstance = geometry.placements[i].drawInstance;
+
+            if (uploaded.instances[drawInstance].meshIndex == mesh)
+                return geometry.materials[i];
+        }
+
+        return Blocks::TraceMaterial {};
+    };
+
+    auto floor = materialOfMesh(0);
+    auto cutOut = materialOfMesh(2);
+
+    auto near = [](const Vec3& a, const Vec3& b)
+    {
+        return std::abs(a.x - b.x) < 1e-3f && std::abs(a.y - b.y) < 1e-3f
+               && std::abs(a.z - b.z) < 1e-3f;
+    };
+
+    check(near(floor.baseColour, {0.25f, 0.f, 0.f}));
+    check(near(floor.emissive, {1.f, 0.f, 0.f}));
+    check(std::abs(floor.metallic - 0.5f) < 1e-3f);
+    check(std::abs(floor.roughness - 0.5f) < 1e-3f);
+    check(near(cutOut.baseColour, {0.f, 1.f, 0.f}),
+          "a cut-out's hidden texels do not count");
+    check(std::abs(cutOut.coverage - 0.5f) < 1e-3f, "but leave gaps");
+    check(floor.coverage == 1.f, "an opaque surface has none");
 };

@@ -19,12 +19,33 @@ namespace
 constexpr auto recordWidth = 4;
 constexpr auto shadowPassLabel = "shadow map";
 
+// The cascades ShadowSettings::farCascadeInterval draws by turns, and how much
+// wider than their slices they are fitted for it.
+constexpr auto firstFarCascade = 2;
+constexpr auto farCascadePadding = 0.05f;
+
+int farCascadeInterval(const ShadowSettings& settings)
+{
+    return settings.reuseMaps ? std::max(settings.farCascadeInterval, 1) : 1;
+}
+
+ShadowViewVolume localVolume(const Mat4& viewProjection,
+                             int mapGeneration,
+                             const GpuModel& model,
+                             const ShadowSettings& settings)
+{
+    return {.viewProjection = viewProjection,
+            .cullCasters = settings.cullCasters,
+            .mapGeneration = mapGeneration,
+            .modelUpload = model.uploadId};
+}
+
 bool castsShadow(const ShadowCaster& caster)
 {
     const auto& primitive = *caster.primitive;
     auto triangles = primitive.topology == GPU::PrimitiveTopology::Triangles
                      || primitive.topology == GPU::PrimitiveTopology::TriangleStrip;
-    return triangles && caster.material->alphaMode != AlphaMode::Blend
+    return triangles && !caster.material->letsLightThrough()
            && primitive.vertexBuffer.has_value() && primitive.vertexBuffer->isValid()
            && primitive.vertexCount > 0;
 }
@@ -200,16 +221,76 @@ void ShadowRenderer::ensureStandIns(GPU::Frame* frame)
     standInsCleared = true;
 }
 
+void ShadowRenderer::forgetMaps()
+{
+    for (auto& view: cascadeViews)
+        view.forget();
+
+    for (auto& view: spotViews)
+        view.forget();
+
+    for (auto& view: pointViews)
+        view.forget();
+}
+
+template <typename BeginPass>
+void ShadowRenderer::drawMap(ShadowView& view,
+                             const ShadowViewVolume& volume,
+                             const BeginPass& beginPass,
+                             const GpuModel& model,
+                             Span<const ShadowCaster> casters,
+                             const ShadowSettings& settings)
+{
+    if (!view.update(volume, casters) && settings.reuseMaps)
+    {
+        ++frameDrawn.counts.mapsReused;
+        return;
+    }
+
+    ++frameDrawn.counts.mapsDrawn;
+    auto pass = beginPass();
+    drawCasters(pass, view, volume.viewProjection, model, casters, settings);
+}
+
 void ShadowRenderer::drawCasters(GPU::RenderPass& pass,
+                                 const ShadowView& view,
                                  const Mat4& viewProjection,
                                  const GpuModel& model,
                                  Span<const ShadowCaster> shadowCasters,
                                  const ShadowSettings& settings)
 {
-    ++frameDrawn.mapPasses;
+    packedTransforms.clear();
 
-    for (const auto& caster: shadowCasters)
+    for (const auto& drawn: view.getCasters())
+        for (const auto& transform: drawn.transforms)
+            packedTransforms.add(transform);
+
+    auto transforms = GPU::BufferRange {};
+
+    if (!packedTransforms.empty())
     {
+        if (!culledTransforms)
+            culledTransforms =
+                makeOwned<GPU::StreamingBuffers>(GPU::BufferUsage::Vertex);
+
+        transforms = culledTransforms->write(
+            packedTransforms.data(),
+            static_cast<std::int64_t>(packedTransforms.size())
+                * sizeof(Blocks::InstanceTransform));
+    }
+
+    for (int index = 0; index < static_cast<int>(shadowCasters.size()); ++index)
+    {
+        const auto& caster = shadowCasters[index];
+        const auto& drawn = view.getCasters()[index];
+        frameDrawn.counts.culledInstances += drawn.culled;
+
+        if (drawn.count == 0)
+        {
+            ++frameDrawn.counts.culledDraws;
+            continue;
+        }
+
         const auto& primitive = *caster.primitive;
         const auto& material = *caster.material;
         auto masked = material.alphaMode == AlphaMode::Mask;
@@ -287,9 +368,49 @@ void ShadowRenderer::drawCasters(GPU::RenderPass& pass,
 
         setInstanceTransforms(shader, model, caster.instances);
         pass.bind(shader, *primitive.vertexBuffer);
-        ++frameDrawn.casterDraws;
-        drawPrimitive(pass, shader, primitive, caster.instances);
+        ++frameDrawn.counts.draws;
+        frameDrawn.counts.instances += drawn.count;
+
+        if (drawn.transforms.empty())
+        {
+            drawPrimitive(pass, shader, primitive, caster.instances);
+            continue;
+        }
+
+        transforms.bytes = static_cast<std::int64_t>(drawn.transforms.size())
+                           * sizeof(Blocks::InstanceTransform);
+        drawPrimitive(pass, shader, primitive, transforms, drawn.count);
+        transforms.offset += transforms.bytes;
     }
+}
+
+ShadowViewVolume ShadowRenderer::cascadeVolume(const ShadowCascade& cascade,
+                                               const GpuModel& model,
+                                               const ShadowSettings& settings) const
+{
+    return {.viewProjection = cascade.viewProjection,
+            .smallestRadius = 0.5f * std::max(settings.minCasterTexels, 0.f)
+                              * cascade.texelWorldSize,
+            .cullCasters = settings.cullCasters,
+            .mapGeneration = cascadeMaps.getGeneration(),
+            .modelUpload = model.uploadId};
+}
+
+bool ShadowRenderer::holdsCascade(int index,
+                                  const ShadowCascade& fitted,
+                                  const PunctualLight& sun,
+                                  const GpuModel& model,
+                                  const ShadowSettings& settings) const
+{
+    auto interval = static_cast<std::uint64_t>(farCascadeInterval(settings));
+
+    if (index < firstFarCascade || index >= heldCascades.size()
+        || (framesDrawn + static_cast<std::uint64_t>(index)) % interval == 0)
+        return false;
+
+    const auto& held = heldCascades[index];
+    return heldSunDirection == sun.direction && cascadeCovers(held, fitted.slice)
+           && cascadeViews[index].isFor(cascadeVolume(held, model, settings));
 }
 
 void ShadowRenderer::drawCascades(GPU::Frame& frame,
@@ -305,11 +426,30 @@ void ShadowRenderer::drawCascades(GPU::Frame& frame,
     fitting.mapSize = settings.directionalMapSize;
     fitting.maxDistance = settings.maxDistance;
     fitting.splitBlend = settings.splitBlend;
+    fitting.firstPaddedCascade = firstFarCascade;
+    fitting.padding = farCascadeInterval(settings) > 1 ? farCascadePadding : 0.f;
 
     auto cascades = fitDirectionalCascades(
         camera, aspectRatio, sun.direction, paddedBounds(model.bounds), fitting);
 
     cascadeMaps.setSettings(cascadeMapSettings(settings, cascades.size()));
+
+    auto held = Array<bool, maxShadowCascades> {};
+
+    for (int i = 0; i < cascades.size(); ++i)
+    {
+        held[i] = holdsCascade(i, cascades[i], sun, model, settings);
+
+        if (held[i])
+        {
+            auto farDistance = cascades[i].farDistance;
+            cascades[i] = heldCascades[i];
+            cascades[i].farDistance = farDistance;
+        }
+    }
+
+    heldCascades = cascades;
+    heldSunDirection = sun.direction;
     cascadeMaps.setCascades(cascadeFitsOf(cascades, camera), camera);
 
     if (!cascadeMaps.getTarget().isValid())
@@ -320,8 +460,19 @@ void ShadowRenderer::drawCascades(GPU::Frame& frame,
 
     for (int i = 0; i < cascades.size(); ++i)
     {
-        auto pass = cascadeMaps.beginCasterPass(frame, i, shadowPassLabel);
-        drawCasters(pass, cascades[i].viewProjection, model, casters, settings);
+        if (held[i])
+        {
+            ++frameDrawn.counts.mapsReused;
+            continue;
+        }
+
+        drawMap(
+            cascadeViews[i],
+            cascadeVolume(cascades[i], model, settings),
+            [&] { return cascadeMaps.beginCasterPass(frame, i, shadowPassLabel); },
+            model,
+            casters,
+            settings);
     }
 
     frameDrawn.cascades = cascades;
@@ -353,8 +504,13 @@ void ShadowRenderer::drawSpots(GPU::Frame& frame,
         spotMaps.fitSpot(layer, *spot, localShadowRange(*spot, bounds));
 
         const auto& viewProjection = spotMaps.getSpot(layer).viewProjection;
-        auto pass = spotMaps.beginCasterPass(frame, layer, shadowPassLabel);
-        drawCasters(pass, viewProjection, model, casters, settings);
+        drawMap(
+            spotViews[layer],
+            localVolume(viewProjection, spotMaps.getGeneration(), model, settings),
+            [&] { return spotMaps.beginCasterPass(frame, layer, shadowPassLabel); },
+            model,
+            casters,
+            settings);
         frameDrawn.spotViewProjections.add(viewProjection);
     }
 }
@@ -379,11 +535,16 @@ void ShadowRenderer::drawPoint(GPU::Frame& frame,
     pointMap.fitAround(point.position, range);
 
     for (int face = 0; face < cubeFaceCount; ++face)
-    {
-        auto pass = pointMap.beginCasterPass(frame, face, shadowPassLabel);
-        drawCasters(
-            pass, pointMap.getFaceViewProjection(face), model, casters, settings);
-    }
+        drawMap(
+            pointViews[face],
+            localVolume(pointMap.getFaceViewProjection(face),
+                        pointMap.getGeneration(),
+                        model,
+                        settings),
+            [&] { return pointMap.beginCasterPass(frame, face, shadowPassLabel); },
+            model,
+            casters,
+            settings);
 
     frameDrawn.pointRange = range;
 }
@@ -398,6 +559,10 @@ void ShadowRenderer::render(GPU::Frame& frame,
     frameDrawn = {};
     records.reset();
     ensureStandIns(&frame);
+    ++framesDrawn;
+
+    if (!frame.isValid())
+        forgetMaps();
 
     if (!settings.enabled || !model.isValid())
         return;

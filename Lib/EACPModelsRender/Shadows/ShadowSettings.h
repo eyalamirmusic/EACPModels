@@ -30,6 +30,28 @@ struct ShadowSettings
     float normalOffset = 1.5f;
     float filterStep = 1.f;
 
+    // Leaves out of each map the casters outside its volume: a cascade's box
+    // up to the light's side of the scene, a spot light's pyramid and each
+    // face of a point light's to its range. Skinned and morphed casters are
+    // always drawn.
+    bool cullCasters = true;
+
+    // With cullCasters, the cascades also leave out casters whose bounding
+    // sphere is narrower than this many of the cascade's texels; 0 keeps all.
+    float minCasterTexels = 1.f;
+
+    // Keeps a map from the frame before when its light, every caster in its
+    // volume and these settings are as they were. A skinned or morphed caster
+    // has its maps drawn every frame.
+    bool reuseMaps = true;
+
+    // Draws the third and fourth cascades only every so many frames, by
+    // turns, while the camera stays inside what they covered (they are fitted
+    // 5% wider to leave it room, so their texels are that much larger).
+    // Moving casters' shadows in them then lag by up to that many frames less
+    // one. 1 draws them whenever they change; needs reuseMaps.
+    int farCascadeInterval = 1;
+
     bool operator==(const ShadowSettings&) const = default;
 };
 } // namespace EACPModels::Render

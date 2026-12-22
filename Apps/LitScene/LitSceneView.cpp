@@ -47,6 +47,15 @@ LitSceneView::LitSceneView(const std::optional<FilePath>& file)
     options.environmentIntensity = roomEnvironmentIntensity;
     options.exposure = roomExposure;
     renderer.setEnvironment(EnvironmentLighting::neutral());
+    settings.onResolutionChange = [this] { updateContinuous(); };
+    settings.addToggle(
+        "Shadows",
+        [this] { return options.shadows.enabled; },
+        [this](bool on)
+        {
+            options.shadows.enabled = on;
+            updateTitle();
+        });
 
     auto chosen = file ? file : defaultSceneFile();
 
@@ -65,7 +74,7 @@ void LitSceneView::loadScene(Model newModel, const std::string& name)
         player->play(0);
 
     camera.reset(model, gpuModel.bounds);
-    setContinuous(hasFlyThrough());
+    updateContinuous();
 
     Console::print(Strings::format("LitScene: {} with {} light(s){}",
                                    sceneName,
@@ -115,6 +124,11 @@ void LitSceneView::openFilePicker()
 bool LitSceneView::hasFlyThrough() const
 {
     return camera.hasSceneCamera() && !model.animations.empty();
+}
+
+void LitSceneView::updateContinuous()
+{
+    setContinuous(hasFlyThrough() || resolution.upscales());
 }
 
 Vector<Mat4> LitSceneView::posedWorlds() const
@@ -194,6 +208,7 @@ void LitSceneView::update(Threads::FrameTime time)
 
 void LitSceneView::render(GPU::Frame& frame)
 {
+    resolution.apply(options, frame.pixelSize());
     renderer.render(frame, gpuModel, currentCamera(), options);
 }
 
@@ -258,11 +273,14 @@ void LitSceneView::keyDown(const Graphics::KeyEvent& event)
         camera.stopFollowing();
         camera.orbit.frame(gpuModel.bounds);
     }
+    else if (event.keyCode == U)
+        resolution.cycle();
     else if (event.keyCode == O)
         openFilePicker();
     else
         return passKeyOn();
 
+    settings.refresh();
     updateTitle();
     repaint();
 }

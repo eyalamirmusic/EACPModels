@@ -13,14 +13,24 @@ target_sources(eacp-models-blocks PRIVATE
         Exposure/AutoExposure.cpp
         Exposure/ExposurePrograms.cpp
         Exposure/ExposureSettings.cpp
+        GBuffer/DepthPriming.cpp
+        GBuffer/DepthPrimingProgram.cpp
         GBuffer/GBufferTargets.cpp
         Grading/ColourGrading.cpp
         Instances/InstanceLists.cpp
         Instances/InstanceStreams.cpp
+        Lens/Lens.cpp
+        Lens/LensStreakProgram.cpp
         Mesh/GpuMesh.cpp
         Mesh/MeshVertices.cpp
+        Particles/ParticleField.cpp
+        Particles/ParticlePrograms.cpp
+        Particles/Particles.cpp
+        Present/ScaledTarget.cpp
+        Present/UpscaleProgram.cpp
         Quality/DeviceLimits.cpp
         Quality/QualityGovernor.cpp
+        Quality/ResolutionSetting.cpp
         Shading/Haze.cpp
         Shading/Parallax.cpp
         Shading/RainOnGlass.cpp
@@ -43,6 +53,7 @@ target_sources(eacp-models-blocks PRIVATE
         Textures/ImageTextures.cpp
         Textures/TextureArrays.cpp
         Trace/CameraRays.cpp
+        Trace/GlobalIllumination.cpp
         Trace/HitShading.cpp
         Trace/RayQueryTraceKernels.cpp
         Trace/RayTracingTier.cpp
@@ -59,7 +70,8 @@ target_sources(eacp-models-blocks PRIVATE
         Volumetrics/LightShaftPrograms.cpp
         Focus/DepthOfField.cpp
         Focus/DepthOfFieldPrograms.cpp
-        Focus/FocusMaths.cpp)
+        Focus/FocusMaths.cpp
+        Water/Water.cpp)
 
 target_include_directories(eacp-models-blocks PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 
@@ -82,6 +94,10 @@ eacp_add_precompiled_shaders(eacp-models-blocks
             Blur/MotionBlurMaths.cpp
             Blur/MotionBlurPrograms.cpp
             Exposure/ExposurePrograms.cpp
+            GBuffer/DepthPrimingProgram.cpp
+            Lens/LensStreakProgram.cpp
+            Particles/ParticlePrograms.cpp
+            Present/UpscaleProgram.cpp
             Shading/Parallax.cpp
             Shading/RainOnGlass.cpp
             Shading/Shading.cpp
@@ -92,6 +108,7 @@ eacp_add_precompiled_shaders(eacp-models-blocks
             Temporal/TemporalResolveProgram.cpp
             Temporal/TemporalSharpenProgram.cpp
             Trace/CameraRays.cpp
+            Trace/GlobalIllumination.cpp
             Trace/HitShading.cpp
             Trace/RayQueryTraceKernels.cpp
             Trace/SurfaceRays.cpp
@@ -104,6 +121,7 @@ eacp_add_precompiled_shaders(eacp-models-blocks
             Volumetrics/LightShaftPrograms.cpp
             Focus/DepthOfFieldPrograms.cpp
             Focus/FocusMaths.cpp
+            Water/Water.cpp
         LINK eacp-models)
 
 if (TARGET eacp-models-blocks-shaders)

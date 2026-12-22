@@ -141,15 +141,12 @@ GPU::Float sampleCascadedShadow(ComposedProgram& program,
     return lit.get();
 }
 
-GPU::Float sampleShadow(ComposedProgram& program,
-                        const CascadedShadowReceiverUniforms& shadow,
-                        const GPU::Int& filter,
-                        const GPU::Float3& world,
-                        const GPU::Float3& normal)
+namespace
 {
-    using namespace eacp::GPU;
-
-    auto clipInCascade = [&](const Float& cascade, const Float3& point)
+CascadedShadowLookup lookupOf(const CascadedShadowReceiverUniforms& shadow,
+                              const Float3& world)
+{
+    auto clipInCascade = [&shadow](const Float& cascade, const Float3& point)
     {
         auto homogeneous = float4(point, 1.f);
         return pickForCascade(cascade,
@@ -159,7 +156,7 @@ GPU::Float sampleShadow(ComposedProgram& program,
                               shadow.viewProjections[3] * homogeneous);
     };
 
-    auto lookup = CascadedShadowLookup {
+    return CascadedShadowLookup {
         .maps = shadow.maps,
         .clipInCascade = clipInCascade,
         .viewDepth = viewDepthOf(shadow, world),
@@ -170,7 +167,27 @@ GPU::Float sampleShadow(ComposedProgram& program,
         .filterRadius = shadow.parameters.y(),
         .normalOffsetTexels = shadow.parameters.z(),
     };
+}
+} // namespace
 
-    return sampleCascadedShadow(program, lookup, filter, world, normal);
+GPU::Float sampleShadow(ComposedProgram& program,
+                        const CascadedShadowReceiverUniforms& shadow,
+                        const GPU::Int& filter,
+                        const GPU::Float3& world,
+                        const GPU::Float3& normal)
+{
+    return sampleCascadedShadow(
+        program, lookupOf(shadow, world), filter, world, normal);
+}
+
+GPU::Float sampleShadowInAir(ComposedProgram& program,
+                             const CascadedShadowReceiverUniforms& shadow,
+                             const GPU::Float3& world)
+{
+    auto lookup = lookupOf(shadow, world);
+    lookup.normalOffsetTexels = shadow.parameters.z() * 0.f;
+    lookup.fadesIntoNextCascade = false;
+    return sampleCascadedShadow(
+        program, lookup, ShadowFilter::Single, world, world * 0.f);
 }
 } // namespace EACPModels::Blocks

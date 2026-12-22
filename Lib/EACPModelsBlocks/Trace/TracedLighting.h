@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../GBuffer/GBufferTargets.h"
+#include "GlobalIllumination.h"
 #include "HitShading.h"
 #include "RayTracingTier.h"
 #include "SurfaceRays.h"
@@ -11,9 +12,10 @@
 
 #include <optional>
 
-// Ray-traced reflections, shadows and ambient occlusion from a G-buffer,
-// assembled from the trace pieces: surface records from the G-buffer, rays
-// from them, the tracer's hits, shading at reflection hits, a denoiser per
+// Ray-traced reflections, shadows, ambient occlusion and one-bounce global
+// illumination from a G-buffer, assembled from the trace pieces: surface
+// records from the G-buffer, rays from them, the tracer's hits, shading at the
+// hits of reflection and global illumination rays, a denoiser per
 // effect (reprojected through the G-buffer's motion), and the records a
 // renderer's shader reads (TraceResolve.h's three per trace pixel). Each frame,
 // after the G-buffer and before the pass that shades the scene:
@@ -46,11 +48,22 @@ struct TracedLightingSettings
     bool reflections = false;
     bool shadows = false;
     bool occlusion = false;
+    bool globalIllumination = false;
 
     RayTracingTier tier = chooseRayTracingTier();
 
     // How far an occluding surface darkens a point, in world units.
     float occlusionRadius = 1.f;
+
+    // How far away a surface may be and still bounce light onto a point, in
+    // world units: past it a ray sees the environment, so indoors it should
+    // span the room.
+    float globalIlluminationReach = 20.f;
+
+    // The brightest one global illumination ray may be, as a luminance in the
+    // lights' units, so a lone ray that found a lamp leaves no speck; 0 leaves
+    // them alone.
+    float globalIlluminationClamp = 10.f;
 
     // Surfaces at most this rough reflect one mirror ray.
     float mirrorRoughness = 0.05f;
@@ -60,14 +73,20 @@ struct TracedLightingSettings
     float rayBias = 1e-3f;
     float rayBiasPerDepth = 1.5e-3f;
 
-    // Shadows and occlusion, bounded by one, ignore suppressFireflies.
+    // Shadows and occlusion, bounded by one, and global illumination, whose
+    // rays rarely find the light together (globalIlluminationClamp bounds
+    // them), ignore suppressFireflies. Global illumination, the smoothest of
+    // them, is given one pass more than the tier's denoiserIterations.
     TraceDenoiserSettings denoiser;
 
-    bool anyEnabled() const { return reflections || shadows || occlusion; }
+    bool anyEnabled() const
+    {
+        return reflections || shadows || occlusion || globalIllumination;
+    }
 };
 
-// The settings as the tier allows them: occlusion off where the tier traces
-// none.
+// The settings as the tier allows them: occlusion and global illumination off
+// where the tier traces none.
 TracedLightingSettings
     tracedSettingsWithinTier(const TracedLightingSettings& settings);
 
@@ -80,13 +99,22 @@ struct TracedLightingBufferBytes
     std::int64_t hits = 0;
     std::int64_t visibility = 0;
     std::int64_t radiance = 0;
+    std::int64_t lightRays = 0;
 
     std::int64_t surfaces = 0;
     std::int64_t reflectionSignal = 0;
     std::int64_t shadowSignal = 0;
     std::int64_t occlusionSignal = 0;
+    std::int64_t bouncedSignal = 0;
     std::int64_t traced = 0;
     std::int64_t denoisers = 0;
+
+    // Where the tier's softLightingScale gives occlusion and global
+    // illumination a coarser grid: its surfaces and the signals denoised on
+    // it, which occlusionSignal and bouncedSignal are then upsampled from.
+    std::int64_t softSurfaces = 0;
+    std::int64_t softOcclusionSignal = 0;
+    std::int64_t softBouncedSignal = 0;
 
     std::int64_t scratch() const;
     std::int64_t layer() const;
@@ -98,13 +126,14 @@ TracedLightingBufferBytes
 
 // Everything TracedLighting allocates per trace grid for these settings: the
 // shared scratch, the opaque layer and, with reflections on, the overlay
-// layer renderOverlay adds (counted whether or not a scene has see-through
-// surfaces). The scene's geometry and materials are not included.
+// layer renderOverlay adds at the tier's overlayScale (counted whether or not
+// a scene has see-through surfaces). The scene's geometry and materials are not included.
 std::int64_t tracedLightingBytes(const TraceGridSize& grid,
                                  const TracedLightingSettings& settings);
 
-// The grid both layers trace a width x height G-buffer at: the tier's scale,
-// fitted to one binding's limit and, for a budgeted tier, shrunk until
+// The grid a width x height G-buffer's lighting is composed at, of which the
+// overlay and the soft effects take overlayGrid and softLightingGrid: the
+// tier's scale, fitted to one binding's limit and, for a budgeted tier, shrunk until
 // tracedLightingBytes fits its budget. Empty (no tracing) where a budgeted
 // grid would fall under minimumBudgetedTracePixels.
 TraceGridSize tracedLightingGrid(int width,
@@ -146,10 +175,10 @@ public:
                 const TraceCamera& camera,
                 const TracedLightingSettings& settings);
 
-    // Reflections alone (settings' shadows and occlusion ignored) over the
-    // front surfaces lying nearer than the opaque ones behindMotion holds;
-    // inactive elsewhere. False, leaving no overlay result, as render, or
-    // when settings.reflections is off.
+    // Reflections alone (settings' other effects ignored) over the front
+    // surfaces lying nearer than the opaque ones behindMotion holds, on the
+    // tier's overlayGrid; inactive elsewhere. False, leaving no overlay
+    // result, as render, or when settings.reflections is off.
     bool renderOverlay(GPU::Frame& frame,
                        const GPU::Texture& frontSurface,
                        const GPU::Texture& frontMotion,
@@ -178,10 +207,12 @@ public:
 
     // The denoised signals of the last render, null for an effect that was
     // off: the mean reflected radiance, the three lights' visibility, the
-    // occlusion.
+    // occlusion, the bounced irradiance over pi (the last two on the tier's
+    // softLightingGrid).
     const TraceDenoiser& reflectionDenoiser() const;
     const TraceDenoiser& shadowDenoiser() const;
     const TraceDenoiser& occlusionDenoiser() const;
+    const TraceDenoiser& globalIlluminationDenoiser() const;
 
     // Forgets the denoisers' histories and restarts the rays' noise sequence,
     // for a cut, so the frames after one repeat as the jitter's do.
@@ -205,12 +236,29 @@ private:
         std::optional<GPU::Buffer> reflectionSignal;
         std::optional<GPU::Buffer> shadowSignal;
         std::optional<GPU::Buffer> occlusionSignal;
+        std::optional<GPU::Buffer> bouncedSignal;
         std::optional<GPU::Buffer> traced;
+        TraceGridSize softGrid;
+        std::optional<GPU::Buffer> softSurfaces;
+        std::optional<GPU::Buffer> softOcclusionSignal;
+        std::optional<GPU::Buffer> softBouncedSignal;
         TraceDenoiser reflectionFilter;
         TraceDenoiser shadowFilter;
         TraceDenoiser occlusionFilter;
+        TraceDenoiser bouncedFilter;
         bool hasResult = false;
         int frameCount = 0;
+
+        bool upsamplesSoftLighting() const { return softGrid != grid; }
+    };
+
+    // What an effect is traced over: a grid, its surfaces, and the signal its
+    // samples resolve to.
+    struct TraceTarget
+    {
+        TraceGridSize grid;
+        const GPU::Buffer& surfaces;
+        GPU::Buffer& signal;
     };
 
     bool canTrace(const TracedLightingSettings& settings) const;
@@ -222,6 +270,26 @@ private:
                     const GPU::Texture& motionImage,
                     const TraceCamera& camera,
                     const TracedLightingSettings& settings);
+    void traceGlobalIllumination(GPU::ComputePass& pass,
+                                 Layer& layer,
+                                 const TraceTarget& target,
+                                 const GPU::Texture& motionImage,
+                                 const TracedLightingSettings& settings);
+
+    // A soft effect's denoised signal at the layer's grid.
+    const GPU::Buffer& upsampledSoftSignal(GPU::ComputePass& pass,
+                                           Layer& layer,
+                                           const TraceDenoiser& filter,
+                                           GPU::Buffer& signal,
+                                           const Vec4& nothingNear);
+
+    struct BoundEnvironment
+    {
+        const GPU::Texture& cube;
+        Vec4 tintAndMaxLevel;
+    };
+
+    BoundEnvironment boundEnvironment() const;
     void sizedBuffer(std::optional<GPU::Buffer>& buffer, std::int64_t bytes);
     void reportBudgetedGrid(const TraceGridSize& size,
                             const TracedLightingSettings& settings);
@@ -240,6 +308,7 @@ private:
     std::optional<GPU::Buffer> hits;
     std::optional<GPU::Buffer> visibility;
     std::optional<GPU::Buffer> radiance;
+    std::optional<GPU::Buffer> lightRays;
     std::optional<GPU::Texture> fallbackCube;
 
     Layer opaque;

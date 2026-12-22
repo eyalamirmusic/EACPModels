@@ -12,8 +12,8 @@ set(apps BlocksScene)
 # These draw through the PBR renderer, which EACP_MODELS_BUILD_RENDER can
 # leave out.
 if (TARGET eacp-models-render)
-    list(APPEND apps AnimatedCharacter ClockworkWorkshop LitScene MaterialShowcase
-            RallyCockpit Vault Viewer)
+    list(APPEND apps AnimatedCharacter ClockworkWorkshop Conservatory LitScene
+            MaterialShowcase RallyCockpit Vault Viewer)
 endif ()
 
 set(EACP_MODELS_TOUCH_HINT "On a touch screen, drag two fingers up or down to move forward and back, and pinch to zoom.")

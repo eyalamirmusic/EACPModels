@@ -56,6 +56,19 @@ struct CascadeSettings
     int mapSize = 2048;
     float maxDistance = 0.f;
     float splitBlend = 0.75f;
+
+    // How much wider than its slice's sphere each cascade from
+    // firstPaddedCascade on is fitted, as a share of the sphere's radius: room
+    // for the view to move before the cascade has to be fitted again
+    // (cascadeCovers).
+    float padding = 0.f;
+    int firstPaddedCascade = 2;
+};
+
+struct CascadeSliceSphere
+{
+    Vec3 centre;
+    float radius = 0.f;
 };
 
 struct ShadowCascade
@@ -65,12 +78,8 @@ struct ShadowCascade
     float farDistance = 0.f;
     // The width of one shadow-map texel in world units.
     float texelWorldSize = 0.f;
-};
-
-struct CascadeSliceSphere
-{
-    Vec3 centre;
-    float radius = 0.f;
+    // The sphere around the slice, without the settings' padding.
+    CascadeSliceSphere slice;
 };
 
 // The smallest sphere around the slice [nearDistance, farDistance] of the
@@ -81,6 +90,10 @@ CascadeSliceSphere cascadeSliceSphere(const SceneCamera& camera,
                                       float aspectRatio,
                                       float nearDistance,
                                       float farDistance);
+
+// Whether a cascade fitted earlier still holds all of a slice's sphere, so
+// its map can shade that slice without being drawn again.
+bool cascadeCovers(const ShadowCascade& cascade, const CascadeSliceSphere& slice);
 
 // The light's view for a directional light travelling along `direction`,
 // rooted at the world origin so the cascades can snap to its texel grid.

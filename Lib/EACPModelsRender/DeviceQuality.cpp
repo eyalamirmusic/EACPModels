@@ -80,18 +80,21 @@ float renderScaleFor(DeviceQuality quality, int outputWidth, int outputHeight)
 
 void enableRayTracedLighting(RenderOptions& options,
                              DeviceQuality quality,
-                             float aoRadius)
+                             float aoRadius,
+                             bool globalIllumination)
 {
     options.rayTracingTier =
         Blocks::makeRayTracingTier(rayTracingProfileFor(quality));
     options.rtAoRadius = aoRadius;
-    setRayTracedLighting(options, true);
+    setRayTracedLighting(options, true, globalIllumination);
 }
 
-void setRayTracedLighting(RenderOptions& options, bool on)
+void setRayTracedLighting(RenderOptions& options, bool on, bool globalIllumination)
 {
     options.rtReflections = on;
     options.rtShadows = on;
     options.rtAo = on && options.rayTracingTier.occlusion;
+    options.rtGlobalIllumination =
+        on && globalIllumination && options.rayTracingTier.globalIllumination;
 }
 } // namespace EACPModels::Render

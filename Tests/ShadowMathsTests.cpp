@@ -202,6 +202,38 @@ auto tRotation = test("Shadows/cascadeSizeIgnoresWhereTheCameraLooks") = []
         check(near(first[i].texelWorldSize, turned[i].texelWorldSize, 1e-6f));
 };
 
+auto tPaddedCascades = test("Shadows/paddedCascadesCoverTheViewAsItMoves") = []
+{
+    auto sun = Vec3 {-0.3f, -0.8f, -0.4f};
+    auto settings = CascadeSettings {};
+    settings.padding = 0.05f;
+    auto fitAt = [&](const Vec3& eye)
+    {
+        return fitDirectionalCascades(lookingAt(eye, eye + Vec3 {0.f, 0.f, -3.f}),
+                                      1.5f,
+                                      sun,
+                                      roomBounds(),
+                                      settings);
+    };
+
+    auto first = fitAt({0.f, 1.5f, 2.f});
+    auto nudged = fitAt({0.01f, 1.5f, 2.01f});
+    auto moved = fitAt({3.f, 1.5f, -1.f});
+
+    for (int i = settings.firstPaddedCascade; i < first.size(); ++i)
+    {
+        check(cascadeCovers(first[i], first[i].slice));
+        check(cascadeCovers(first[i], nudged[i].slice), "a small step");
+        check(!cascadeCovers(first[i], moved[i].slice), "across the room");
+    }
+
+    settings.padding = 0.f;
+    auto tight = fitAt({0.f, 1.5f, 2.f});
+    check(near(tight[0].texelWorldSize, first[0].texelWorldSize, 1e-7f),
+          "the near cascades keep their texels");
+    check(near(tight[3].texelWorldSize * 1.05f, first[3].texelWorldSize, 1e-6f));
+};
+
 auto tPointFaces = test("Shadows/pointShadowFacesDrawWhatTheCubeSamples") = []
 {
     auto light = Vec3 {1.f, 2.f, -0.5f};

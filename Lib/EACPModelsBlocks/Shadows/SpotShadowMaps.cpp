@@ -73,6 +73,12 @@ void SpotShadowMaps::setSpot(int spot, const SpotShadowFit& fit)
         fits[spot] = fit;
 }
 
+Frustum SpotShadowMaps::getCasterFrustum(int spot) const
+{
+    return Frustum::fromViewProjection(fits[spot].viewProjection,
+                                       FrustumPlanes::SidesNearAndFar);
+}
+
 int SpotShadowMaps::targetLayers() const
 {
     return std::max(countOf(settings), 1);

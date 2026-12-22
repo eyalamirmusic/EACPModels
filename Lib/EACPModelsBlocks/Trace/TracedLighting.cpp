@@ -48,11 +48,27 @@ TraceDenoiserSettings visibilityDenoiserFor(const TracedLightingSettings& settin
     return denoiser;
 }
 
+TraceDenoiserSettings bouncedDenoiserFor(const TracedLightingSettings& settings)
+{
+    auto denoiser = denoiserFor(settings);
+    denoiser.suppressFireflies = false;
+    ++denoiser.iterations;
+    return denoiser;
+}
+
+float brightestBouncedRay(const TracedLightingSettings& settings)
+{
+    constexpr auto unlimited = 1e30f;
+    return settings.globalIlluminationClamp > 0.f ? settings.globalIlluminationClamp
+                                                  : unlimited;
+}
+
 TracedLightingSettings overlaySettingsFor(const TracedLightingSettings& settings)
 {
     auto overlaySettings = settings;
     overlaySettings.shadows = false;
     overlaySettings.occlusion = false;
+    overlaySettings.globalIllumination = false;
     return overlaySettings;
 }
 
@@ -87,7 +103,54 @@ struct TracedLighting::Kernels
     VisibilityResolveKernel occlusionResolve;
     TracedLightingComposeKernel compose;
 
-    bool prepare()
+    // Made when a tier first traces soft lighting on a coarser grid.
+    OwningPointer<TraceUpsampleKernel> upsample;
+
+    struct GlobalIllumination
+    {
+        GlobalIlluminationRayKernel rays;
+        GlobalIlluminationShadingKernel shading;
+        GlobalIlluminationResolveKernel resolve;
+    };
+
+    // Made when global illumination is first asked for.
+    OwningPointer<GlobalIllumination> bounced;
+
+    static bool prepareAll(Span<GPU::ComputeProgram* const> kernels)
+    {
+        auto valid = true;
+
+        for (auto* kernel: kernels)
+        {
+            if (!kernel->isValid())
+                kernel->prepare();
+
+            valid = valid && kernel->isValid();
+        }
+
+        return valid;
+    }
+
+    bool prepareGlobalIllumination()
+    {
+        if (!bounced)
+            bounced = makeOwned<GlobalIllumination>();
+
+        auto all = Array<GPU::ComputeProgram*, 3> {
+            &bounced->rays, &bounced->shading, &bounced->resolve};
+        return prepareAll(all);
+    }
+
+    bool prepareUpsample()
+    {
+        if (!upsample)
+            upsample = makeOwned<TraceUpsampleKernel>();
+
+        auto all = Array<GPU::ComputeProgram*, 1> {upsample.get()};
+        return prepareAll(all);
+    }
+
+    bool prepare(const TracedLightingSettings& settings)
     {
         auto all = Array<GPU::ComputeProgram*, 10> {&surface,
                                                     &overlaySurface,
@@ -99,17 +162,8 @@ struct TracedLighting::Kernels
                                                     &shadowResolve,
                                                     &occlusionResolve,
                                                     &compose};
-        auto valid = true;
-
-        for (auto* kernel: all)
-        {
-            if (!kernel->isValid())
-                kernel->prepare();
-
-            valid = valid && kernel->isValid();
-        }
-
-        return valid;
+        return prepareAll(all)
+               && (!settings.globalIllumination || prepareGlobalIllumination());
     }
 };
 
@@ -118,6 +172,7 @@ void TracedLighting::Layer::reset()
     reflectionFilter.reset();
     shadowFilter.reset();
     occlusionFilter.reset();
+    bouncedFilter.reset();
     frameCount = 0;
 }
 
@@ -126,18 +181,21 @@ TracedLightingSettings
 {
     auto allowed = settings;
     allowed.occlusion = settings.occlusion && settings.tier.occlusion;
+    allowed.globalIllumination =
+        settings.globalIllumination && settings.tier.globalIllumination;
     return allowed;
 }
 
 std::int64_t TracedLightingBufferBytes::scratch() const
 {
-    return rays + hits + visibility + radiance;
+    return rays + hits + visibility + radiance + lightRays;
 }
 
 std::int64_t TracedLightingBufferBytes::layer() const
 {
-    return surfaces + reflectionSignal + shadowSignal + occlusionSignal + traced
-           + denoisers;
+    return surfaces + reflectionSignal + shadowSignal + occlusionSignal
+           + bouncedSignal + traced + denoisers + softSurfaces + softOcclusionSignal
+           + softBouncedSignal;
 }
 
 TracedLightingBufferBytes
@@ -152,38 +210,65 @@ TracedLightingBufferBytes
 
     auto buffer = [](bool needed, std::int64_t size)
     { return needed ? std::max(size, traceRecordBytes) : std::int64_t {0}; };
-    auto denoiser = [&](bool on)
-    { return on ? traceDenoiserBytes(grid.width, grid.height) : 0; };
+    auto denoiser = [&](bool on, const TraceGridSize& size)
+    { return on ? traceDenoiserBytes(size.width, size.height) : 0; };
 
     const auto& tier = settings.tier;
-    auto reflectionRays = pixels * atLeastOne(tier.reflectionRaysPerPixel);
+    auto softGrid = softLightingGrid(grid, tier);
+    auto softPixels = static_cast<std::int64_t>(softGrid.pixels());
+    auto reflectionRays =
+        settings.reflections ? pixels * atLeastOne(tier.reflectionRaysPerPixel) : 0;
     auto shadowRays = settings.shadows ? pixels * maxTracedShadowLights
                                              * atLeastOne(tier.shadowRaysPerPixel)
                                        : 0;
     auto occlusionRays =
-        settings.occlusion ? pixels * atLeastOne(tier.occlusionRaysPerPixel) : 0;
-    auto tracedReflections = settings.reflections ? reflectionRays : 0;
-    auto mostRays = std::max({tracedReflections, shadowRays, occlusionRays});
-    auto mostVisibilityRays = std::max(shadowRays, occlusionRays);
+        settings.occlusion ? softPixels * atLeastOne(tier.occlusionRaysPerPixel) : 0;
+    auto bouncedRays =
+        settings.globalIllumination
+            ? softPixels * atLeastOne(tier.globalIlluminationRaysPerPixel)
+            : 0;
+    auto mostShadedRays = std::max(reflectionRays, bouncedRays);
+    auto mostVisibilityRays = std::max({shadowRays, occlusionRays, bouncedRays});
+    auto mostRays = std::max(mostShadedRays, mostVisibilityRays);
+    auto radianceRecords = std::max(
+        reflectionRays, bouncedRays * globalIlluminationRadianceRecordCount);
 
     bytes.rays = buffer(true, mostRays * traceRayBytes);
     bytes.hits = buffer(
-        settings.reflections,
-        traceResultBytes(TraceQuery::ClosestHit, static_cast<int>(reflectionRays)));
+        mostShadedRays > 0,
+        traceResultBytes(TraceQuery::ClosestHit, static_cast<int>(mostShadedRays)));
     bytes.visibility = buffer(
         mostVisibilityRays > 0,
         traceResultBytes(TraceQuery::AnyHit, static_cast<int>(mostVisibilityRays)));
-    bytes.radiance = buffer(settings.reflections, reflectionRays * traceRecordBytes);
+    bytes.radiance = buffer(mostShadedRays > 0, radianceRecords * traceRecordBytes);
+    bytes.lightRays =
+        buffer(settings.globalIllumination, bouncedRays * traceRayBytes);
 
     bytes.surfaces =
         buffer(true, pixels * traceSurfaceRecordCount * traceRecordBytes);
     bytes.reflectionSignal = buffer(settings.reflections, pixels * traceRecordBytes);
     bytes.shadowSignal = buffer(settings.shadows, pixels * traceRecordBytes);
     bytes.occlusionSignal = buffer(settings.occlusion, pixels * traceRecordBytes);
+    bytes.bouncedSignal =
+        buffer(settings.globalIllumination, pixels * traceRecordBytes);
     bytes.traced =
         buffer(true, pixels * tracedLightingRecordCount * traceRecordBytes);
-    bytes.denoisers = denoiser(settings.reflections) + denoiser(settings.shadows)
-                      + denoiser(settings.occlusion);
+    bytes.denoisers = denoiser(settings.reflections, grid)
+                      + denoiser(settings.shadows, grid)
+                      + denoiser(settings.occlusion, softGrid)
+                      + denoiser(settings.globalIllumination, softGrid);
+
+    if (softGrid != grid)
+    {
+        auto anySoft = settings.occlusion || settings.globalIllumination;
+        bytes.softSurfaces =
+            buffer(anySoft, softPixels * traceSurfaceRecordCount * traceRecordBytes);
+        bytes.softOcclusionSignal =
+            buffer(settings.occlusion, softPixels * traceRecordBytes);
+        bytes.softBouncedSignal =
+            buffer(settings.globalIllumination, softPixels * traceRecordBytes);
+    }
+
     return bytes;
 }
 
@@ -192,12 +277,14 @@ std::int64_t tracedLightingBytes(const TraceGridSize& grid,
 {
     auto allowed = tracedSettingsWithinTier(settings);
     auto opaque = tracedLightingBufferBytes(grid, allowed);
-    auto overlay = tracedLightingBufferBytes(grid, overlaySettingsFor(allowed));
+    auto overlay = tracedLightingBufferBytes(overlayGrid(grid, settings.tier),
+                                             overlaySettingsFor(allowed));
 
     auto scratch = std::max(opaque.rays, overlay.rays)
                    + std::max(opaque.hits, overlay.hits)
                    + std::max(opaque.visibility, overlay.visibility)
-                   + std::max(opaque.radiance, overlay.radiance);
+                   + std::max(opaque.radiance, overlay.radiance)
+                   + std::max(opaque.lightRays, overlay.lightRays);
     return scratch + opaque.layer() + overlay.layer();
 }
 
@@ -309,13 +396,17 @@ std::int64_t TracedLighting::gridBufferBytes() const
     {
         return bytesOf(layer.surfaces) + bytesOf(layer.reflectionSignal)
                + bytesOf(layer.shadowSignal) + bytesOf(layer.occlusionSignal)
-               + bytesOf(layer.traced) + layer.reflectionFilter.allocatedBytes()
+               + bytesOf(layer.bouncedSignal) + bytesOf(layer.traced)
+               + bytesOf(layer.softSurfaces) + bytesOf(layer.softOcclusionSignal)
+               + bytesOf(layer.softBouncedSignal)
+               + layer.reflectionFilter.allocatedBytes()
                + layer.shadowFilter.allocatedBytes()
-               + layer.occlusionFilter.allocatedBytes();
+               + layer.occlusionFilter.allocatedBytes()
+               + layer.bouncedFilter.allocatedBytes();
     };
 
     return bytesOf(rays) + bytesOf(hits) + bytesOf(visibility) + bytesOf(radiance)
-           + layerBytes(opaque) + layerBytes(overlay);
+           + bytesOf(lightRays) + layerBytes(opaque) + layerBytes(overlay);
 }
 
 bool TracedLighting::canTrace(const TracedLightingSettings& settings) const
@@ -333,7 +424,7 @@ bool TracedLighting::prepare(Layer& layer,
     if (!kernels)
         kernels = makeOwned<Kernels>();
 
-    if (!kernels->prepare())
+    if (!kernels->prepare(settings))
         return false;
 
     if (!fallbackCube.has_value())
@@ -347,25 +438,35 @@ bool TracedLighting::prepare(Layer& layer,
     sizedBuffer(hits, bytes.hits);
     sizedBuffer(visibility, bytes.visibility);
     sizedBuffer(radiance, bytes.radiance);
+    sizedBuffer(lightRays, bytes.lightRays);
 
     sizedBuffer(layer.surfaces, bytes.surfaces);
     sizedBuffer(layer.reflectionSignal, bytes.reflectionSignal);
     sizedBuffer(layer.shadowSignal, bytes.shadowSignal);
     sizedBuffer(layer.occlusionSignal, bytes.occlusionSignal);
+    sizedBuffer(layer.bouncedSignal, bytes.bouncedSignal);
     sizedBuffer(layer.traced, bytes.traced);
+    sizedBuffer(layer.softSurfaces, bytes.softSurfaces);
+    sizedBuffer(layer.softOcclusionSignal, bytes.softOcclusionSignal);
+    sizedBuffer(layer.softBouncedSignal, bytes.softBouncedSignal);
 
-    auto resized = [&](bool on, TraceDenoiser& filter)
-    { return !on || filter.resize(size.width, size.height); };
+    auto softGrid = softLightingGrid(size, settings.tier);
+    auto resized = [](bool on, TraceDenoiser& filter, const TraceGridSize& to)
+    { return !on || filter.resize(to.width, to.height); };
 
-    auto denoisersReady = resized(settings.reflections, layer.reflectionFilter)
-                          && resized(settings.shadows, layer.shadowFilter)
-                          && resized(settings.occlusion, layer.occlusionFilter);
+    auto denoisersReady =
+        resized(settings.reflections, layer.reflectionFilter, size)
+        && resized(settings.shadows, layer.shadowFilter, size)
+        && resized(settings.occlusion, layer.occlusionFilter, softGrid)
+        && resized(settings.globalIllumination, layer.bouncedFilter, softGrid)
+        && (softGrid == size || kernels->prepareUpsample());
 
     if (!denoisersReady || !lights.has_value() || !materials.has_value()
         || !fallbackCube->isValid())
         return false;
 
     layer.grid = size;
+    layer.softGrid = softGrid;
     return true;
 }
 
@@ -411,6 +512,14 @@ bool TracedLighting::render(GPU::Frame& frame,
     setSurfaceInputs(kernel, camera, surfaceImage, motionImage, *opaque.surfaces);
     pass.dispatch(kernel, opaque.grid.width, opaque.grid.height);
 
+    auto traces = settings.occlusion || settings.globalIllumination;
+
+    if (traces && opaque.upsamplesSoftLighting())
+    {
+        kernel.surfaces = *opaque.softSurfaces;
+        pass.dispatch(kernel, opaque.softGrid.width, opaque.softGrid.height);
+    }
+
     traceLayer(pass, opaque, motionImage, camera, settings);
     return true;
 }
@@ -425,8 +534,9 @@ bool TracedLighting::renderOverlay(GPU::Frame& frame,
     overlay.hasResult = false;
     auto allowed = tracedSettingsWithinTier(settings);
     auto overlaySettings = overlaySettingsFor(allowed);
-    auto grid =
-        tracedLightingGrid(frontSurface.width(), frontSurface.height(), allowed);
+    auto grid = overlayGrid(
+        tracedLightingGrid(frontSurface.width(), frontSurface.height(), allowed),
+        allowed.tier);
 
     if (!canTrace(overlaySettings) || !prepare(overlay, grid, overlaySettings))
         return false;
@@ -474,19 +584,15 @@ void TracedLighting::traceLayer(GPU::ComputePass& pass,
         tracer->trace(
             pass, TraceQuery::ClosestHit, {&*rays, pixels * samples}, *hits);
 
-        const auto* cube = environment.cube != nullptr && environment.cube->isValid()
-                               ? environment.cube
-                               : &*fallbackCube;
-        auto maxLevel = cube == environment.cube ? environment.maxLevel : 0.f;
+        auto surroundings = boundEnvironment();
         k.shading.rays = *rays;
         k.shading.hits = *hits;
         k.shading.surfaces = layerSurfaces;
         k.shading.materials = *materials;
         k.shading.lights = *lights;
         k.shading.radiance = *radiance;
-        k.shading.environment = *cube;
-        k.shading.environmentTint = Vec4 {
-            environment.tint.x, environment.tint.y, environment.tint.z, maxLevel};
+        k.shading.environment = surroundings.cube;
+        k.shading.environmentTint = surroundings.tintAndMaxLevel;
         k.shading.counts = Vec4 {static_cast<float>(samples),
                                  static_cast<float>(lightCount),
                                  static_cast<float>(materialCount),
@@ -505,34 +611,48 @@ void TracedLighting::traceLayer(GPU::ComputePass& pass,
     auto traceVisibility = [&](GPU::ComputeProgram& rayKernel,
                                SurfaceRayUniforms& common,
                                VisibilityResolveKernel& resolve,
-                               GPU::Buffer& signal,
+                               const TraceTarget& target,
                                TraceDenoiser& filter,
                                int lanes,
                                int samples)
     {
-        common.set(layerSurfaces,
+        const auto& grid = target.grid;
+        common.set(target.surfaces,
                    *rays,
                    samples,
                    layer.frameCount,
                    settings.rayBias,
                    settings.rayBiasPerDepth);
-        pass.dispatch(rayKernel, size.width * lanes * samples, size.height);
+        pass.dispatch(rayKernel, grid.width * lanes * samples, grid.height);
 
         tracer->trace(pass,
                       TraceQuery::AnyHit,
-                      {&*rays, pixels * lanes * samples},
+                      {&*rays, grid.pixels() * lanes * samples},
                       *visibility,
                       TraceOptions {.mask = tracedOccluderMask});
 
         resolve.visibility = *visibility;
-        resolve.surfaces = layerSurfaces;
-        resolve.signal = signal;
+        resolve.surfaces = target.surfaces;
+        resolve.signal = target.signal;
         resolve.samples = static_cast<std::uint32_t>(samples);
         resolve.lanes = static_cast<std::uint32_t>(lanes);
-        pass.dispatch(resolve, size.width, size.height);
+        pass.dispatch(resolve, grid.width, grid.height);
 
-        filter.denoise(
-            pass, signal, layerSurfaces, 2, visibilityDenoiser, &motionImage);
+        filter.denoise(pass,
+                       target.signal,
+                       target.surfaces,
+                       2,
+                       visibilityDenoiser,
+                       &motionImage);
+    };
+
+    auto softTarget = [&](std::optional<GPU::Buffer>& signal,
+                          std::optional<GPU::Buffer>& softSignal) -> TraceTarget
+    {
+        if (layer.upsamplesSoftLighting())
+            return {layer.softGrid, *layer.softSurfaces, *softSignal};
+
+        return {size, layerSurfaces, *signal};
     };
 
     if (settings.shadows)
@@ -545,7 +665,7 @@ void TracedLighting::traceLayer(GPU::ComputePass& pass,
         traceVisibility(k.shadowRays,
                         k.shadowRays.common,
                         k.shadowResolve,
-                        *layer.shadowSignal,
+                        {size, layerSurfaces, *layer.shadowSignal},
                         layer.shadowFilter,
                         maxTracedShadowLights,
                         atLeastOne(tier.shadowRaysPerPixel));
@@ -557,11 +677,19 @@ void TracedLighting::traceLayer(GPU::ComputePass& pass,
         traceVisibility(k.occlusionRays,
                         k.occlusionRays.common,
                         k.occlusionResolve,
-                        *layer.occlusionSignal,
+                        softTarget(layer.occlusionSignal, layer.softOcclusionSignal),
                         layer.occlusionFilter,
                         1,
                         atLeastOne(tier.occlusionRaysPerPixel));
     }
+
+    if (settings.globalIllumination)
+        traceGlobalIllumination(
+            pass,
+            layer,
+            softTarget(layer.bouncedSignal, layer.softBouncedSignal),
+            motionImage,
+            settings);
 
     auto resultOr = [&](bool on, const TraceDenoiser& filter) -> const GPU::Buffer&
     {
@@ -569,10 +697,32 @@ void TracedLighting::traceLayer(GPU::ComputePass& pass,
         return result != nullptr ? *result : layerSurfaces;
     };
 
+    auto softResultOr = [&](bool on,
+                            const TraceDenoiser& filter,
+                            std::optional<GPU::Buffer>& signal,
+                            const Vec4& nothingNear) -> const GPU::Buffer&
+    {
+        if (on && layer.upsamplesSoftLighting() && filter.resultBuffer() != nullptr)
+            return upsampledSoftSignal(pass, layer, filter, *signal, nothingNear);
+
+        return resultOr(on, filter);
+    };
+
+    const auto& occluded = softResultOr(settings.occlusion,
+                                        layer.occlusionFilter,
+                                        layer.occlusionSignal,
+                                        {1.f, 1.f, 1.f, 1.f});
+    const auto& bounced = softResultOr(settings.globalIllumination,
+                                       layer.bouncedFilter,
+                                       layer.bouncedSignal,
+                                       {0.f, 0.f, 0.f, 1.f});
+
     k.compose.surfaces = layerSurfaces;
     k.compose.reflections = resultOr(settings.reflections, layer.reflectionFilter);
     k.compose.shadows = resultOr(settings.shadows, layer.shadowFilter);
-    k.compose.occlusion = resultOr(settings.occlusion, layer.occlusionFilter);
+    k.compose.occlusion = occluded;
+    k.compose.bounced = bounced;
+    k.compose.bouncedOn = settings.globalIllumination ? 1.f : 0.f;
     k.compose.traced = *layer.traced;
     k.compose.effects = Vec4 {settings.reflections ? 1.f : 0.f,
                               settings.shadows ? 1.f : 0.f,
@@ -582,6 +732,94 @@ void TracedLighting::traceLayer(GPU::ComputePass& pass,
 
     ++layer.frameCount;
     layer.hasResult = true;
+}
+
+const GPU::Buffer& TracedLighting::upsampledSoftSignal(GPU::ComputePass& pass,
+                                                       Layer& layer,
+                                                       const TraceDenoiser& filter,
+                                                       GPU::Buffer& signal,
+                                                       const Vec4& nothingNear)
+{
+    auto& kernel = *kernels->upsample;
+    kernel.coarseSignal = *filter.resultBuffer();
+    kernel.coarseSurfaces = *layer.softSurfaces;
+    kernel.surfaces = *layer.surfaces;
+    kernel.signal = signal;
+    kernel.coarseSize = Vec4 {static_cast<float>(layer.softGrid.width),
+                              static_cast<float>(layer.softGrid.height),
+                              0.f,
+                              0.f};
+    kernel.nothingNear = nothingNear;
+    pass.dispatch(kernel, layer.grid.width, layer.grid.height);
+    return signal;
+}
+
+TracedLighting::BoundEnvironment TracedLighting::boundEnvironment() const
+{
+    auto hasCube = environment.cube != nullptr && environment.cube->isValid();
+    const auto& tint = environment.tint;
+    return {hasCube ? *environment.cube : *fallbackCube,
+            {tint.x, tint.y, tint.z, hasCube ? environment.maxLevel : 0.f}};
+}
+
+void TracedLighting::traceGlobalIllumination(GPU::ComputePass& pass,
+                                             Layer& layer,
+                                             const TraceTarget& target,
+                                             const GPU::Texture& motionImage,
+                                             const TracedLightingSettings& settings)
+{
+    auto& k = *kernels->bounced;
+    const auto& size = target.grid;
+    auto samples = atLeastOne(settings.tier.globalIlluminationRaysPerPixel);
+    auto rayCount = size.pixels() * samples;
+    // Light passes the glass that shadow rays pass.
+    auto occludersOnly = TraceOptions {.mask = tracedOccluderMask};
+
+    k.rays.common.set(target.surfaces,
+                      *rays,
+                      samples,
+                      layer.frameCount,
+                      settings.rayBias,
+                      settings.rayBiasPerDepth);
+    k.rays.parameters = Vec4 {settings.globalIlluminationReach, 0.f, 0.f, 0.f};
+    pass.dispatch(k.rays, size.width * samples, size.height);
+    tracer->trace(
+        pass, TraceQuery::ClosestHit, {&*rays, rayCount}, *hits, occludersOnly);
+
+    auto surroundings = boundEnvironment();
+    k.shading.rays = *rays;
+    k.shading.hits = *hits;
+    k.shading.materials = *materials;
+    k.shading.lights = *lights;
+    k.shading.radiance = *radiance;
+    k.shading.lightRays = *lightRays;
+    k.shading.environment = surroundings.cube;
+    k.shading.environmentTint = surroundings.tintAndMaxLevel;
+    k.shading.parameters = Vec4 {static_cast<float>(lightCount),
+                                 static_cast<float>(materialCount),
+                                 settings.rayBias,
+                                 0.f};
+    k.shading.frame = static_cast<std::uint32_t>(layer.frameCount);
+    pass.dispatch(k.shading, size.width * samples, size.height);
+    tracer->trace(pass,
+                  TraceQuery::AnyHit,
+                  {&*lightRays, rayCount},
+                  *visibility,
+                  occludersOnly);
+
+    k.resolve.radiance = *radiance;
+    k.resolve.visibility = *visibility;
+    k.resolve.signal = target.signal;
+    k.resolve.samples = static_cast<std::uint32_t>(samples);
+    k.resolve.brightest = brightestBouncedRay(settings);
+    pass.dispatch(k.resolve, size.width, size.height);
+
+    layer.bouncedFilter.denoise(pass,
+                                target.signal,
+                                target.surfaces,
+                                2,
+                                bouncedDenoiserFor(settings),
+                                &motionImage);
 }
 
 const GPU::Buffer* TracedLighting::result() const
@@ -638,6 +876,11 @@ const TraceDenoiser& TracedLighting::shadowDenoiser() const
 const TraceDenoiser& TracedLighting::occlusionDenoiser() const
 {
     return opaque.occlusionFilter;
+}
+
+const TraceDenoiser& TracedLighting::globalIlluminationDenoiser() const
+{
+    return opaque.bouncedFilter;
 }
 
 void TracedLighting::resetHistory()

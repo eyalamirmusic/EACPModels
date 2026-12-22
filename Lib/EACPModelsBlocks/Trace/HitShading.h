@@ -16,13 +16,34 @@ struct TraceMaterial
     float metallic = 0.f;
     float roughness = 1.f;
     Vec3 emissive;
+
+    // The share of the surface an alpha cut-out keeps. Rays still land on all
+    // of it: a reflection sees the environment through the rest.
+    float coverage = 1.f;
 };
 
-// Two float4 records per material: (base colour, metallic), (emissive,
-// roughness). An empty list gives one default material.
-inline constexpr int traceMaterialRecordCount = 2;
+// Three float4 records per material: (base colour, metallic), (emissive,
+// roughness), (coverage, 0, 0, 0). An empty list gives one default material.
+inline constexpr int traceMaterialRecordCount = 3;
 
 Vector<Vec4> traceMaterialRecords(Span<const TraceMaterial> materials);
+
+// The material of a hit's instance (a TraceHit's instance, as a float), the
+// last of materialCount for an id past them.
+struct ShaderTraceMaterial
+{
+    GPU::Float3 diffuseColour() const;
+
+    GPU::Float3 baseColour;
+    GPU::Float metallic;
+    GPU::Float3 emissive;
+    GPU::Float roughness;
+    GPU::Float coverage;
+};
+
+ShaderTraceMaterial traceMaterialAt(const GPU::Uniform<GPU::InputBuffer>& materials,
+                                    const GPU::Float& instance,
+                                    const GPU::Float& materialCount);
 
 // The environment rays see: a radiance cube with prefiltered mips (level
 // roughness * maxLevel holding that roughness's blur), scaled by tint, or

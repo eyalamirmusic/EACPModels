@@ -6,6 +6,7 @@
 #include <EACPModelsBlocks/Bloom/BloomComposite.h>
 #include <EACPModelsBlocks/Exposure/ExposureUniforms.h>
 #include <EACPModelsBlocks/Grading/ColourGrading.h>
+#include <EACPModelsBlocks/Lens/Lens.h>
 #include <EACPModelsBlocks/Shading/ToneCurve.h>
 #include <eacp/GPU/GPU.h>
 
@@ -53,13 +54,16 @@ enum class TonemapInput
 // tone curves, chosen by the blocksToneCurve override (makeTonemapOverrides),
 // so each pipeline holds one curve. The exposure is the manual one or the
 // blocks' AutoExposure's (autoExposure), and the blocks' colour grading
-// follows the curve, both left out by uniforms rather than variants.
+// follows the curve. The blocks' Lens bends the scene and darkens its corners
+// before the exposure and leaves its grain last. All of them are left out by
+// uniforms rather than variants.
 struct TonemapShader final : Blocks::ComposedProgram
 {
     eacp::GPU::Uniform<eacp::GPU::Texture2D> hdrImage;
     eacp::GPU::Uniform<eacp::GPU::Float> exposure;
     Blocks::ExposureUniforms autoExposure;
     Blocks::ColourGradingUniforms grading;
+    Blocks::LensUniforms lens;
     Blocks::BloomCompositeUniforms bloom;
 
     TonemapShader()
@@ -70,6 +74,8 @@ struct TonemapShader final : Blocks::ComposedProgram
     explicit TonemapShader(TonemapInput inputToRead)
         : input(inputToRead)
     {
+        hdrImage.sampling = {eacp::GPU::TextureFilter::Linear,
+                             eacp::GPU::TextureAddressMode::Clamp};
         compile();
         setVertices(fullscreenTriangle);
     }
@@ -79,6 +85,7 @@ struct TonemapShader final : Blocks::ComposedProgram
         EACP_GPU_FIELDS(visitor, hdrImage, exposure)
         autoExposure.visit(visitor);
         grading.visit(visitor);
+        lens.visit(visitor);
 
         if (input == TonemapInput::SceneWithBloom)
             bloom.visit(visitor);
@@ -95,11 +102,13 @@ struct TonemapShader final : Blocks::ComposedProgram
         setPosition(float4(position, 0.f, 1.f));
 
         auto fragment = fragmentCoordinate();
-        auto texel = toInt(fragment.xy());
-        auto hdr = load(hdrImage, texel, 0).xyz();
+        auto hdr = Blocks::loadThroughLens(*this, lens, hdrImage, fragment);
 
         if (input == TonemapInput::SceneWithBloom)
-            hdr = Blocks::composeBloom(bloom, hdr, fragment);
+            hdr = Blocks::composeBloom(
+                bloom, hdr, Blocks::bendThroughLens(lens, fragment));
+
+        hdr = Blocks::applyVignette(lens, hdr, fragment);
 
         auto exposed =
             max(hdr * (exposure * Blocks::exposureOf(*this, autoExposure)), 0.f);
@@ -109,7 +118,8 @@ struct TonemapShader final : Blocks::ComposedProgram
         auto encoded =
             select(isClampOnly, Blocks::Shading::srgbEncode(mapped), mapped);
 
-        setFragment(float4(Blocks::applyColourGrading(grading, encoded), 1.f));
+        auto graded = Blocks::applyColourGrading(grading, encoded);
+        setFragment(float4(Blocks::applyGrain(*this, lens, graded, fragment), 1.f));
     }
 
     const TonemapInput input;

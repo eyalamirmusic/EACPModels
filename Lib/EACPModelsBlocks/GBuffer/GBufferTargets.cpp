@@ -50,6 +50,7 @@ void GBufferTargets::release()
     motion.reset();
     motionSnapshot.reset();
     surfaceSnapshot.reset();
+    solidSnapshot.reset();
 }
 
 bool GBufferTargets::isValid() const
@@ -136,6 +137,16 @@ bool GBufferTargets::snapshotLayer(GPU::Frame& frame)
 {
     return isValid() && copyInto(frame, *surface, surfaceSnapshot)
            && copyInto(frame, *motion, motionSnapshot);
+}
+
+bool GBufferTargets::snapshotSolid(GPU::Frame& frame)
+{
+    return isValid() && copyInto(frame, *motion, solidSnapshot);
+}
+
+const GPU::Texture* GBufferTargets::getSolidSnapshot() const
+{
+    return solidSnapshot.has_value() ? &*solidSnapshot : nullptr;
 }
 
 const GPU::Texture* GBufferTargets::getMotionSnapshot() const

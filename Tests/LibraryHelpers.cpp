@@ -74,6 +74,72 @@ bool hasExtension(const Vector<std::string>& extensions, const std::string& want
 }
 } // namespace
 
+auto tMeshBounds = test("SceneBuilding/meshBoundsArePlacedByTheNode") = []
+{
+    auto model = modelWithScene();
+    auto first = addMeshNode(model, {2.f, 0.f, 0.f});
+    addMeshNode(model, {-3.f, 0.f, 5.f});
+    auto camera = addCameraNode(model, {});
+    auto worlds = worldMatrices(model);
+
+    auto one = meshBounds(model, first, worlds);
+    check(nearVec3(one.minimum, {1.f, -1.f, 0.f}));
+    check(nearVec3(one.maximum, {3.f, 1.f, 0.f}));
+    check(meshBounds(model, camera, worlds).empty());
+    check(meshBounds(model, -1, worlds).empty());
+
+    auto both = meshBoundsWithPrefix(model, "Qu", worlds);
+    check(nearVec3(both.minimum, {-4.f, -1.f, 0.f}));
+    check(nearVec3(both.maximum, {3.f, 1.f, 5.f}));
+    check(meshBoundsWithPrefix(model, "Column", worlds).empty());
+
+    auto& instances = model.nodes[first].instances;
+    instances.add(TRS {{0.f, 0.f, -4.f}, {}, {1.f, 1.f, 1.f}});
+    instances.add(TRS {{6.f, 0.f, 0.f}, {}, {-2.f, 1.f, 1.f}});
+
+    auto every = meshBounds(model, first, worlds);
+    check(nearVec3(every.minimum, {1.f, -1.f, -4.f}));
+    check(nearVec3(every.maximum, {10.f, 1.f, 0.f}));
+};
+
+auto tCameraPath = test("CameraPath/passesItsStopsAndClosesSmoothly") = []
+{
+    auto path = CameraPath {};
+    path.duration = 10.f;
+    path.stops.add({1.f, {0.f, 0.f, 0.f}, {0.f, 0.f, -1.f}, {}, 0.6f});
+    path.stops.add({4.f, {5.f, 0.f, 0.f}, {5.f, 1.f, -1.f}, {1.f, 0.f, 0.f}, 0.9f});
+    path.stops.add({8.f, {5.f, 2.f, 5.f}, {0.f, 0.f, 0.f}, {}, 0.7f});
+
+    for (const auto& stop: path.stops)
+    {
+        check(nearVec3(path.at(stop.seconds).eye, stop.eye, 1e-4f));
+        check(nearVec3(path.at(stop.seconds + 30.f).target, stop.target, 1e-3f));
+        check(nearVec3(path.at(stop.seconds - 20.f).focus, stop.focus, 1e-3f));
+    }
+
+    constexpr auto step = 1e-3f;
+
+    for (auto seam: {0.f, 1.f, 4.f, 8.f, 10.f})
+    {
+        auto before = path.at(seam).eye - path.at(seam - step).eye;
+        auto after = path.at(seam + step).eye - path.at(seam).eye;
+        check(nearVec3(before, after, 2e-5f));
+    }
+
+    check(nearlyEqual(path.at(9.5f).seconds, 9.5f, 1e-4f));
+    check(nearVec3(CameraPath {}.at(3.f).eye, {}));
+};
+
+auto tCameraLookingAt = test("CameraPath/cameraLooksAtItsTarget") = []
+{
+    auto camera = cameraLookingAt({1.f, 2.f, 3.f}, {1.f, 2.f, -4.f}, 0.8f);
+    check(nearVec3(camera.forward(), {0.f, 0.f, -1.f}));
+    check(nearlyEqual(depthOf(camera, {9.f, 9.f, -2.f}), 5.f, 1e-4f));
+
+    auto down = cameraLookingAt({0.f, 5.f, 0.f}, {}, 0.8f);
+    check(nearVec3(down.forward(), {0.f, -1.f, 0.f}));
+};
+
 auto tQuadCounts = test("Quads/appendQuadAddsTwoTrianglesAndBounds") = []
 {
     auto primitive = Primitive {};

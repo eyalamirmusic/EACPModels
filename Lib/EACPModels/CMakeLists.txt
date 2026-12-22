@@ -83,12 +83,14 @@ target_sources(eacp-models PRIVATE
         Procedural/Quads.cpp
         Procedural/SkinnedStrip.cpp
         Procedural/Sphere.cpp
+        Scene/CameraPath.cpp
         Scene/CollisionVolumes.cpp
         Scene/Markers.cpp
         Scene/PunctualLights.cpp
         Scene/SceneBuilding.cpp
         Scene/SceneCamera.cpp
         Shadows/ShadowMaths.cpp
+        Textures/AverageColour.cpp
         Textures/BlockCompression.cpp
         Textures/Ktx2.cpp
         Threads/Concurrently.cpp)

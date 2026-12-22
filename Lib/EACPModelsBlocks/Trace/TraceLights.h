@@ -4,8 +4,8 @@
 
 #include <EACPModels/Scene/PunctualLights.h>
 
-// The lights traced kernels read: shadow rays aim at them and reflection hits
-// are lit by them. Five float4 records per light, in a storage buffer:
+// The lights traced kernels read: shadow rays aim at them and the surfaces
+// reflection and global illumination rays hit are lit by them. Five float4 records per light, in a storage buffer:
 //   (position, kind)          kind 0 directional, 1 point, 2 spot, 3 rect
 //   (direction, size)         the way the light travels; the emitter's
 //                             diameter in world units (0 a point), or for a
@@ -32,4 +32,33 @@ Vector<Vec4> traceLightRecords(Span<const PunctualLight> lights);
 // lights (which shadow maps leave unshadowed) before the others.
 Array<int, maxTracedShadowLights>
     chooseTracedShadowLights(Span<const PunctualLight> lights);
+
+// Light `light` of the records as it reaches a point, unshadowed: what a
+// surface facing it receives is radiance times attenuation.
+struct ShaderTraceLight
+{
+    GPU::Float3 toward;
+    GPU::Float3 radiance;
+    GPU::Float attenuation;
+};
+
+ShaderTraceLight traceLightAt(const GPU::Uniform<GPU::InputBuffer>& lights,
+                              const GPU::UInt& light,
+                              const GPU::Float3& position);
+
+// A shadow ray from origin toward a point drawn over the light's emitter by
+// two uniform numbers (a cone for a directional light, a disk facing the
+// origin for a point or spot one, the rectangle for a rect one), its tMax
+// ending just short of it.
+struct ShaderLightRay
+{
+    GPU::Float3 direction;
+    GPU::Float reach;
+};
+
+ShaderLightRay traceLightRay(const GPU::Uniform<GPU::InputBuffer>& lights,
+                             const GPU::UInt& light,
+                             const GPU::Float3& origin,
+                             const GPU::Float& u1,
+                             const GPU::Float& u2);
 } // namespace EACPModels::Blocks

@@ -117,8 +117,12 @@ auto tLimits = test("Trace/kernelsFitWebGpuDefaultLimits") = []
     check(fitsWebGpuDefaultLimits<ShadowRayKernel>());
     check(fitsWebGpuDefaultLimits<ReflectionRayKernel>());
     check(fitsWebGpuDefaultLimits<ReflectionShadingKernel>());
+    check(fitsWebGpuDefaultLimits<GlobalIlluminationRayKernel>());
+    check(fitsWebGpuDefaultLimits<GlobalIlluminationShadingKernel>());
+    check(fitsWebGpuDefaultLimits<GlobalIlluminationResolveKernel>());
     check(fitsWebGpuDefaultLimits<VisibilityResolveKernel>());
     check(fitsWebGpuDefaultLimits<RadianceResolveKernel>());
+    check(fitsWebGpuDefaultLimits<TraceUpsampleKernel>());
     check(fitsWebGpuDefaultLimits<TracedLightingComposeKernel>());
 };
 
@@ -410,6 +414,84 @@ auto tEstimateParts = test("TracedLighting/theEstimateCountsOnlyWhatIsEnabled") 
 
     auto opaqueAndOverlay = parts.scratch() + 2 * parts.layer();
     check(tracedLightingBytes(grid, settings) == opaqueAndOverlay);
+};
+
+auto tBouncedTier = test("RayTracingTier/globalIlluminationWhereTheTierAllows") = []
+{
+    auto bouncedAt = [](RayTracingProfile profile)
+    {
+        auto settings = everythingAt(profile);
+        settings.globalIllumination = true;
+        return settings;
+    };
+
+    check(!TracedLightingSettings {}.globalIllumination, "off unless asked for");
+    check(tracedSettingsWithinTier(bouncedAt(RayTracingProfile::Full))
+              .globalIllumination);
+    check(tracedSettingsWithinTier(bouncedAt(RayTracingProfile::Reduced))
+              .globalIllumination);
+
+    auto mobile = bouncedAt(RayTracingProfile::Mobile);
+    check(!tracedSettingsWithinTier(mobile).globalIllumination);
+    check(tracedLightingGrid(1280, 720, mobile)
+              == tracedLightingGrid(
+                  1280, 720, everythingAt(RayTracingProfile::Mobile)),
+          "a phone's grid is what it was");
+};
+
+auto tBalancedTier = test("RayTracingTier/balancedTracesSoftLightingCoarser") = []
+{
+    auto settings = everythingAt(RayTracingProfile::Balanced);
+    settings.globalIllumination = true;
+    auto grid = tracedLightingGrid(1600, 900, settings);
+    check(grid == TraceGridSize {1200, 675});
+    check(softLightingGrid(grid, settings.tier) == TraceGridSize {800, 450});
+    check(overlayGrid(grid, settings.tier) == TraceGridSize {800, 450});
+
+    auto parts = tracedLightingBufferBytes(grid, settings);
+    auto softPixels = std::int64_t {800 * 450};
+    check(parts.softSurfaces == softPixels * 32);
+    check(parts.softOcclusionSignal == softPixels * 16);
+    check(parts.softBouncedSignal == softPixels * 16);
+    check(parts.denoisers
+          == 2 * traceDenoiserBytes(1200, 675) + 2 * traceDenoiserBytes(800, 450));
+
+    auto full = everythingAt(RayTracingProfile::Full);
+    full.globalIllumination = true;
+    auto fullGrid = tracedLightingGrid(1600, 900, full);
+    check(softLightingGrid(fullGrid, full.tier) == fullGrid
+          && overlayGrid(fullGrid, full.tier) == fullGrid);
+    check(tracedLightingBufferBytes(fullGrid, full).softSurfaces == 0);
+    check(tracedLightingBytes(grid, settings) < tracedLightingBytes(fullGrid, full));
+};
+
+auto tBouncedEstimate =
+    test("TracedLighting/theEstimateCountsGlobalIllumination") = []
+{
+    auto grid = TraceGridSize {100, 50};
+    auto pixels = std::int64_t {5000};
+    auto alone = TracedLightingSettings {};
+    alone.tier = makeRayTracingTier(RayTracingProfile::Full);
+    alone.globalIllumination = true;
+    check(alone.anyEnabled());
+
+    auto parts = tracedLightingBufferBytes(grid, alone);
+    check(parts.rays == pixels * 32 && parts.lightRays == pixels * 32);
+    check(parts.hits == pixels * 32 && parts.visibility == pixels * 4);
+    check(parts.radiance == pixels * 32 && parts.bouncedSignal == pixels * 16);
+    check(parts.reflectionSignal == 0 && parts.occlusionSignal == 0);
+    check(parts.denoisers == traceDenoiserBytes(100, 50));
+    check(tracedLightingBytes(grid, alone) == parts.scratch() + parts.layer(),
+          "the overlay has none");
+
+    auto without = everythingAt(RayTracingProfile::Full);
+    auto with = without;
+    with.globalIllumination = true;
+    auto before = tracedLightingBufferBytes(grid, without);
+    check(before.lightRays == 0 && before.bouncedSignal == 0);
+    // Light rays, a second radiance record per ray, the signal, its denoiser.
+    check(tracedLightingBytes(grid, with) - tracedLightingBytes(grid, without)
+          == pixels * (32 + 16 + 16) + traceDenoiserBytes(100, 50));
 };
 
 auto tChosenLights = test("TraceLights/rectLightsAndCastersAreTraced") = []

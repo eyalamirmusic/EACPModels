@@ -61,6 +61,9 @@ struct GBufferShader final : Blocks::ComposedProgram
     // written as PbrShader bends the one it shades with; off elsewhere.
     Blocks::RainOnGlassUniforms rain;
 
+    // RenderOptions::water's ripples on its surfaces, in the same way.
+    Blocks::WaterUniforms water;
+
     void reflectMembers(eacp::GPU::ShaderVisitor& visitor) override
     {
         EACP_GPU_FIELDS(visitor,
@@ -85,6 +88,7 @@ struct GBufferShader final : Blocks::ComposedProgram
                         heightUv,
                         cameraPosition)
         rain.visit(visitor);
+        water.visit(visitor);
     }
 
     GBufferShader()
@@ -304,6 +308,13 @@ struct GBufferShader final : Blocks::ComposedProgram
                {
                    writtenNormal =
                        rain.bend(normalize(facingNormal), fragPosition, fragOrigin);
+               });
+        auto waterPixel = Blocks::WaterUniforms::footprint(fragPosition);
+        ifThen(water.ripples(),
+               [&]
+               {
+                   writtenNormal = water.bend(
+                       normalize(writtenNormal.get()), fragPosition, waterPixel);
                });
 
         auto texels = Blocks::makeGBufferTexels(

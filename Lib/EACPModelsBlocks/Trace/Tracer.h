@@ -53,8 +53,10 @@ public:
     bool setScene(const TraceScene& scene);
 
     // The same instances, moved or with new ids or masks: refitted, not
-    // rebuilt. False when they are not the same instances (setScene then), or
-    // when a mask is above maxTraceMask, changing nothing.
+    // rebuilt, and only where one differs, so passing them all every frame
+    // costs nothing while nothing moves. False when they are not the same
+    // instances (setScene then), or when a mask is above maxTraceMask,
+    // changing nothing.
     bool updateInstances(Span<const TraceInstance> instances);
 
     // A mesh's vertices moved: refitted, not rebuilt.
@@ -62,9 +64,15 @@ public:
 
     // Records what setScene, updateInstances and updateMeshPositions left to
     // build on the GPU, into a frame or command buffer with no pass open: call
-    // it after them and before the pass that traces.
+    // it after them and before the pass that traces, in every frame that
+    // traces, since each frame in flight reads instance records of its own.
+    // Preparing a frame never waits for the ones before it; preparing a
+    // command buffer does when an instance changed.
     void prepare(GPU::Frame& frame);
     void prepare(GPU::CommandBuffer& commands);
+
+    // How many instances' records the last prepare wrote.
+    int instanceRecordsWritten() const { return recordsWritten; }
 
     // Whether a trace would run: the kernels built, a scene set and prepared.
     bool isReady() const;
@@ -95,10 +103,40 @@ private:
         Work work = Work::None;
     };
 
+    // What the closest-hit kernel rebuilds an instance's normals from.
+    struct InstanceRows
+    {
+        Vec4 rows[3];
+    };
+
+    // And its vertices, triangles and id.
+    struct InstanceBases
+    {
+        std::uint32_t firstVertex = 0;
+        std::uint32_t firstTriangle = 0;
+        std::uint32_t id = 0;
+        std::uint32_t unused = 0;
+    };
+
+    // The records of work submitted outside a frame, which has no frame to
+    // tell what the GPU is done reading.
+    struct OrderedRecords
+    {
+        std::optional<GPU::Buffer> buffer;
+        std::uint64_t copied = 0;
+    };
+
     bool prepareKernels();
     void makeMeshStructures();
     void placeInstances();
     void writeInstanceRecords();
+    void writeInstanceRecord(int place);
+    void syncInstanceRecords(GPU::Frame& frame);
+    void syncInstanceRecords(GPU::CommandBuffer& commands);
+
+    template <typename T>
+    static const GPU::Buffer* copyOrdered(OrderedRecords& target,
+                                          const GPU::RetainedInstances<T>& source);
 
     template <typename Recording>
     void record(Recording& recording);
@@ -123,9 +161,16 @@ private:
 
     std::optional<GPU::Buffer> positions;
     std::optional<GPU::Buffer> indices;
-    std::optional<GPU::Buffer> instanceRows;
-    std::optional<GPU::Buffer> instanceBases;
     std::optional<GPU::Buffer> emptyMeshVertices;
+
+    // One buffer per frame in flight each, written only where they changed.
+    GPU::RetainedInstances<InstanceRows> instanceRows;
+    GPU::RetainedInstances<InstanceBases> instanceBases;
+    OrderedRecords orderedRows;
+    OrderedRecords orderedBases;
+    const GPU::Buffer* boundRows = nullptr;
+    const GPU::Buffer* boundBases = nullptr;
+    int recordsWritten = 0;
 
     OwningPointer<RayQueryClosestHitKernel> closestHit;
     OwningPointer<RayQueryAnyHitKernel> anyHit;

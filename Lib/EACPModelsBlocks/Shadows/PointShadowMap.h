@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../Culling/Frustum.h"
 #include "ShadowTargets.h"
 
 #include <EACPModels/Lighting/Directions.h>
@@ -41,6 +42,10 @@ public:
     const Vec3& getLightPosition() const { return position; }
     const ShadowDepthRange& getDepthRange() const { return depthRange; }
     Mat4 getFaceViewProjection(int face) const;
+
+    // What a face's casters are culled with: its quarter-turn pyramid, from
+    // the depth range's near plane to its far one.
+    Frustum getCasterFrustum(int face) const;
 
     // Made on first use: a cube of settings.size on a side.
     const GPU::Texture& getTarget();

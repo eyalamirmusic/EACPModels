@@ -3,7 +3,9 @@
 #include "../GpuModel.h"
 #include "../Shaders/ShaderFeatures.h"
 #include "ShadowSettings.h"
+#include "ShadowView.h"
 
+#include <EACPModels/Lighting/Directions.h>
 #include <EACPModels/Scene/SceneCamera.h>
 #include <EACPModels/Shadows/ShadowMaths.h>
 #include <EACPModelsBlocks/Shadows/CascadedShadowMap.h>
@@ -11,6 +13,7 @@
 #include <EACPModelsBlocks/Shadows/SpotShadowMaps.h>
 #include <eacp/GPU/GPU.h>
 
+#include <cstdint>
 #include <optional>
 
 namespace EACPModels::Render
@@ -18,19 +21,20 @@ namespace EACPModels::Render
 struct PbrShader;
 struct ShadowCasterShader;
 
-// One primitive drawn into the shadow maps: where it is this frame and how it
-// deforms. Blended materials cast no shadow, and the renderer leaves them out.
-struct ShadowCaster
+// How many maps (a cascade, a spot light's layer or a cube face each) one frame
+// drew or kept from the frame before, and what the drawn ones were made of.
+// The culled counts are what ShadowSettings::cullCasters left out: added to
+// draws and instances they give the counts without it.
+struct ShadowDraws
 {
-    const GpuPrimitive* primitive = nullptr;
-    const GpuMaterial* material = nullptr;
-    Mat4 worldMatrix;
-    std::optional<GPU::BufferRange> jointPalette;
-    Span<const float> morphWeights;
+    bool operator==(const ShadowDraws&) const = default;
 
-    // An instanced node's batch, drawn at worldMatrix by one instanced draw;
-    // null for a single draw.
-    const InstanceBatch* instances = nullptr;
+    int mapsDrawn = 0;
+    int mapsReused = 0;
+    int draws = 0;
+    int instances = 0;
+    int culledDraws = 0;
+    int culledInstances = 0;
 };
 
 // What one frame's shadow pass drew: each light's slot, the cascades, the spot
@@ -41,10 +45,9 @@ struct ShadowFrame
     Vector<ShadowCascade> cascades;
     Vector<Mat4> spotViewProjections;
     std::optional<ShadowDepthRange> pointRange;
-    int mapPasses = 0;
-    int casterDraws = 0;
+    ShadowDraws counts;
 
-    bool hasMaps() const { return mapPasses > 0; }
+    bool hasMaps() const { return counts.mapsDrawn + counts.mapsReused > 0; }
 };
 
 // Draws the shadow maps of a frame and hands them to the scene's draws, on
@@ -53,7 +56,9 @@ struct ShadowFrame
 // Blocks::SpotShadowMaps and one point light into a Blocks::PointShadowMap,
 // every caster drawn through the blocks' caster pipeline (the settings'
 // polygon offset and no culling, so a single-sided plane casts) with the
-// deforming, alpha-tested ShadowCasterShader.
+// deforming, alpha-tested ShadowCasterShader. Each map draws only the casters
+// in its own volume, and is kept from the frame before while they and its
+// light stay as they were (ShadowView).
 class ShadowRenderer
 {
 public:
@@ -120,11 +125,32 @@ private:
                    const GpuModel& model,
                    Span<const ShadowCaster> casters,
                    const ShadowSettings& settings);
+
+    // Draws a map through the pass beginPass opens, or keeps it where nothing
+    // it shows changed.
+    template <typename BeginPass>
+    void drawMap(ShadowView& view,
+                 const ShadowViewVolume& volume,
+                 const BeginPass& beginPass,
+                 const GpuModel& model,
+                 Span<const ShadowCaster> casters,
+                 const ShadowSettings& settings);
     void drawCasters(GPU::RenderPass& pass,
+                     const ShadowView& view,
                      const Mat4& viewProjection,
                      const GpuModel& model,
                      Span<const ShadowCaster> casters,
                      const ShadowSettings& settings);
+
+    ShadowViewVolume cascadeVolume(const ShadowCascade& cascade,
+                                   const GpuModel& model,
+                                   const ShadowSettings& settings) const;
+    bool holdsCascade(int index,
+                      const ShadowCascade& fitted,
+                      const PunctualLight& sun,
+                      const GpuModel& model,
+                      const ShadowSettings& settings) const;
+    void forgetMaps();
     void writeRecords(const ShadowSettings& settings,
                       const SceneCamera& camera,
                       const Vector<PunctualLight>& lights);
@@ -134,6 +160,14 @@ private:
     Blocks::CascadedShadowMap cascadeMaps;
     Blocks::SpotShadowMaps spotMaps;
     Blocks::PointShadowMap pointMap;
+    Array<ShadowView, maxShadowCascades> cascadeViews;
+    Array<ShadowView, maxSpotShadows> spotViews;
+    Array<ShadowView, cubeFaceCount> pointViews;
+    Vector<ShadowCascade> heldCascades;
+    Vec3 heldSunDirection;
+    std::uint64_t framesDrawn = 0;
+    OwningPointer<GPU::StreamingBuffers> culledTransforms;
+    Vector<Blocks::InstanceTransform> packedTransforms;
     std::optional<GPU::Texture> standInArray;
     std::optional<GPU::Texture> standInCube;
     bool standInsCleared = false;

@@ -8,6 +8,10 @@ namespace
 {
 constexpr auto bloomLevelFormat = GPU::TextureFormat::RGBA16Float;
 
+// In texels of the first level, past which a streak's taps would show apart
+// and it reads the third.
+constexpr auto widestStreakTapSpacing = 5.f;
+
 GPU::Texture makeLevel(const BloomLevelSize& size)
 {
     auto descriptor = GPU::TextureDescriptor {};
@@ -132,7 +136,8 @@ bool Bloom::prepare(int width, int height, int mipCount)
 
 bool Bloom::render(GPU::Frame& frame,
                    const GPU::Texture& scene,
-                   const BloomSettings& settings)
+                   const BloomSettings& settings,
+                   const LensStreakSettings& streaks)
 {
     rendered = false;
 
@@ -150,9 +155,47 @@ bool Bloom::render(GPU::Frame& frame,
     sceneWidth = scene.width();
     sceneHeight = scene.height();
     downsampleChain(frame, scene, settings);
+    drawStreaks(frame, streaks);
     upsampleChain(frame, settings);
     rendered = true;
     return true;
+}
+
+void Bloom::drawStreaks(GPU::Frame& frame, const LensStreakSettings& settings)
+{
+    constexpr auto target = 1;
+
+    if (settings.intensity <= 0.f || settings.length <= 0.f
+        || levels.size() <= target)
+        return;
+
+    if (!streakLines)
+        streakLines = makePrepared<LensStreakProgram>(GPU::BlendMode::Additive);
+
+    if (!streakLines->pipeline().isValid())
+        return;
+
+    auto& program = *streakLines;
+    auto texelsApart = settings.length * static_cast<float>(sizes[0].height)
+                       / static_cast<float>(lensStreakTaps);
+    auto coarse = target + 1;
+    auto readsCoarse =
+        texelsApart > widestStreakTapSpacing && levels.size() > coarse;
+
+    program.source = levels[readsCoarse ? coarse : 0];
+    program.targetTexelSize = texelOf(sizes[target]);
+    program.intensity = settings.intensity / getResultScale();
+    program.threshold = std::max(settings.threshold, 0.f);
+
+    for (int line = 0; line < maxLensStreakLines; ++line)
+    {
+        auto step = lensStreakStep(settings, line, sceneWidth, sceneHeight);
+        auto drawn = line < lensStreakLines(settings);
+        program.lines[line] = Vec4 {step.x, step.y, drawn ? 1.f : 0.f, 0.f};
+    }
+
+    auto pass = beginLevelPass(frame, levels[target], false, "Lens streaks");
+    pass.draw(program);
 }
 
 void Bloom::downsampleChain(GPU::Frame& frame,

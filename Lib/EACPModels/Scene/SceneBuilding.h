@@ -25,6 +25,15 @@ int findNode(const Model& model, std::string_view name);
 std::optional<Vec3>
     meshCentre(const Model& model, int nodeIndex, Span<const Mat4> worlds);
 
+// The world-space bounds of a node's mesh, placed the same way, over all its
+// instances where it has them; empty when it has no mesh.
+Bounds meshBounds(const Model& model, int nodeIndex, Span<const Mat4> worlds);
+
+// The world-space bounds of every mesh whose node's name starts with prefix.
+Bounds meshBoundsWithPrefix(const Model& model,
+                            std::string_view prefix,
+                            Span<const Mat4> worlds);
+
 // The same scene with every EXT_mesh_gpu_instancing instance turned into a
 // child node of its own at the instance's TRS, so it draws as one plain draw
 // per instance: for renderers without instancing, and as the reference

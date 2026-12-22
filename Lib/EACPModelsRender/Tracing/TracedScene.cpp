@@ -1,37 +1,126 @@
 #include "TracedScene.h"
 
+#include <EACPModels/Textures/AverageColour.h>
+#include <EACPModels/Threads/Concurrently.h>
 #include <EACPModelsBlocks/Trace/TracedLighting.h>
+
+#include <algorithm>
 
 namespace EACPModels::Render
 {
 namespace
 {
-Blocks::TraceMaterial traceMaterialOf(const GpuModel& model, int materialIndex)
+// The mean of each image a material's colour, metallic-roughness or emission
+// comes from, worked out once however many materials share it.
+class TextureAverages
 {
+public:
+    TextureAverages(const Model& modelToUse, const GpuModel& gpuModel)
+        : model(modelToUse)
+    {
+        srgb.resize(model.images.size());
+        linear.resize(model.images.size());
+
+        auto srgbUsed = Vector<std::uint8_t> {};
+        auto linearUsed = Vector<std::uint8_t> {};
+        srgbUsed.resize(model.images.size(), 0);
+        linearUsed.resize(model.images.size(), 0);
+
+        auto mark = [&](Vector<std::uint8_t>& used, const GpuTextureSlot& slot)
+        {
+            if (auto image = imageOf(slot); image >= 0)
+                used[image] = 1;
+        };
+
+        for (const auto& material: gpuModel.materials)
+        {
+            mark(srgbUsed, material.baseColour);
+            mark(srgbUsed, material.emissive);
+            mark(linearUsed, material.metallicRoughness);
+        }
+
+        forEachConcurrently(
+            model.images.size(),
+            [&](int i)
+            {
+                if (srgbUsed[i] != 0)
+                    srgb[i] = averageColourOf(model.images[i], ColourEncoding::Srgb);
+
+                if (linearUsed[i] != 0)
+                    linear[i] =
+                        averageColourOf(model.images[i], ColourEncoding::Linear);
+            });
+    }
+
+    AverageColour colourOf(const GpuTextureSlot& slot) const
+    {
+        return averageIn(srgb, slot);
+    }
+
+    AverageColour dataOf(const GpuTextureSlot& slot) const
+    {
+        return averageIn(linear, slot);
+    }
+
+private:
+    int imageOf(const GpuTextureSlot& slot) const
+    {
+        if (slot.texture < 0 || slot.texture >= model.textures.size())
+            return -1;
+
+        auto image = model.textures[slot.texture].imageIndex;
+        return image < model.images.size() ? image : -1;
+    }
+
+    AverageColour averageIn(const Vector<AverageColour>& averages,
+                            const GpuTextureSlot& slot) const
+    {
+        auto image = imageOf(slot);
+        return image >= 0 ? averages[image] : AverageColour {};
+    }
+
+    const Model& model;
+    Vector<AverageColour> srgb;
+    Vector<AverageColour> linear;
+};
+
+Blocks::TraceMaterial traceMaterialOf(const GpuMaterial& source,
+                                      const TextureAverages& averages)
+{
+    auto colour = averages.colourOf(source.baseColour);
+    auto metallicRoughness = averages.dataOf(source.metallicRoughness).all;
+    auto shown = source.alphaMode == AlphaMode::Opaque ? colour.all : colour.visible;
+
     auto material = Blocks::TraceMaterial {};
+    material.baseColour = source.baseColourFactor.xyz() * shown;
+    material.metallic = source.metallicFactor * metallicRoughness.z;
+    material.roughness = source.roughnessFactor * metallicRoughness.y;
+    material.emissive =
+        source.emissiveFactor * averages.colourOf(source.emissive).all;
 
-    if (materialIndex < 0 || materialIndex >= model.materials.size())
-        return material;
+    if (source.alphaMode == AlphaMode::Mask)
+        material.coverage = std::min(source.baseColourFactor.w * colour.alpha, 1.f);
 
-    const auto& source = model.materials[materialIndex];
-    const auto& base = source.baseColourFactor;
-    material.baseColour = {base.x, base.y, base.z};
-    material.metallic = source.metallicFactor;
-    material.roughness = source.roughnessFactor;
-    material.emissive = source.emissiveFactor;
     return material;
 }
 
-// Glass (transmission) and blended surfaces: seen in traced reflections, but
-// casting no traced shadow or occlusion, since light passes through them.
+Vector<Blocks::TraceMaterial> makeTraceMaterials(const Model& model,
+                                                 const GpuModel& gpuModel)
+{
+    auto averages = TextureAverages {model, gpuModel};
+    auto materials = Vector<Blocks::TraceMaterial> {};
+
+    for (const auto& material: gpuModel.materials)
+        materials.add(traceMaterialOf(material, averages));
+
+    return materials;
+}
+
+// Seen in traced reflections, but casting no traced shadow or occlusion.
 bool letsLightThrough(const GpuModel& model, int materialIndex)
 {
-    if (materialIndex < 0 || materialIndex >= model.materials.size())
-        return false;
-
-    const auto& material = model.materials[materialIndex];
-    return material.extensions.hasTransmission()
-           || material.alphaMode == AlphaMode::Blend;
+    return materialIndex >= 0 && materialIndex < model.materials.size()
+           && model.materials[materialIndex].letsLightThrough();
 }
 
 Blocks::TraceMesh traceMeshOf(const Primitive& primitive)
@@ -91,8 +180,11 @@ TraceGeometry makeTraceGeometry(const Model& model, const GpuModel& gpuModel)
             geometry.scene.meshes.add(traceMeshOf(primitive));
     }
 
+    auto materials = makeTraceMaterials(model, gpuModel);
+
     auto place = [&](const TracePlacement& placement, int meshIndex, int material)
     {
+        auto hasMaterial = material >= 0 && material < materials.size();
         auto instance = Blocks::TraceInstance {};
         instance.mesh = meshIndex;
         instance.mask = letsLightThrough(gpuModel, material)
@@ -105,7 +197,8 @@ TraceGeometry makeTraceGeometry(const Model& model, const GpuModel& gpuModel)
                          gpuModel.instances[placement.drawInstance].worldMatrix);
         geometry.scene.instances.add(instance);
         geometry.placements.add(placement);
-        geometry.materials.add(traceMaterialOf(gpuModel, material));
+        geometry.materials.add(hasMaterial ? materials[material]
+                                           : Blocks::TraceMaterial {});
     };
 
     for (int i = 0; i < gpuModel.instances.size(); ++i)

@@ -632,6 +632,54 @@ auto tPointFit = test("BlocksShadows/aPointMapsFacesAreTheShadowMathsFaces") = [
     check(map.getGeneration() == generation + 2, "a new bias, a new pipeline");
 };
 
+auto tSpotCasters = test("BlocksShadows/aSpotMapCullsCastersToItsPyramid") = []
+{
+    auto spot = PunctualLight {};
+    spot.type = LightType::Spot;
+    spot.position = {0.f, 3.f, 0.f};
+    spot.direction = {0.f, -1.f, 0.f};
+    spot.outerConeAngle = 0.5f;
+
+    auto maps = SpotShadowMaps {{.size = 512, .numSpots = 1}};
+    maps.fitSpot(0, spot, {0.1f, 8.f});
+    auto frustum = maps.getCasterFrustum(0);
+
+    check(frustum.containsSphere({0.f, 1.f, 0.f}, 0.1f), "under the light");
+    check(!frustum.containsSphere({4.f, 1.f, 0.f}, 0.1f), "beside the cone");
+    check(frustum.containsSphere({4.f, 1.f, 0.f}, 3.5f), "reaching into it");
+    check(!frustum.containsSphere({0.f, 5.f, 0.f}, 0.1f), "behind the light");
+    check(!frustum.containsSphere({0.f, -6.f, 0.f}, 0.5f), "past the range");
+};
+
+auto tPointCasters = test("BlocksShadows/aPointMapsFacesShareOutItsCasters") = []
+{
+    auto map = PointShadowMap {{.size = 256}};
+    auto position = Vec3 {1.f, 2.f, -1.f};
+    map.fitAround(position, {0.05f, 6.f});
+
+    auto facesHolding = [&](const Vec3& offset, float radius)
+    {
+        auto faces = 0;
+
+        for (int face = 0; face < cubeFaceCount; ++face)
+            if (map.getCasterFrustum(face).containsSphere(position + offset, radius))
+                ++faces;
+
+        return faces;
+    };
+
+    for (auto sign: {-1.f, 1.f})
+    {
+        check(facesHolding({3.f * sign, 0.f, 0.f}, 0.1f) == 1);
+        check(facesHolding({0.f, 3.f * sign, 0.f}, 0.1f) == 1);
+        check(facesHolding({0.f, 0.f, 3.f * sign}, 0.1f) == 1);
+        check(facesHolding({3.f * sign, 3.f, 0.f}, 0.1f) == 2, "across an edge");
+        check(facesHolding({9.f * sign, 0.f, 0.f}, 0.5f) == 0, "past the range");
+    }
+
+    check(facesHolding({0.f, 0.f, 0.f}, 0.5f) == cubeFaceCount, "around the light");
+};
+
 auto tGeometry = test("BlocksMeshes/extractedMeshesTakeAnyVertexLayout") = []
 {
     auto options = MeshExtractionOptions {};
@@ -1157,4 +1205,510 @@ auto tRainOn = test("RainOnGlass/packsSizeSpeedTimeAndDown") = []
                       1e-6f),
           "down normalised");
     check(values.shape.w == 0.5f);
+};
+
+namespace BlocksTests
+{
+namespace
+{
+WaterSettings stirredWater()
+{
+    auto water = WaterSettings {};
+    water.enabled = true;
+    water.areaMinimum = {-10.f, -10.f};
+    water.areaMaximum = {10.f, 10.f};
+    water.rings.add({.centre = {0.5f, 0.25f}, .height = 0.002f});
+    return water;
+}
+
+WaterSettings onlyRings()
+{
+    auto water = stirredWater();
+    water.waveHeight = 0.f;
+    return water;
+}
+
+float tiltAlongRadius(const WaterSettings& water, float from, float to)
+{
+    auto steepest = 0.f;
+
+    for (int step = 0; step < 40; ++step)
+    {
+        auto values = waterValues(water, 0.03f * static_cast<float>(step));
+
+        for (auto radius = from; radius < to; radius += 0.004f)
+        {
+            auto sample = waterSurfaceAt(values, {0.5f + radius, 0.25f});
+            steepest = std::max(steepest, std::abs(sample.slopeX));
+        }
+    }
+
+    return steepest;
+}
+} // namespace
+} // namespace BlocksTests
+
+auto tWaterStill = test("BlocksWater/noWavesLeaveItFlatAndEvenlyLit") = []
+{
+    auto below = Vec3 {0.3f, -0.5f, 0.7f};
+    auto up = Vec3 {0.f, 1.f, 0.f};
+
+    auto calm = onlyRings();
+    calm.rings.clear();
+    auto values = waterValues(calm, 3.f);
+    check(nearlyEqual(waterNormalAt(values, {0.3f, 0.7f}), up, 1e-7f));
+    check(nearlyEqual(causticAt(values, below, up), 1.f, 1e-6f));
+
+    auto disabled = stirredWater();
+    disabled.enabled = false;
+    values = waterValues(disabled, 3.f);
+    check(nearlyEqual(waterNormalAt(values, {0.3f, 0.7f}), up, 1e-7f));
+    check(causticAt(values, below, up) == 1.f);
+
+    values = waterValues(stirredWater(), 3.f);
+    check(causticAt(values, {0.3f, 0.5f, 0.7f}, up) == 1.f, "above the water");
+    check(causticAt(values, {11.f, -0.5f, 0.7f}, up) == 1.f, "beside the pool");
+    check(causticAt(values, below, up) != 1.f);
+};
+
+auto tWaterSlopes = test("BlocksWater/slopesAndCurvesFollowTheHeight") = []
+{
+    constexpr auto step = 0.002f;
+    auto water = stirredWater();
+    water.rings[0].reach = 1000.f;
+    auto worstSlope = 0.f;
+    auto worstCurve = 0.f;
+
+    for (int i = 0; i < 200; ++i)
+    {
+        auto x = 0.8f + 0.013f * static_cast<float>(i);
+        auto z = 0.6f - 0.007f * static_cast<float>(i);
+        auto values = waterValues(water, 0.05f * static_cast<float>(i));
+        auto here = waterSurfaceAt(values, {x, z});
+        auto right = waterSurfaceAt(values, {x + step, z});
+        auto left = waterSurfaceAt(values, {x - step, z});
+        auto far = waterSurfaceAt(values, {x, z + step});
+        auto near = waterSurfaceAt(values, {x, z - step});
+        auto change = [](float after, float before)
+        { return (after - before) / (2.f * step); };
+
+        worstSlope =
+            std::max({worstSlope,
+                      std::abs(change(right.height, left.height) - here.slopeX),
+                      std::abs(change(far.height, near.height) - here.slopeZ)});
+        worstCurve =
+            std::max({worstCurve,
+                      std::abs(change(right.slopeX, left.slopeX) - here.curveXX),
+                      std::abs(change(far.slopeZ, near.slopeZ) - here.curveZZ)});
+    }
+
+    check(worstSlope < 0.004f, "slopes, whose waves reach about 0.1");
+    check(worstCurve < 0.6f, "curves, but for the warp's own, of about 4");
+};
+
+auto tWaterTime = test("BlocksWater/ringsRepeatEveryPeriodAndWavesMoveSmoothly") = []
+{
+    auto water = onlyRings();
+    auto point = Vec2 {0.8f, 0.3f};
+    auto heightAt = [&](const WaterSettings& settings, float seconds)
+    { return waterSurfaceAt(waterValues(settings, seconds), point).height; };
+
+    check(nearlyEqual(heightAt(water, 1.3f),
+                      heightAt(water, 1.3f + water.rings[0].period),
+                      1e-6f));
+    check(std::abs(heightAt(water, 1.3f) - heightAt(water, 1.45f)) > 1e-5f);
+
+    auto stirred = stirredWater();
+    auto largestStep = 0.f;
+
+    for (int i = 0; i < 2000; ++i)
+    {
+        auto seconds = 0.002f * static_cast<float>(i);
+        auto moved =
+            heightAt(stirred, seconds + 0.002f) - heightAt(stirred, seconds);
+        largestStep = std::max(largestStep, std::abs(moved));
+    }
+
+    check(largestStep < 2e-4f, "no jump where a phase wraps");
+};
+
+auto tWaterRings = test("BlocksWater/ringsDieAwayAndLieFlatAtTheirCentre") = []
+{
+    auto water = onlyRings();
+    auto near = tiltAlongRadius(water, 0.05f, 0.4f);
+    auto far = tiltAlongRadius(water, 2.f, 2.4f);
+    check(near > 0.03f);
+    check(far < near * 0.12f);
+    check(tiltAlongRadius(water, 0.f, 0.002f) < near * 0.1f);
+
+    for (int i = 0; i < maxWaterRings + 4; ++i)
+        water.rings.add(WaterRing {});
+
+    auto unread = waterValues(water, 0.f);
+    check(unread.ringPhases.at(1, 3) > 0.f, "the most it holds, and no more");
+};
+
+auto tWaterCaustics = test("BlocksWater/causticsMoveLightWithoutMakingAny") = []
+{
+    for (auto focus: {1.f, 3.f, 5.f})
+    {
+        auto water = stirredWater();
+        water.causticStrength = 1.f;
+        water.causticFadeDepth = 100.f;
+        water.causticFocus = focus;
+        water.rings[0].height = WaterRing {}.height;
+        auto values = waterValues(water, 4.f);
+        auto toLight = normalize(Vec3 {0.4f, 1.f, -0.2f});
+        auto total = 0.f;
+        auto brightest = 0.f;
+        constexpr auto side = 240;
+
+        for (int row = 0; row < side; ++row)
+            for (int column = 0; column < side; ++column)
+            {
+                auto world = Vec3 {-4.f + 8.f * static_cast<float>(column) / side,
+                                   -0.5f,
+                                   -4.f + 8.f * static_cast<float>(row) / side};
+                auto light = causticAt(values, world, toLight);
+                total += light;
+                brightest = std::max(brightest, light);
+            }
+
+        check(std::abs(total / (side * side) - 1.f) < 0.05f, "the mean is kept");
+        check(brightest > 1.1f + 0.2f * focus, "sharper with more focus");
+        check(brightest < 1.f / WaterField::focusSoftness + 0.1f, "and bounded");
+    }
+
+    auto deep = stirredWater();
+    deep.causticFadeDepth = 0.2f;
+    auto up = Vec3 {0.f, 1.f, 0.f};
+    check(nearlyEqual(
+              causticAt(waterValues(deep, 4.f), {0.f, -3.f, 0.f}, up), 1.f, 1e-3f),
+          "faded out in the depths");
+};
+
+namespace BlocksTests
+{
+namespace
+{
+ParticleField wanderingField()
+{
+    auto field = ParticleField {};
+    field.centre = {3.f, 1.f, -2.f};
+    field.halfExtents = {2.f, 1.f, 0.5f};
+    field.count = 400;
+    field.drift = {0.4f, 0.1f, -0.2f};
+    field.wanderAmplitude = 0.3f;
+    field.wanderSpeed = 0.4f;
+    field.lifetime = 5.f;
+    return field;
+}
+
+bool holds(const Bounds& bounds, const Vec3& point)
+{
+    return min(bounds.minimum, point) == bounds.minimum
+           && max(bounds.maximum, point) == bounds.maximum;
+}
+
+PunctualLight lampAt(const Vec3& position, float intensity)
+{
+    auto light = PunctualLight {};
+    light.type = LightType::Point;
+    light.position = position;
+    light.intensity = intensity;
+    return light;
+}
+} // namespace
+} // namespace BlocksTests
+
+auto tParticlesStay = test("BlocksParticles/staysInsideTheBoxAtAnyTime") = []
+{
+    auto field = wanderingField();
+    auto bounds = getParticleBounds(field);
+    auto inside = 0;
+    auto spread = Bounds {};
+
+    for (auto seconds: {0.f, 1.7f, 61.f, 3600.f})
+        for (int index = 0; index < field.count; ++index)
+        {
+            auto state = getParticleAt(field, index, seconds);
+            spread.include(state.position);
+            inside += holds(bounds, state.position) && state.brightness >= 0.f
+                              && state.brightness <= 1.f
+                              && state.radius >= field.minSize * 0.5f
+                              && state.radius <= field.maxSize * 0.5f
+                          ? 1
+                          : 0;
+        }
+
+    check(inside == field.count * 4, "in the box, the size and brightness ranges");
+    auto reached = spread.maximum - spread.minimum;
+    check(reached.x > 3.2f && reached.y > 1.6f && reached.z > 0.8f,
+          "and they fill it");
+};
+
+auto tParticlesDefocus = test("BlocksParticles/defocusConservesTheirLight") = []
+{
+    using namespace ParticleDefocus;
+
+    auto meanOf = [](auto&& falloff)
+    {
+        constexpr auto steps = 20000;
+        auto total = 0.0;
+
+        for (int i = 0; i < steps; ++i)
+            total += falloff((static_cast<float>(i) + 0.5f) / steps);
+
+        return static_cast<float>(total / steps);
+    };
+
+    auto emissive = meanOf([](float inside) { return emissiveFalloff(inside); });
+    auto emissiveDisc =
+        meanOf([](float inside) { return discFalloff(inside, emissiveMean); });
+    auto lit = meanOf([](float inside) { return litFalloff(inside); });
+    auto litDisc = meanOf([](float inside) { return discFalloff(inside, litMean); });
+    check(nearlyEqual(emissive, emissiveDisc, 1e-4f), "an emissive one's disc");
+    check(nearlyEqual(lit, litDisc, 1e-4f), "a lit one's disc");
+
+    auto sharp = defocus(3.f, 0.f, 1.f / 3.f);
+    check(sharp.radius == 3.f && sharp.dimming == 1.f && sharp.discShare == 0.f,
+          "in focus it is as it was");
+
+    auto previous = sharp;
+
+    for (int step = 1; step <= 48; ++step)
+    {
+        auto sprite = defocus(3.f, step * 0.25f, 1.f / 3.f);
+        check(
+            nearlyEqual(sprite.dimming * sprite.radius * sprite.radius, 9.f, 1e-3f));
+        check(sprite.radius > previous.radius);
+        check(sprite.discShare >= previous.discShare);
+        previous = sprite;
+    }
+
+    check(nearlyEqual(previous.radius, 13.f, 1e-4f), "its core and the blur");
+    check(previous.discShare == 1.f);
+};
+
+namespace BlocksTests
+{
+namespace
+{
+constexpr auto lensWidth = 1600;
+constexpr auto lensHeight = 900;
+
+LensSettings strongLens()
+{
+    auto settings = LensSettings {};
+    settings.enabled = true;
+    settings.vignette = 0.5f;
+    settings.chromaticAberration = 0.01f;
+    settings.grain = 0.2f;
+    return settings;
+}
+} // namespace
+} // namespace BlocksTests
+
+auto tLensVignette = test("BlocksLens/vignetteFallsFromOneAtTheCentre") = []
+{
+    for (auto roundness: {0.f, 0.5f, 1.f})
+    {
+        auto settings = strongLens();
+        settings.vignetteRoundness = roundness;
+        auto lens = packLens(settings, lensWidth, lensHeight, 0.f);
+        auto previous = vignetteAt(lens, {0.5f, 0.5f});
+        check(previous == 1.f);
+
+        for (int step = 1; step <= 50; ++step)
+        {
+            auto along = 0.5f + 0.01f * static_cast<float>(step);
+            auto falloff = vignetteAt(lens, {along, along});
+            check(falloff < previous);
+            previous = falloff;
+        }
+
+        check(nearlyEqual(previous, 0.64f, 1e-3f), "cos^4 at the corner");
+    }
+
+    auto round = packLens(strongLens(), lensWidth, lensHeight, 0.f);
+    check(nearlyEqual(vignetteAt(round, {0.5f + 0.225f, 0.5f}),
+                      vignetteAt(round, {0.5f, 0.5f + 0.4f}),
+                      1e-4f),
+          "a circle in pixels");
+
+    auto off = packLens({}, lensWidth, lensHeight, 0.f);
+    check(vignetteAt(off, {0.f, 0.f}) == 1.f);
+};
+
+auto tLensAberration = test("BlocksLens/aberrationGrowsFromNoneAtTheCentre") = []
+{
+    auto lens = packLens(strongLens(), lensWidth, lensHeight, 0.f);
+    auto pixelsAt = [&](const Vec2& uv)
+    {
+        auto parting = aberrationAt(lens, uv);
+        return std::hypot(parting.x * lensWidth, parting.y * lensHeight);
+    };
+
+    check(pixelsAt({0.5f, 0.5f}) == 0.f);
+    check(nearlyEqual(pixelsAt({1.f, 1.f}), 9.f, 1e-2f), "a hundredth of 900");
+    check(nearlyEqual(pixelsAt({0.75f, 0.75f}), 2.25f, 1e-2f), "a quarter half way");
+
+    auto total = Vec3 {};
+
+    for (int tap = 0; tap < LensMaths::aberrationTaps; ++tap)
+        total = total + LensMaths::aberrationWeights(tap);
+
+    check(nearVec3(total, {1.f, 1.f, 1.f}), "no channel gains light");
+};
+
+auto tLensGrain = test("BlocksLens/grainKeepsTheMean") = []
+{
+    for (auto grey: {0.02f, 0.18f, 0.5f, 0.97f})
+    {
+        auto lens = packLens(strongLens(), lensWidth, lensHeight, 1.f);
+        auto colour = Vec3 {grey, grey, grey};
+        auto total = 0.0;
+        auto furthest = 0.f;
+        auto inRange = true;
+        constexpr auto side = 300;
+
+        for (int y = 0; y < side; ++y)
+            for (int x = 0; x < side; ++x)
+            {
+                auto value = grainedColour(lens, colour, x, y).x;
+                total += value;
+                furthest = std::max(furthest, std::abs(value - grey));
+                inRange = inRange && value >= 0.f && value <= 1.f;
+            }
+
+        auto mean = static_cast<float>(total / (side * side));
+        check(nearlyEqual(mean, grey, 1e-3f), "the mean stays");
+        check(furthest > 0.005f && furthest <= 0.2f, "but it moves");
+        check(inRange, "without clipping");
+    }
+
+    auto black =
+        grainedColour(packLens(strongLens(), 64, 64, 0.f), {0.f, 0.f, 0.f}, 3, 4);
+    check(black.x == 0.f, "black stays black");
+};
+
+auto tLensStreaks = test("BlocksLens/streaksShareOutTheirLight") = []
+{
+    auto total = 0.f;
+
+    for (int tap = 0; tap < lensStreakTaps; ++tap)
+        total += 2.f * lensStreakWeight(tap);
+
+    check(nearlyEqual(total, 1.f, 1e-4f));
+    check(lensStreakWeight(0) > lensStreakWeight(lensStreakTaps - 1) * 20.f);
+
+    auto star = LensStreakSettings {};
+    check(lensStreakLines(star) == 3);
+    auto flat = lensStreakStep(star, 0, lensWidth, lensHeight);
+    check(
+        nearlyEqual(flat.x * lensWidth * lensStreakTaps, 0.12f * lensHeight, 1e-2f),
+        "an arm's length");
+    check(flat.y == 0.f);
+
+    star.points = 2;
+    check(lensStreakLines(star) == 1);
+};
+
+auto tParticlesFade = test("BlocksParticles/noParticleJumpsWhileItIsVisible") = []
+{
+    auto field = wanderingField();
+    constexpr auto step = 1.f / 60.f;
+    auto jumps = 0;
+
+    for (int index = 0; index < 60; ++index)
+        for (int frame = 0; frame < 900; ++frame)
+        {
+            auto before = getParticleAt(field, index, frame * step);
+            auto after = getParticleAt(field, index, (frame + 1) * step);
+            auto visible = std::max(before.brightness, after.brightness) > 0.05f;
+            auto moved = length(after.position - before.position);
+            jumps += visible && moved > 0.1f ? 1 : 0;
+        }
+
+    check(jumps == 0, "wrapping and respawning happen in the dark");
+};
+
+auto tParticlesSeeds = test("BlocksParticles/aSeedPicksItsOwnParticles") = []
+{
+    auto field = wanderingField();
+    auto other = field;
+    other.seed = 2;
+
+    auto first = getParticleAt(field, 7, 2.f).position;
+    check(first == getParticleAt(field, 7, 2.f).position, "the same every time");
+    check(first != getParticleAt(other, 7, 2.f).position);
+    check(first != getParticleAt(field, 8, 2.f).position);
+};
+
+auto tParticlesPacked = test("BlocksParticles/packsTheFieldForTheShader") = []
+{
+    auto field = wanderingField();
+    field.wanderAmplitude = 0.7f;
+    field.minSize = 0.04f;
+    field.maxSize = 0.02f;
+    field.flickerDepth = 3.f;
+    field.colour = {1.f, 0.5f, 0.f};
+    field.intensity = 4.f;
+
+    auto packed = packParticleField(field, 9.f);
+    check(packed.centre == Vec4 {3.f, 1.f, -2.f, 9.f}, "the centre and the time");
+    check(nearVec3(packed.wander.xyz(), {0.7f, 0.7f, 0.5f}),
+          "the wander fits the box");
+    check(nearVec3(packed.reach.xyz(), {1.3f, 0.3f, 0.f}), "the path what is left");
+    check(packed.drift.z == 0.f, "no drift along an axis without a path");
+    check(nearlyEqual(packed.shape.x, 0.02f) && packed.shape.x == packed.shape.y,
+          "radii in order");
+    check(packed.shape.w == 1.f, "the flicker clamped");
+    check(nearVec3(packed.colour.xyz(), {4.f, 2.f, 0.f}));
+
+    field.lifetime = 0.f;
+    packed = packParticleField(field, 9.f);
+    check(packed.drift.w == 0.f && packed.wander.w == 0.f, "no lives, no fade");
+};
+
+auto tParticlesCount = test("BlocksParticles/countsWhatCanBeSeen") = []
+{
+    auto field = wanderingField();
+    check(getParticleCount(field) == 400);
+
+    field.count = maxParticlesPerField * 2;
+    check(getParticleCount(field) == maxParticlesPerField);
+
+    field.intensity = 0.f;
+    check(getParticleCount(field) == 0, "no light, no particles");
+    check(!drawsAnyParticles({}), "none in an empty list");
+};
+
+auto tParticlesLights = test("BlocksParticles/takesTheLightsThatReachItMost") = []
+{
+    auto field = wanderingField();
+    auto lights = Vector<PunctualLight> {};
+    lights.add(PunctualLight {});
+    lights.add(lampAt({3.f, 1.f, 40.f}, 50.f));
+    lights.add(lampAt({3.f, 3.f, -2.f}, 5.f));
+
+    auto outOfRange = lampAt({3.f, 30.f, -2.f}, 5000.f);
+    outOfRange.range = 5.f;
+    lights.add(outOfRange);
+
+    auto pick = [&]
+    {
+        return pickParticleLights(
+            Span<const PunctualLight>(lights.data(), lights.size()), field);
+    };
+
+    auto picked = pick();
+    check(picked.size() == 2, "neither the sun nor a lamp out of range");
+    check(picked[0] == 2 && picked[1] == 1, "the brightest there first");
+
+    for (int index = 0; index < maxParticleLights + 3; ++index)
+        lights.add(lampAt({3.f, 1.f, -2.f}, 100.f));
+
+    check(pick().size() == maxParticleLights);
+    check(pick()[0] == 4);
 };

@@ -15,10 +15,12 @@ class ComposedProgram : public GPU::ShaderProgram
 public:
     using GPU::ShaderProgram::constant;
     using GPU::ShaderProgram::ifThen;
+    using GPU::ShaderProgram::instanceId;
     using GPU::ShaderProgram::instanceInput;
     using GPU::ShaderProgram::loop;
     using GPU::ShaderProgram::overrideConstant;
     using GPU::ShaderProgram::setFragment;
+    using GPU::ShaderProgram::setPosition;
     using GPU::ShaderProgram::var;
     using GPU::ShaderProgram::varying;
     using GPU::ShaderProgram::vertexInput;

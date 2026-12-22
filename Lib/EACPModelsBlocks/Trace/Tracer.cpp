@@ -32,6 +32,13 @@ bool valid(const std::optional<GPU::Buffer>& buffer)
     return buffer.has_value() && buffer->isValid();
 }
 
+bool sameInstance(const TraceInstance& a, const TraceInstance& b)
+{
+    return a.id == b.id && a.mask == b.mask
+           && std::equal(
+               a.transform.data(), a.transform.data() + 16, b.transform.data());
+}
+
 OwningPointer<GPU::BottomLevelAccelerationStructure>
     makeMeshStructure(const GPU::BufferRange& vertices,
                       int vertexCount,
@@ -138,8 +145,7 @@ bool Tracer::setScene(const TraceScene& scene)
                             [](const GPU::AccelerationStructureInstance& instance)
                             { return instance.geometry->isValid(); });
 
-    hasScene = structuresValid && topLevel->isValid() && valid(instanceRows)
-               && valid(instanceBases);
+    hasScene = structuresValid && topLevel->isValid();
     return hasScene;
 }
 
@@ -196,41 +202,77 @@ void Tracer::placeInstances()
     structureInstances.add({Mat4 {}, emptyMesh.get(), 0u, 0u});
 }
 
-// Rewrites the records the closest-hit kernel rebuilds normals and ids from,
-// in the order structureInstances places them.
+// The records the closest-hit kernel rebuilds normals and ids from, in the
+// order structureInstances places them.
 void Tracer::writeInstanceRecords()
 {
-    auto rows = Vector<Vec4> {};
-    auto bases = Vector<std::uint32_t> {};
+    instanceRows.clear();
+    instanceBases.clear();
+    orderedRows = {};
+    orderedBases = {};
+    boundRows = nullptr;
+    boundBases = nullptr;
 
-    for (auto index: placed)
+    for (int i = 0; i < placed.size(); ++i)
+        writeInstanceRecord(i);
+
+    if (placed.empty())
     {
-        const auto& instance = instances[index];
-        const auto& mesh = meshes[instance.mesh];
-        auto toObject = instance.transform.inverted();
-
-        for (int row = 0; row < 3; ++row)
-            rows.add(rowOf(toObject, row));
-
-        bases.add(static_cast<std::uint32_t>(mesh.firstVertex));
-        bases.add(static_cast<std::uint32_t>(mesh.firstTriangle));
-        bases.add(instance.id);
-        bases.add(0u);
+        instanceRows.add(InstanceRows {});
+        instanceBases.add(InstanceBases {});
     }
+}
 
-    auto sameSize = valid(instanceRows) && !rows.empty()
-                    && instanceRows->size()
-                           == static_cast<std::int64_t>(rows.size() * sizeof(Vec4));
+void Tracer::writeInstanceRecord(int place)
+{
+    const auto& instance = instances[placed[place]];
+    const auto& mesh = meshes[instance.mesh];
+    auto toObject = instance.transform.inverted();
 
-    if (sameSize)
-    {
-        instanceRows->update(rows.data(), instanceRows->size());
-        instanceBases->update(bases.data(), instanceBases->size());
-        return;
-    }
+    auto rows = InstanceRows {};
 
-    instanceRows = storageOf(rows);
-    instanceBases = storageOf(bases);
+    for (int row = 0; row < 3; ++row)
+        rows.rows[row] = rowOf(toObject, row);
+
+    auto bases = InstanceBases {static_cast<std::uint32_t>(mesh.firstVertex),
+                                static_cast<std::uint32_t>(mesh.firstTriangle),
+                                instance.id};
+
+    instanceRows.write(place, &rows, 1);
+    instanceBases.write(place, &bases, 1);
+}
+
+void Tracer::syncInstanceRecords(GPU::Frame&)
+{
+    boundRows = instanceRows.sync();
+    boundBases = instanceBases.sync();
+    recordsWritten =
+        std::max(instanceRows.lastUploadCount(), instanceBases.lastUploadCount());
+}
+
+void Tracer::syncInstanceRecords(GPU::CommandBuffer&)
+{
+    auto changed = orderedRows.copied < instanceRows.getLatestWrite()
+                   || orderedBases.copied < instanceBases.getLatestWrite();
+    recordsWritten = changed ? instanceRows.size() : 0;
+    boundRows = copyOrdered(orderedRows, instanceRows);
+    boundBases = copyOrdered(orderedBases, instanceBases);
+}
+
+template <typename T>
+const GPU::Buffer* Tracer::copyOrdered(OrderedRecords& target,
+                                       const GPU::RetainedInstances<T>& source)
+{
+    auto bytes = static_cast<std::int64_t>(source.size() * sizeof(T));
+
+    if (!valid(target.buffer))
+        target.buffer = GPU::Device::shared().makeBuffer(
+            source.data(), bytes, GPU::BufferUsage::Storage);
+    else if (target.copied < source.getLatestWrite())
+        target.buffer->update(source.data(), bytes);
+
+    target.copied = source.getLatestWrite();
+    return &*target.buffer;
 }
 
 bool Tracer::updateInstances(Span<const TraceInstance> updated)
@@ -243,18 +285,20 @@ bool Tracer::updateInstances(Span<const TraceInstance> updated)
         if (updated[i].mesh != instances[i].mesh)
             return false;
 
-    for (int i = 0; i < instances.size(); ++i)
-        instances[i] = updated[i];
-
     for (int i = 0; i < placed.size(); ++i)
     {
-        const auto& instance = instances[placed[i]];
-        structureInstances[i].transform = instance.transform;
-        structureInstances[i].mask = instance.mask;
+        auto index = placed[i];
+
+        if (sameInstance(updated[index], instances[index]))
+            continue;
+
+        instances[index] = updated[index];
+        structureInstances[i].transform = instances[index].transform;
+        structureInstances[i].mask = instances[index].mask;
+        writeInstanceRecord(i);
+        topLevelWork = std::max(topLevelWork, Work::Refit);
     }
 
-    writeInstanceRecords();
-    topLevelWork = std::max(topLevelWork, Work::Refit);
     return true;
 }
 
@@ -284,6 +328,7 @@ void Tracer::record(Recording& recording)
         return;
 
     prepareKernels();
+    syncInstanceRecords(recording);
 
     auto recordWork = [&](auto& structure, Work work, auto&&... instancesToPlace)
     {
@@ -325,7 +370,8 @@ void Tracer::prepare(GPU::CommandBuffer& commands)
 bool Tracer::isReady() const
 {
     return hasScene && topLevelWork == Work::None && topLevel->isBuilt()
-           && closestHit && closestHit->isValid() && anyHit->isValid();
+           && boundRows != nullptr && boundBases != nullptr && closestHit
+           && closestHit->isValid() && anyHit->isValid();
 }
 
 void Tracer::trace(GPU::ComputePass& pass,
@@ -351,8 +397,8 @@ void Tracer::trace(GPU::ComputePass& pass,
         {
             closestHit->positions = *positions;
             closestHit->indices = *indices;
-            closestHit->instances = *instanceRows;
-            closestHit->instanceBases = *instanceBases;
+            closestHit->instances = *boundRows;
+            closestHit->instanceBases = *boundBases;
             dispatchChunk(pass, *closestHit, rayRange, resultRange, count, options);
         }
         else

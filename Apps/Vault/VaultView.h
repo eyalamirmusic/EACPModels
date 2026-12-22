@@ -1,8 +1,9 @@
 #pragma once
 
-#include "FrameBench.h"
 #include "VaultExhibits.h"
 #include "VaultLook.h"
+
+#include <EACPModelsUI/EACPModelsUI.h>
 
 #include <eacp/GPU/GPU.h>
 #include <eacp/Graphics/Graphics.h>
@@ -22,8 +23,9 @@ namespace VaultDemo
 // haze, D depth of field (the fly-through's only, focused on the exhibit in
 // the middle of the picture), = and - change the exposure compensation, U
 // cycles the render scale: automatic (each quality draws about its
-// renderPixelBudgetFor pixels and upscales the rest), 1, 0.75 and 0.5. Ray
-// tracing starts off where rayTracingIsAffordable says no.
+// renderPixelBudgetFor pixels and upscales the rest), 100%, 75%, 67% and
+// 50%. The Settings button sets that, ray tracing and the light shafts on
+// screen. Ray tracing starts off where rayTracingIsAffordable says no.
 struct VaultView final : TouchNavigable<GPU::GPUView>
 {
     // Opens file, or the vault the app carries when none is given.
@@ -69,6 +71,8 @@ struct VaultView final : TouchNavigable<GPU::GPUView>
     OrbitLimits navigation;
     RenderOptions options;
     Renderer renderer;
+    RenderResolution resolution {quality};
+    Controls::SettingsOverlay settings {*this, resolution};
 
 private:
     void useOrbitCamera();
@@ -80,15 +84,10 @@ private:
     void updateScene(Threads::FrameTime time);
     void renderScene(GPU::Frame& frame);
     void enterFullScreen();
-    void chooseRenderScale(Graphics::Point pixelSize);
-    void cycleRenderScale();
-    std::string describeRenderScale() const;
-    BenchFrame drawnFrame(Graphics::Point pixelSize) const;
     void reportDrawnFrame(const BenchFrame& drawn);
 
     FrameBench bench;
     bool wantsFullScreen = false;
-    std::optional<float> fixedRenderScale;
     BenchFrame reportedFrame;
     std::string error;
     std::string shownTitle;

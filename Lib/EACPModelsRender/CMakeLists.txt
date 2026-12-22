@@ -4,8 +4,11 @@ target_sources(eacp-models-render PRIVATE
         AnimatedModel.cpp
         Analysis/ImageAnalysis.cpp
         Analysis/ImageComparison.cpp
+        Bench/FrameBench.cpp
+        Capture/Still.cpp
         Deformation.cpp
         DeviceQuality.cpp
+        DrawCulling.cpp
         Environment/EnvironmentLighting.cpp
         Environment/SkyRenderer.cpp
         FlyThroughCamera.cpp
@@ -20,8 +23,10 @@ target_sources(eacp-models-render PRIVATE
         OrbitCamera.cpp
         PbrBinding.cpp
         PoseDeformation.cpp
+        RenderResolution.cpp
         Renderer.cpp
         Shadows/ShadowRenderer.cpp
+        Shadows/ShadowView.cpp
         SkeletonOverlay.cpp
         Tonemap.cpp
         Tracing/TracedScene.cpp
