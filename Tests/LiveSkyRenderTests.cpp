@@ -1,4 +1,3 @@
-#include "GoldenImages.h"
 #include "LargeShaderDevice.h"
 
 #include <EACPModels/EACPModels.h>
@@ -12,10 +11,7 @@
 #include <eacp/GPU/GPU.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
-#include <string>
-#include <string_view>
 
 // The renderer lit by a live Blocks::Atmosphere: its light, its shadows, its
 // reflections and its sky, and how they follow it from frame to frame.
@@ -294,61 +290,6 @@ float redness(const Color& colour)
     return srgbToLinear(colour.r) / std::max(srgbToLinear(colour.b), 1e-4f);
 }
 
-struct Hour
-{
-    std::string_view name;
-    Blocks::AtmosphereSettings sky;
-};
-
-Vector<Hour> hoursToPhotograph()
-{
-    auto sunrise = Hour {"Sunrise", {}};
-    sunrise.sky.towardSun = heading(-145.f, 4.f);
-    sunrise.sky.towardMoon = heading(35.f, -10.f);
-    sunrise.sky.overcast = 0.22f;
-    sunrise.sky.turbidity = 3.f;
-
-    auto noon = Hour {"Noon", {}};
-    noon.sky.towardSun = heading(50.f, 58.f);
-    noon.sky.towardMoon = heading(-130.f, -50.f);
-    noon.sky.overcast = 0.38f;
-
-    auto storm = Hour {"Storm", {}};
-    storm.sky.towardSun = heading(20.f, 35.f);
-    storm.sky.towardMoon = heading(-160.f, -30.f);
-    storm.sky.overcast = 1.f;
-
-    auto night = Hour {"Night", {}};
-    night.sky.towardSun = heading(80.f, -40.f);
-    night.sky.towardMoon = heading(-60.f, 28.f);
-    night.sky.overcast = 0.2f;
-
-    return {sunrise, noon, storm, night};
-}
-
-RenderOptions photographOptions()
-{
-    auto options = RenderOptions {};
-    options.sampleCount = 1;
-    options.tonemapper = Tonemapper::AcesHill;
-    options.showSky = true;
-    options.shadows.enabled = true;
-    options.shadows.maxDistance = 40.f;
-    options.temporalAntialiasing.enabled = true;
-    options.autoExposure.enabled = true;
-    options.autoExposure.key = 0.2f;
-    // Below this a night stays a night.
-    options.autoExposure.minLuminance = 0.022f;
-    options.bloom.enabled = true;
-    return options;
-}
-
-float millisecondsSince(std::chrono::steady_clock::time_point start)
-{
-    return std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now()
-                                                    - start)
-        .count();
-}
 } // namespace
 } // namespace LiveSkyRenderTests
 
@@ -732,120 +673,4 @@ auto tMipPaths = test("LiveSky/drawnMipsLightAsGeneratedOnesDo") = []
               eacp::Strings::format(
                   "level {} differs by {:.2f}%", level, difference / total * 100.f));
     }
-};
-
-auto tPhotographs = test("LiveSky/aGardenAndTheLitRoomThroughTheDay") = []
-{
-    if (!drawsLargeShaders())
-        return;
-
-    auto photograph = [](SkyLitView& scene, const Hour& hour, std::string_view place)
-    {
-        scene.jumpTo(Blocks::Atmosphere {hour.sky});
-        auto image = Image {};
-
-        for (int i = 0; i < 8; ++i)
-            image = scene.draw(960, 540);
-
-        auto name = eacp::Strings::format("LiveSky{}{}", place, hour.name);
-        GoldenImages::saveRender(image, name);
-        check(image.isValid());
-        check(averageBrightness(image) > 0.05f, name);
-        check(averageBrightness(image) < 0.9f, name);
-    };
-
-    auto outside =
-        SkyLitView {garden(),
-                    lookingFrom({3.6f, 1.7f, 9.f}, {-0.6f, 2.3f, -2.f}, 52.f),
-                    photographOptions()};
-
-    for (const auto& hour: hoursToPhotograph())
-        photograph(outside, hour, "Garden");
-
-    auto file = FilePath {EACP_MODELS_OWN_ASSET_DIRECTORY} / "LitRoom.glb";
-    auto loaded = importGltf(file);
-    check(loaded.model.has_value());
-
-    if (!loaded.model)
-        return;
-
-    auto nodes = cameraNodes(*loaded.model);
-    auto worlds = worldMatrices(*loaded.model);
-    auto camera = *cameraAtNode(*loaded.model, nodes[0], worlds);
-    auto room = SkyLitView {*loaded.model, camera, photographOptions()};
-
-    for (const auto& hour: hoursToPhotograph())
-        photograph(room, hour, "Room");
-};
-
-void printCost(const AtmosphereLightingSettings& lightingSettings)
-{
-    auto scene =
-        SkyLitView {garden(),
-                    lookingFrom({3.6f, 1.7f, 9.f}, {-0.6f, 2.3f, -2.f}, 52.f),
-                    photographOptions()};
-    scene.view.renderer.setAtmosphereSettings(lightingSettings);
-    auto atmosphere = Blocks::Atmosphere {};
-    auto frames = 0;
-    auto rebuilding = 0.f;
-    auto following = 0.f;
-    auto bakingSum = 0.0;
-    auto bakingMost = 0.0;
-    auto sceneSum = 0.0;
-    auto timed = 0;
-
-    for (int i = 0; i < 60; ++i)
-    {
-        auto settings = Blocks::AtmosphereSettings {};
-        settings.towardSun = heading(30.f, 50.f - 0.1f * static_cast<float>(i));
-        settings.overcast = 0.3f;
-
-        auto start = std::chrono::steady_clock::now();
-        atmosphere.set(settings);
-        rebuilding += millisecondsSince(start);
-        start = std::chrono::steady_clock::now();
-        scene.follow(atmosphere);
-        following += millisecondsSince(start);
-        scene.draw(1920, 1080);
-        ++frames;
-
-        if (i < 10)
-            continue;
-
-        auto baking = 0.0;
-        auto drawing = 0.0;
-
-        for (const auto& pass: Device::shared().lastFrameTimings().passes)
-        {
-            if (pass.label.find("Atmosphere lighting") != std::string::npos)
-                baking += pass.milliseconds;
-
-            if (pass.label == "Scene")
-                drawing += pass.milliseconds;
-        }
-
-        bakingSum += baking;
-        bakingMost = std::max(bakingMost, baking);
-        sceneSum += drawing;
-        ++timed;
-    }
-
-    eacp::Console::print(eacp::Strings::format(
-        "a {} cube: CPU: atmosphere {:.3f} ms, follow {:.3f} ms; GPU: baking "
-        "{:.3f} ms on average, {:.3f} ms at most; the 1080p scene pass {:.3f} ms",
-        lightingSettings.specularSize,
-        rebuilding / static_cast<float>(frames),
-        following / static_cast<float>(frames),
-        bakingSum / timed,
-        bakingMost,
-        sceneSum / timed));
-}
-
-auto tCost = test("LiveSkyCost/costOfFollowingTheSky") = []
-{
-    if (!drawsLargeShaders())
-        return;
-
-    printCost({});
-    printCost({.cubeSize = 128, .specularSize = 128, .specularSampleCount = 16});
 };

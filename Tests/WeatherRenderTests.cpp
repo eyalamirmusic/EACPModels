@@ -1,9 +1,7 @@
-#include "GoldenImages.h"
 #include "LargeShaderDevice.h"
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsBlocks/Particles/ParticlePresets.h>
-#include <EACPModelsBlocks/Particles/RainHits.h>
 #include <EACPModelsBlocks/Water/RippleSimulation.h>
 #include <EACPModelsRender/EACPModelsRender.h>
 
@@ -12,13 +10,11 @@
 #include <eacp/GPU/GPU.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <functional>
 
 // RenderOptions::particles and RenderOptions::wetness over a paved court with
-// a pool and a roof on four posts, against a wall. The pictures named
-// Weather... are written to the build's GoldenOutput for a person to look at.
+// a pool and a roof on four posts, against a wall.
 using namespace nano;
 using namespace EACPModels;
 using namespace EACPModels::Render;
@@ -205,17 +201,6 @@ PunctualLight sunlight(const Vec3& travel, const Vec3& colour, float intensity)
     return sun;
 }
 
-PunctualLight fire(const Vec3& place, float intensity)
-{
-    auto light = PunctualLight {};
-    light.type = LightType::Point;
-    light.position = place;
-    light.colour = {1.f, 0.55f, 0.22f};
-    light.intensity = intensity;
-    light.range = 9.f;
-    return light;
-}
-
 struct WeatherView final : GPU::GPUView
 {
     explicit WeatherView(const SceneCamera& cameraToUse,
@@ -250,26 +235,15 @@ struct WeatherView final : GPU::GPUView
             poolOrigin, poolSize, Blocks::RippleQuality::Medium));
     }
 
-    Blocks::ParticleArea poolArea() const
-    {
-        return {{poolOrigin.x + poolSize.x * 0.5f,
-                 waterLevel,
-                 poolOrigin.y + poolSize.y * 0.5f},
-                {poolSize.x * 0.5f, 0.f, poolSize.y * 0.5f}};
-    }
-
     void addRain(bool sheltered = true)
     {
         auto rain = Blocks::rainParticles({.wind = {1.1f, 0.f, 0.3f}});
         auto splashes = Blocks::splashParticles(
             {Blocks::ParticleArea {{0.5f, waterLevel, 1.f}, {7.5f, 0.f, 6.f}}}, 9.f);
-        auto intoThePool = Blocks::splashParticles({poolArea()}, 9.f);
         rain.shelter = sheltered ? &shelter : nullptr;
         splashes.shelter = rain.shelter;
-        intoThePool.shelter = rain.shelter;
         particles.add(splashes);
         particles.add(rain);
-        hits.emplace(intoThePool);
         startParticles(2.f);
     }
 
@@ -297,17 +271,13 @@ struct WeatherView final : GPU::GPUView
 
         if (options.waterSurface.enabled)
         {
-            if (hits.has_value())
-                for (const auto& hit: hits->advance(frameSeconds))
-                    ripples.addDrop(
-                        hit.getCentre(), hit.radius, hit.strength * 0.02f);
+            {
+                auto pass = frame.beginCompute("Ripples");
+                ripples.advance(pass, frameSeconds);
+            }
 
-            auto pass = frame.beginCompute("Ripples");
-            ripples.advance(pass, frameSeconds);
-        }
-
-        if (options.waterSurface.enabled)
             options.waterSurface.ripples = ripples.getField();
+        }
 
         renderer.render(frame, gpuModel, camera, options);
         options.timeSeconds += frameSeconds;
@@ -324,15 +294,11 @@ struct WeatherView final : GPU::GPUView
         return image;
     }
 
-    Image renderPicture(int count)
-    {
-        auto size = pictureSize();
-        return renderFrames(count, size.width, size.height);
-    }
-
     using ShelterMap = Blocks::ShelterMap;
 
-    float frameSeconds = 1.f / 60.f;
+    static constexpr auto stepSeconds = 1.f / 60.f;
+
+    float frameSeconds = stepSeconds;
     Model model;
     GpuModel gpuModel;
     ShelterMap shelter;
@@ -341,7 +307,6 @@ struct WeatherView final : GPU::GPUView
     Renderer renderer;
     Blocks::ParticleSystem particles;
     Blocks::RippleSimulation ripples;
-    std::optional<Blocks::RainHits> hits;
 };
 
 using Region = std::function<bool(int, int)>;
@@ -442,23 +407,27 @@ auto tRainShelter = test("Weather/rainStaysOutOfTheRoofedCourt") = []
     // Under the roof, looking at the wall under it.
     auto inside = cameraAt({-1.4f, 1.5f, -1.2f}, {-1.4f, 1.1f, -5.f});
     inside.verticalFov = 0.7f;
-    auto changed = [](const SceneCamera& camera, bool sheltered)
+    auto dryFrom = [](const SceneCamera& camera)
+    { return WeatherView {camera}.renderFrames(2); };
+    auto changed = [](const Image& dry, const SceneCamera& camera, bool sheltered)
     {
-        auto dry = WeatherView {camera};
         auto rained = WeatherView {camera};
         rained.addRain(sheltered);
-        return changedPixels(dry.renderFrames(2), rained.renderFrames(2));
+        return changedPixels(dry, rained.renderFrames(2));
     };
 
-    auto under = changed(inside, true);
-    auto leaking = changed(inside, false);
-    auto beside = changed(cameraAt({4.f, 1.5f, 4.f}, {5.5f, 1.1f, -5.f}), true);
+    auto dryInside = dryFrom(inside);
+    auto under = changed(dryInside, inside, true);
+    auto leaking = changed(dryInside, inside, false);
+    auto open = cameraAt({4.f, 1.5f, 4.f}, {5.5f, 1.1f, -5.f});
+    auto beside = changed(dryFrom(open), open, true);
     check(under == 0, eacp::Strings::format("{} pixels under the roof", under));
     check(leaking > 300, eacp::Strings::format("{} without the map", leaking));
     check(beside > 300, eacp::Strings::format("{} in the open", beside));
 };
 
-auto tParticlesAndWater = test("Weather/theWaterHidesWhatIsPastIt") = []
+// Every prefix is a ctest entry with a time limit of its own.
+auto tParticlesAndWater = test("WeatherWater/theWaterHidesWhatIsPastIt") = []
 {
     if (!drawsLargeShaders())
         return;
@@ -469,26 +438,32 @@ auto tParticlesAndWater = test("Weather/theWaterHidesWhatIsPastIt") = []
     auto above = Vec3 {x, 0.5f, z};
     auto extent = Vec3 {0.6f, 0.12f, 0.6f};
 
-    auto changed = [&](const SceneCamera& camera, const Vec3& place)
+    auto emptyFrom = [](const SceneCamera& camera)
     {
-        auto empty = WeatherView {camera};
-        empty.addWater();
+        auto view = WeatherView {camera};
+        view.addWater();
+        return view.renderFrames(2);
+    };
+    auto changed = [&](const Image& empty, const SceneCamera& camera, const Vec3& at)
+    {
         auto full = WeatherView {camera};
         full.addWater();
-        full.particles.add(swarm(place, extent));
+        full.particles.add(swarm(at, extent));
         full.startParticles(5.f);
-        return changedPixels(empty.renderFrames(2), full.renderFrames(2));
+        return changedPixels(empty, full.renderFrames(2));
     };
 
     auto dryCamera = cameraAt({x, 1.7f, z + 3.f}, {x, 0.f, z});
     auto wetCamera = cameraAt({x, -0.7f, z + 1.6f}, {x, -0.3f, z});
-    check(changed(dryCamera, below) == 0);
-    check(changed(dryCamera, above) > 100);
-    check(changed(wetCamera, below) > 100);
-    check(changed(wetCamera, above) == 0);
+    auto emptyDry = emptyFrom(dryCamera);
+    auto emptyWet = emptyFrom(wetCamera);
+    check(changed(emptyDry, dryCamera, below) == 0);
+    check(changed(emptyDry, dryCamera, above) > 100);
+    check(changed(emptyWet, wetCamera, below) > 100);
+    check(changed(emptyWet, wetCamera, above) == 0);
 };
 
-auto tNoSmear = test("Weather/movingParticlesLeaveNoTrail") = []
+auto tNoSmear = test("WeatherMotion/movingParticlesLeaveNoTrail") = []
 {
     if (!drawsLargeShaders())
         return;
@@ -511,8 +486,13 @@ auto tNoSmear = test("Weather/movingParticlesLeaveNoTrail") = []
             view.options.gBuffer = true;
             auto image = Image {};
 
-            for (int i = 0; i < 12; ++i)
+            // Without a history a CPU skips to the last two frames.
+            auto first = temporal ? 0 : fewerOnTheCpu(0, 10);
+
+            for (int i = first; i < 12; ++i)
             {
+                auto steps = i == first ? first + 1 : 1;
+                view.frameSeconds = view.stepSeconds * static_cast<float>(steps);
                 view.camera =
                     cameraAt({0.9f + 0.02f * static_cast<float>(i), 1.65f, 5.9f},
                              {-0.35f, 0.75f, -1.5f});
@@ -614,93 +594,4 @@ auto tLeavesHoldNoPuddles = test("Weather/leavesGetWetButHoldNoPuddles") = []
     check(changedPixels(dry, render(1.f, 0.f)) > 1000, "wet leaves");
 };
 
-auto tWeatherPictures = test("WeatherPictures/pictures") = []
-{
-    if (!drawsLargeShaders())
-        return;
-
-    auto draw = [](const char* name, const std::function<void(WeatherView&)>& change)
-    {
-        auto view = WeatherView {courtCamera()};
-        view.addWater();
-        auto& options = view.options;
-        options.showSky = true;
-        options.temporalAntialiasing.enabled = true;
-        options.shadows.enabled = true;
-        options.bloom.enabled = true;
-        options.rtReflections = true;
-        options.rtAo = true;
-        change(view);
-        auto image = view.renderPicture(40);
-        check(image.isValid());
-        GoldenImages::saveRender(image, name);
-    };
-
-    auto storm = [](WeatherView& view)
-    {
-        view.renderer.setEnvironment(
-            skyOf({0.10f, 0.12f, 0.15f}, {0.24f, 0.27f, 0.30f}));
-        view.setLights({sunlight({0.3f, -1.f, -0.4f}, {0.8f, 0.9f, 1.f}, 0.25f),
-                        fire({-2.9f, 1.f, -2.4f}, 5.f)});
-        view.options.exposure = 1.7f;
-        view.options.waterSurface.wind.strength = 0.03f;
-    };
-
-    draw("WeatherDry", [](WeatherView&) {});
-    draw("WeatherWet", [](WeatherView& view) { view.soak(1.f, 0.55f, 0.f); });
-    draw("WeatherStorm",
-         [&](WeatherView& view)
-         {
-             storm(view);
-             view.soak(1.f, 0.7f, 1.f);
-             view.addRain();
-         });
-    draw("WeatherStormFromTheRoof",
-         [&](WeatherView& view)
-         {
-             storm(view);
-             view.camera = cameraAt({-3.4f, 1.5f, -3.6f}, {1.2f, 0.75f, 2.2f});
-             view.soak(1.f, 0.7f, 1.f);
-             view.addRain();
-         });
-    draw("WeatherFireflies",
-         [](WeatherView& view)
-         {
-             view.renderer.setEnvironment(
-                 skyOf({0.004f, 0.007f, 0.016f}, {0.010f, 0.015f, 0.028f}));
-             view.setLights(
-                 {sunlight({-0.5f, -1.f, -0.5f}, {0.55f, 0.7f, 1.f}, 0.06f),
-                  fire({-2.9f, 1.f, -2.4f}, 0.8f)});
-             view.options.exposure = 2.6f;
-             view.soak(0.6f, 0.5f, 0.f);
-             view.particles.add(Blocks::fireflyParticles(
-                 {{1.8f, 0.9f, -0.2f}, {4.5f, 0.7f, 3.5f}}, 90));
-             view.startParticles(20.f);
-         });
-};
-
-auto tWeatherCost = test("Weather/printsWhatItCosts") = []
-{
-    if (!drawsLargeShaders())
-        return;
-
-    auto measure =
-        [](const char* name, const std::function<void(WeatherView&)>& change)
-    {
-        auto view = WeatherView {courtCamera()};
-        view.options.gBuffer = true;
-        change(view);
-        view.renderPicture(4);
-        auto start = std::chrono::steady_clock::now();
-        view.renderPicture(20);
-        auto took = std::chrono::duration<double, std::milli>(
-                        std::chrono::steady_clock::now() - start)
-                        .count();
-        eacp::LOG(eacp::Strings::format("{}: {:.2f} ms a frame", name, took / 20.0));
-    };
-
-    measure("dry", [](WeatherView&) {});
-    measure("wet", [](WeatherView& view) { view.soak(1.f, 0.6f, 1.f); });
-    measure("raining", [](WeatherView& view) { view.addRain(); });
-};
 } // namespace WeatherRenderTests

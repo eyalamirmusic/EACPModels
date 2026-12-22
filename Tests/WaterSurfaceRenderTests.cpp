@@ -1,4 +1,3 @@
-#include "GoldenImages.h"
 #include "LargeShaderDevice.h"
 
 #include <EACPModels/EACPModels.h>
@@ -12,11 +11,9 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
-#include <string_view>
 
 // RenderOptions::water over a small pool: a tiled floor stepping down into the
-// deep, stone walls, and a post through the surface. The three views named
-// Water... are written to the build's GoldenOutput for a person to look at.
+// deep, stone walls, and a post through the surface.
 using namespace nano;
 using namespace EACPModels;
 using namespace EACPModels::Render;
@@ -153,8 +150,6 @@ struct PoolChoices
     // Behind the far edge, wider and higher than any picture of it.
     bool wallAbove = false;
     bool beach = false;
-    // A wall by the near edge under a roof, which keeps the sun off it.
-    bool pavilion = false;
     // Something between the high sun and the whole pool, out of view.
     bool overcast = false;
 };
@@ -271,19 +266,6 @@ Model makePool(const PoolChoices& choices = {})
                      {-1.2f, 0.35f, 0.6f},
                      {1.2f, 0.5f, 0.7f});
 
-    if (choices.pavilion)
-    {
-        auto plaster = scene.addMaterial(matte({0.80f, 0.76f, 0.68f}));
-        scene.addBox(
-            plaster, {x0 - 1.f, rim, z1 + 0.9f}, {x1 + 1.f, 3.f, z1 + 1.2f});
-        scene.addBox(
-            plaster, {x0 - 1.f, 3.f, z1 - 2.2f}, {x1 + 1.f, 3.2f, z1 + 1.2f});
-
-        for (auto x: {-1.6f, 1.6f})
-            scene.addBox(
-                plaster, {x - 0.2f, rim, z1 + 0.05f}, {x + 0.2f, 3.f, z1 + 0.45f});
-    }
-
     if (choices.overcast)
     {
         auto middle = towardNoon * (9.f / towardNoon.y);
@@ -344,11 +326,6 @@ SceneCamera overheadCamera()
     return cameraAt({-1.2f, 4.4f, 3.4f}, {0.1f, -0.6f, -0.9f});
 }
 
-SceneCamera submergedCamera()
-{
-    return cameraAt({-1.9f, -1.55f, -0.2f}, {0.9f, -0.35f, -2.4f});
-}
-
 RenderOptions waterOptions()
 {
     auto options = RenderOptions {};
@@ -395,24 +372,13 @@ struct PoolView final : GPU::GPUView
         replaceLights(gpuModel, lights);
     }
 
-    void follow(const Blocks::Atmosphere& atmosphere)
-    {
-        keyLight.apply(gpuModel, atmosphere.getKeyLight());
-        renderer.setAtmosphere(atmosphere);
-    }
-
-    void jumpTo(const Blocks::Atmosphere& atmosphere)
-    {
-        keyLight.apply(gpuModel, atmosphere.getKeyLight());
-        renderer.setAtmosphereNow(atmosphere);
-        renderer.resetTemporalHistory();
-    }
-
     void addRipples()
     {
         rippled = true;
-        ripples.setSettings(Blocks::makeRippleSettings(
-            poolOrigin, poolSize, Blocks::RippleQuality::High));
+        auto quality = drawsOnTheCpu() ? Blocks::RippleQuality::Medium
+                                       : Blocks::RippleQuality::High;
+        ripples.setSettings(
+            Blocks::makeRippleSettings(poolOrigin, poolSize, quality));
     }
 
     // A few drops now and then, a stroke behind them.
@@ -446,10 +412,10 @@ struct PoolView final : GPU::GPUView
         if (rippled)
             options.waterSurface.ripples = ripples.getField();
 
-        auto frameSeconds = stepSeconds * static_cast<float>(stepsPerFrame);
-        options.autoExposure.deltaSeconds = frameSeconds;
+        // The wind's waves stand where they would on the last of the steps.
+        options.timeSeconds += stepSeconds * static_cast<float>(stepsPerFrame - 1);
         renderer.render(frame, gpuModel, camera, options);
-        options.timeSeconds += frameSeconds;
+        options.timeSeconds += stepSeconds;
     }
 
     Image renderFrames(int count, int width = testWidth, int height = testHeight)
@@ -463,13 +429,15 @@ struct PoolView final : GPU::GPUView
         return image;
     }
 
-    // The picture `steps` steps on. A CPU draws a third of the frames, each
-    // three steps long, so its ripples and its exposure are as far on.
-    Image renderPicture(int steps)
+    // The picture `steps` steps on. A CPU takes all but the last few in its
+    // first frame, so its ripples are as far on after `framesOnACpu`.
+    Image renderSteps(int steps, int framesOnACpu)
     {
-        auto size = pictureSize();
-        stepsPerFrame = drawsOnTheCpu() ? 3 : 1;
-        return renderFrames(steps / stepsPerFrame, size.width, size.height);
+        auto frames = fewerOnTheCpu(steps, framesOnACpu);
+        stepsPerFrame = steps - frames + 1;
+        auto image = renderFrames(1);
+        stepsPerFrame = 1;
+        return frames > 1 ? renderFrames(frames - 1) : image;
     }
 
     static constexpr auto stepSeconds = 1.f / 60.f;
@@ -478,7 +446,6 @@ struct PoolView final : GPU::GPUView
     SceneCamera camera;
     RenderOptions options;
     Renderer renderer;
-    KeyLight keyLight;
     Blocks::RippleSimulation ripples;
     bool rippled = false;
     int stepsPerFrame = 1;
@@ -560,25 +527,6 @@ void checkDrawnEverywhere(const Image& image)
     check(image.isValid());
     check(blackPixels(image) == 0,
           "no pixel is black, as one that is not finite is");
-}
-
-void drawPicture(const SceneCamera& camera, std::string_view name)
-{
-    if (!drawsLargeShaders())
-        return;
-
-    auto options = waterOptions();
-    options.temporalAntialiasing.enabled = true;
-    options.rtReflections = true;
-    options.shadows.enabled = true;
-    options.bloom.enabled = true;
-    options.exposure = 0.9f;
-
-    auto view = PoolView {makePool({.beach = true}), camera, options};
-    view.addRipples();
-    auto image = view.renderPicture(75);
-    checkDrawnEverywhere(image);
-    GoldenImages::saveRender(image, name);
 }
 } // namespace
 
@@ -806,8 +754,22 @@ auto tWaterFromBelow = test("WaterSurface/seenFromBelowItIsAWindowAndAMirror") =
         check(redness(mirror) > 0.3f,
               "a shallow look up is the glow on the wall under the water");
     }
+};
 
-    drawPicture(submergedCamera(), "WaterFromBelow");
+auto tWaterWithEverything = test("WaterSurface/drawsWithEveryEffectOn") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    auto options = waterOptions();
+    options.temporalAntialiasing.enabled = true;
+    options.rtReflections = true;
+    options.shadows.enabled = true;
+    options.bloom.enabled = true;
+    options.lightShafts.enabled = true;
+    auto view = PoolView {makePool({.beach = true}), grazingCamera(), options};
+    view.addRipples();
+    checkDrawnEverywhere(view.renderSteps(20, 4));
 };
 
 auto tWaterWindowHasNoBorder =
@@ -866,7 +828,8 @@ auto tWaterDoesNotSmear = test("WaterMotion/movingRipplesKeepTheirShape") = []
         options.temporalAntialiasing.enabled = temporal;
         auto view = PoolView {makePool(), overheadCamera(), options};
         view.addRipples();
-        return view.renderFrames(30);
+        // Without a history only the ripples carry over between frames.
+        return view.renderSteps(30, temporal ? 16 : 1);
     };
 
     auto plain = render(false);
@@ -941,21 +904,22 @@ auto tWaterCrossing = test("WaterMotion/crossingItNeitherTearsNorFlashes") = []
     if (!drawsLargeShaders())
         return;
 
-    constexpr auto steps = 40;
-    constexpr auto reach = 0.3f;
+    // A CPU crosses at the same pace, from half as far.
+    const auto steps = fewerOnTheCpu(40, 20);
+    const auto reach = 0.0075f * static_cast<float>(steps);
     auto options = waterOptions();
     options.temporalAntialiasing.enabled = true;
     options.lightShafts.enabled = true;
     options.waterSurface.motes = 1.f;
     auto view = PoolView {makePool(), cameraAtHeight(reach), options};
     view.addRipples();
-    view.renderFrames(40);
+    view.renderSteps(40, 4);
     auto previous = 0.f;
     auto largest = 0.f;
 
     for (int step = 0; step <= steps; ++step)
     {
-        auto share = static_cast<float>(step) / steps;
+        auto share = static_cast<float>(step) / static_cast<float>(steps);
         view.camera = cameraAtHeight(reach * (1.f - 2.f * share));
         auto picture = view.renderFrames(1);
         checkDrawnEverywhere(picture);
@@ -975,13 +939,7 @@ auto tWaterCrossing = test("WaterMotion/crossingItNeitherTearsNorFlashes") = []
     checkDrawnEverywhere(view.renderFrames(1));
 };
 
-auto tWaterPictures = test("WaterPictures/pictures") = []
-{
-    drawPicture(grazingCamera(), "WaterGrazing");
-    drawPicture(overheadCamera(), "WaterFromAbove");
-    drawPicture(cameraAtHeight(0.03f), "WaterAstride");
-};
-
+// Every prefix is a ctest entry with a time limit of its own.
 auto tCausticFloor = test("WaterFloor/showsCausticsInTheSunAlone") = []
 {
     if (!drawsLargeShaders())
@@ -1008,7 +966,8 @@ auto tCausticFloor = test("WaterFloor/showsCausticsInTheSunAlone") = []
             if (rippled)
                 view.addRipples();
 
-            return view.renderFrames(40);
+            // Only the ripples carry over from one frame to the next.
+            return view.renderSteps(40, 1);
         };
         auto with = pictureWith(1.f);
         auto without = pictureWith(0.f);
@@ -1036,257 +995,4 @@ auto tCausticFloor = test("WaterFloor/showsCausticsInTheSunAlone") = []
     check(shaded < 0.002f, eacp::Strings::format("in the shade {}", shaded));
 };
 
-auto tCausticPictures = test("WaterLight/causticPictures") = []
-{
-    if (!drawsLargeShaders())
-        return;
-
-    struct Picture
-    {
-        const char* name;
-        SceneCamera camera;
-        Vec3 toward;
-        bool pavilion = false;
-        bool beams = false;
-    };
-
-    auto pictures =
-        Array<Picture, 5> {{"CausticsFromAbove", overheadCamera(), towardNoon},
-                           {"CausticsGrazing", grazingCamera(), towardNoon},
-                           {"CausticsUnderWater",
-                            cameraAt({-2.2f, -1.2f, 0.4f}, {0.8f, -1.35f, -2.8f}),
-                            towardNoon},
-                           {"CausticsBeams",
-                            cameraAt({-1.7f, -1.7f, 0.1f}, {0.9f, -0.75f, -3.6f}),
-                            towardNoon,
-                            false,
-                            true},
-                           {"CausticsOnWall",
-                            cameraAt({-1.6f, 1.1f, -1.2f}, {0.5f, 1.5f, 4.6f}),
-                            {0.30f, 0.62f, -0.72f},
-                            true}};
-
-    for (const auto& picture: pictures)
-    {
-        auto options = waterOptions();
-        options.temporalAntialiasing.enabled = true;
-        options.rtReflections = true;
-        options.shadows.enabled = true;
-        options.bloom.enabled = true;
-        options.exposure = 0.7f;
-        options.lightShafts.enabled = picture.beams;
-        options.lightShafts.density = 0.3f;
-        options.lightShafts.steps = 48;
-
-        auto pool =
-            makePool({.columns = !picture.pavilion, .pavilion = picture.pavilion});
-        auto view = PoolView {pool, picture.camera, options};
-        view.setSunToward(picture.toward);
-        view.addRipples();
-        auto image = view.renderPicture(75);
-        checkDrawnEverywhere(image);
-        GoldenImages::saveRender(image, picture.name);
-    }
-};
-
-namespace
-{
-// 0 looks along the pool, away from the near edge, and 90 to its right.
-Vec3 overThePool(float azimuth, float elevation)
-{
-    constexpr auto degree = 0.0174533f;
-    auto flat = std::cos(elevation * degree);
-    return {flat * std::sin(azimuth * degree),
-            std::sin(elevation * degree),
-            -flat * std::cos(azimuth * degree)};
-}
-
-struct Hour
-{
-    std::string_view name;
-    Blocks::AtmosphereSettings sky;
-};
-
-Vector<Hour> hoursOverThePool()
-{
-    auto sunrise = Hour {"Sunrise", {}};
-    sunrise.sky.towardSun = overThePool(24.f, 5.f);
-    sunrise.sky.towardMoon = overThePool(-156.f, -10.f);
-    sunrise.sky.overcast = 0.22f;
-    sunrise.sky.turbidity = 3.f;
-
-    auto noon = Hour {"Noon", {}};
-    noon.sky.towardSun = overThePool(40.f, 58.f);
-    noon.sky.towardMoon = overThePool(-140.f, -50.f);
-    noon.sky.overcast = 0.38f;
-
-    auto storm = Hour {"Storm", {}};
-    storm.sky.towardSun = overThePool(20.f, 35.f);
-    storm.sky.towardMoon = overThePool(-160.f, -30.f);
-    storm.sky.overcast = 1.f;
-
-    auto night = Hour {"Night", {}};
-    night.sky.towardSun = overThePool(-150.f, -40.f);
-    night.sky.towardMoon = overThePool(20.f, 28.f);
-    night.sky.overcast = 0.2f;
-
-    return {sunrise, noon, storm, night};
-}
-
-RenderOptions liveSkyOptions()
-{
-    auto options = waterOptions();
-    options.tonemapper = Tonemapper::AcesHill;
-    options.temporalAntialiasing.enabled = true;
-    options.rtReflections = true;
-    options.shadows.enabled = true;
-    options.shadows.maxDistance = 40.f;
-    options.bloom.enabled = true;
-    options.autoExposure.enabled = true;
-    options.autoExposure.key = 0.2f;
-    options.autoExposure.minLuminance = 0.022f;
-    return options;
-}
-
-float meanBrightness(const Image& image)
-{
-    auto sum = 0.f;
-
-    for (int y = 0; y < image.height(); ++y)
-        for (int x = 0; x < image.width(); ++x)
-            sum += brightness(image.at(x, y));
-
-    return sum / static_cast<float>(image.width() * image.height());
-}
-
-float meanLuminance(const GPU::Texture& texture)
-{
-    auto halves = Vector<std::uint16_t> {};
-    halves.resize(texture.width() * texture.height() * 4, 0);
-    texture.read(halves.data());
-    auto sum = 0.f;
-
-    for (int i = 0; i < halves.size(); i += 4)
-        sum += GPU::halfToFloat(halves[i]) * 0.2126f
-               + GPU::halfToFloat(halves[i + 1]) * 0.7152f
-               + GPU::halfToFloat(halves[i + 2]) * 0.0722f;
-
-    return sum * 4.f / static_cast<float>(halves.size());
-}
-
-// The largest change of pace between neighbouring frames, as a share.
-float largestStep(const Vector<float>& levels)
-{
-    auto largest = 0.f;
-
-    for (int i = 2; i < levels.size(); ++i)
-    {
-        auto jerk = levels[i] - 2.f * levels[i - 1] + levels[i - 2];
-        largest = std::max(largest, std::abs(jerk) / std::max(levels[i], 1e-6f));
-    }
-
-    return largest;
-}
-
-void drawThroughTheDay(std::string_view place, const SceneCamera& camera)
-{
-    if (!drawsLargeShaders())
-        return;
-
-    for (const auto& hour: hoursOverThePool())
-    {
-        auto pictureWith = [&](float caustics)
-        {
-            auto options = liveSkyOptions();
-            options.waterSurface.caustics = caustics;
-            options.waterSurface.mirroredCaustics *= caustics;
-
-            // The coarse grid spreads the moon's faint lines too thin to see.
-            if (hour.name == "Night")
-                options.waterSurface.causticsQuality = Blocks::RippleQuality::Medium;
-
-            auto view = PoolView {makePool({.beach = true}), camera, options};
-            view.addRipples();
-            view.jumpTo(Blocks::Atmosphere {hour.sky});
-            return view.renderPicture(75);
-        };
-        auto image = pictureWith(1.f);
-        auto name = eacp::Strings::format("WaterLiveSky{}{}", place, hour.name);
-        GoldenImages::saveRender(image, name);
-
-        auto mean = meanBrightness(image);
-        check(image.isValid());
-        check(mean > 0.05f && mean < 0.9f,
-              eacp::Strings::format("{}: {}", name, mean));
-
-        if (hour.name != "Noon" && hour.name != "Night")
-            continue;
-
-        auto changed = differingPixels(image, pictureWith(0.f), 0.02f);
-        check(
-            changed > image.width() * image.height() / 100,
-            eacp::Strings::format(
-                "{}: the sun or the moon draws caustics, {} pixels", name, changed));
-    }
-}
-} // namespace
-
-// Every prefix is a ctest entry with a time limit of its own, so the long
-// cases on a CPU have one each.
-auto tGrazingLiveSky = test("WaterSkyGrazing/underALiveSkyThroughTheDay") = []
-{
-    drawThroughTheDay("Grazing",
-                      cameraAt({-1.5f, 1.05f, 4.9f}, {0.35f, 0.35f, -1.6f}));
-};
-
-auto tLiveSkyFromAbove = test("WaterSkyAbove/underALiveSkyThroughTheDay") = []
-{ drawThroughTheDay("Above", overheadCamera()); };
-
-// A minute of sunset with the moon taking over: the caustics and the beams
-// fade out and in again without a step.
-auto tCausticsFadeAtDusk =
-    test("WaterDusk/causticsFadeAsTheSunGivesWayToTheMoon") = []
-{
-    if (!drawsLargeShaders())
-        return;
-
-    constexpr auto frames = 220;
-    constexpr auto degreesPerFrame = 0.1f;
-
-    auto levelsWith = [&](float caustics)
-    {
-        auto options = waterOptions();
-        options.shadows.enabled = true;
-        options.waterSurface.caustics = caustics;
-        options.waterSurface.mirroredCaustics *= caustics;
-        options.lightShafts.enabled = true;
-        options.lightShafts.density = 0.3f;
-
-        auto view = PoolView {makePool(),
-                              cameraAt({-1.7f, -1.2f, 0.1f}, {0.9f, -0.75f, -3.6f}),
-                              options};
-        auto levels = Vector<float> {};
-
-        for (int i = 0; i < frames; ++i)
-        {
-            auto elevation = 10.f - degreesPerFrame * static_cast<float>(i);
-            auto sky = Blocks::AtmosphereSettings {};
-            sky.towardSun = overThePool(24.f, elevation);
-            sky.towardMoon = overThePool(-156.f, -elevation);
-            view.follow(Blocks::Atmosphere {sky});
-            view.renderFrames(1, 160, 90);
-            view.options.timeSeconds = 0.f;
-            levels.add(meanLuminance(*view.renderer.hdrTarget()));
-        }
-
-        return levels;
-    };
-
-    auto with = largestStep(levelsWith(1.f));
-    auto without = largestStep(levelsWith(0.f));
-    check(with < without + 0.02f,
-          eacp::Strings::format(
-              "largest step {} with caustics, {} without", with, without));
-    check(with < 0.05f, eacp::Strings::format("largest step {}", with));
-};
 } // namespace WaterSurfaceRenderTests

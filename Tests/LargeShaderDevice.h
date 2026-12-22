@@ -38,6 +38,12 @@ inline bool drawsOnTheCpu()
            || eacp::Strings::contains(name, "Basic Render Driver");
 }
 
+// How many frames or steps a case takes: `full`, or `reduced` on a CPU.
+inline int fewerOnTheCpu(int full, int reduced)
+{
+    return drawsOnTheCpu() ? reduced : full;
+}
+
 inline PictureSize pictureSize()
 {
     return drawsOnTheCpu() ? PictureSize {320, 180} : PictureSize {};

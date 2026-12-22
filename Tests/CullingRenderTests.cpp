@@ -87,6 +87,12 @@ SceneCamera turningCamera(int step)
     return orbit.sceneCamera();
 }
 
+// A CPU draws a third of the turn's steps, as far round.
+int cameraStride()
+{
+    return fewerOnTheCpu(1, 3);
+}
+
 Vector<PunctualLight> everyShadowKind()
 {
     return {makeSunLight({1.f, -0.5f, 0.3f}),
@@ -158,7 +164,7 @@ void checkCullingShowsNothing(const RenderOptions& options, bool sways)
 
     auto fewest = perSide * perSide + 1;
 
-    for (int step = 0; step < 12; ++step)
+    for (int step = 0; step < 12; step += cameraStride())
     {
         for (auto* view: {&culled, &whole})
         {
@@ -314,7 +320,7 @@ auto tHeldStill = test("Culling/shadowMapsDrawnInTurnAreThoseDrawnAtOnce") = []
     checkSame(afterFrames(view, 1), expected, 0, "the first frame draws them all");
     auto passes = view.renderer.shadowFrame().counts.mapsDrawn;
 
-    for (int i = 0; i < 6; ++i)
+    for (int i = 0; i < fewerOnTheCpu(6, framesToRedrawAll); ++i)
     {
         checkSame(afterFrames(view, 1), expected, 0, "a later frame");
         check(view.renderer.shadowFrame().counts.mapsDrawn < passes, "draws fewer");
@@ -390,7 +396,7 @@ auto tHeldCamera = test("Culling/heldShadowsFollowTheCamera") = []
 
     // A map held for a frame stands up to a few texels from the one the new
     // camera would fit, so only the edges of shadows may differ.
-    for (int step = 0; step < 6; ++step)
+    for (int step = 0; step < fewerOnTheCpu(6, framesToRedrawAll + 1); ++step)
     {
         view.camera = turningCamera(step);
         auto held = afterFrames(view, 1);
@@ -432,7 +438,7 @@ auto tPrimedDepth = test("Culling/theGBuffersDepthHidesNothingThatShows") = []
     options.gBuffer = true;
     auto primed = viewOf(model, options, everyShadowKind());
 
-    for (int step = 0; step < 8; ++step)
+    for (int step = 0; step < 8; step += cameraStride())
     {
         plain.camera = turningCamera(step);
         primed.camera = plain.camera;

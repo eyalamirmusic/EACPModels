@@ -1,3 +1,5 @@
+#include "LargeShaderDevice.h"
+
 #include <EACPModelsBlocks/EACPModelsBlocks.h>
 
 #include <NanoTest/NanoTest.h>
@@ -320,7 +322,8 @@ Image photograph(const Shot& shot, int width = 320, int height = 180)
 
 void savePicture(const Shot& shot, const std::string& name)
 {
-    auto image = photograph(shot, 1280, 720);
+    auto size = pictureSize();
+    auto image = photograph(shot, size.width, size.height);
     auto directory = eacp::FilePath {EACP_MODELS_GOLDEN_OUTPUT_DIRECTORY} / "Blocks";
     eacp::Files::createDirectories(directory);
     image.save(directory / eacp::Strings::format("Particles{}.png", name));
@@ -733,19 +736,23 @@ auto tCost = test("ParticleSystemRender/printsWhatTheyCost") = []
     shot.emitters.add(waterfallMistParticles(foot));
     shot.emitters.add(waterfallDropletParticles(foot));
 
-    auto measure = [](const Shot& measured)
+    const auto size = drawsOnTheCpu() ? pictureSize() : PictureSize {1920, 1080};
+    const auto warmUp = fewerOnTheCpu(10, 2);
+    const auto frames = fewerOnTheCpu(40, 5);
+
+    auto measure = [&](const Shot& measured)
     {
-        auto view = StageView {measured, 1920, 1080};
+        auto view = StageView {measured, size.width, size.height};
         auto steps = 0.0;
         auto drawing = 0.0;
         auto timed = 0;
 
-        for (int i = 0; i < 40; ++i)
+        for (int i = 0; i < frames; ++i)
         {
             view.photograph();
             view.frameSeconds = 1.f / 60.f;
 
-            if (i < 10)
+            if (i < warmUp)
                 continue;
 
             ++timed;
@@ -766,8 +773,9 @@ auto tCost = test("ParticleSystemRender/printsWhatTheyCost") = []
     {
         auto cost = measure(measured);
         eacp::Console::print(
-            eacp::Strings::format("{} at 1080p: steps {:.3f} ms, drawing {:.3f} ms",
+            eacp::Strings::format("{} at {}p: steps {:.3f} ms, drawing {:.3f} ms",
                                   name,
+                                  size.height,
                                   cost.x,
                                   cost.y));
     };

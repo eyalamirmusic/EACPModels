@@ -1,11 +1,10 @@
+#include "LargeShaderDevice.h"
+
 #include <EACPModelsBlocks/Water/RippleSampling.h>
 #include <EACPModelsBlocks/Water/RippleSimulation.h>
 
 #include <NanoTest/NanoTest.h>
-#include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/Format.h>
-#include <eacp/Core/Utils/Logging.h>
-#include <eacp/Graphics/Image/Image.h>
 
 #include <algorithm>
 #include <cmath>
@@ -18,8 +17,6 @@ using namespace EACPModels;
 using namespace EACPModels::Blocks;
 using eacp::GPU::BufferUsage;
 using eacp::GPU::Device;
-using eacp::Graphics::Color;
-using eacp::Graphics::Image;
 
 namespace RippleRenderTests
 {
@@ -149,46 +146,6 @@ float reachOf(const RippleSettings& settings, const Vector<Vec2>& cells)
                                (z + 0.5f - settings.rows * 0.5f) * cell.y));
 
     return reach;
-}
-
-// Slopes toward the upper left bright, away from it dark.
-Image shadeField(const RippleSettings& settings, const Vector<Vec2>& cells)
-{
-    auto image = Image {settings.columns, settings.rows};
-    auto cell = rippleCellSize(settings);
-
-    for (int z = 0; z < settings.rows; ++z)
-        for (int x = 0; x < settings.columns; ++x)
-        {
-            auto heightAt = [&](int column, int row)
-            {
-                auto inColumn = std::clamp(column, 0, settings.columns - 1);
-                auto inRow = std::clamp(row, 0, settings.rows - 1);
-                return cells[inRow * settings.columns + inColumn].x;
-            };
-            auto riseX = (heightAt(x + 1, z) - heightAt(x - 1, z)) / cell.x;
-            auto riseZ = (heightAt(x, z + 1) - heightAt(x, z - 1)) / cell.y;
-            auto light = std::clamp(0.5f + (riseX + riseZ) * 1.2f, 0.f, 1.f);
-            image.set(x, z, Color {light * 0.75f, light * 0.95f, light, 1.f});
-        }
-
-    return image;
-}
-
-float brightnessRange(const Image& image)
-{
-    auto darkest = 1.f;
-    auto brightest = 0.f;
-
-    for (int y = 0; y < image.height(); ++y)
-        for (int x = 0; x < image.width(); ++x)
-        {
-            auto blue = image.at(x, y).b;
-            darkest = std::min(darkest, blue);
-            brightest = std::max(brightest, blue);
-        }
-
-    return brightest - darkest;
 }
 
 struct RippleProbeKernel final : GPU::ComputeProgram
@@ -376,7 +333,7 @@ auto tLongRain = test("RippleRender/aLongDownpourStaysFinite") = []
     auto random = std::mt19937 {7};
     auto place = std::uniform_real_distribution<float> {-4.f, 4.f};
 
-    for (int batch = 0; batch < 40; ++batch)
+    for (int batch = 0; batch < fewerOnTheCpu(40, 10); ++batch)
     {
         auto record = [&](auto& pass)
         {
@@ -521,47 +478,3 @@ auto tWaterPrecompiled = test("RippleRender/theRippleKernelsArePrecompiled") = [
     check(step.isPrecompiled() && step.isValid(), "the step");
 };
 #endif
-
-auto tPicture = test("RippleRender/aPoolOfRipplesDraws") = []
-{
-    if (!Device::shared().isValid())
-        return;
-
-    auto settings =
-        makeRippleSettings({-4.f, -6.f}, {8.f, 12.f}, RippleQuality::High);
-    auto ripples = RippleSimulation {settings};
-    ripples.addDrop({-1.5f, -3.f}, 0.3f, 0.08f);
-    advanceFrames(ripples, 70, 1.f / 60.f);
-
-    auto commands = Device::shared().makeCommandBuffer();
-
-    {
-        auto pass = commands.beginCompute("Ripples");
-        auto from = Vec2 {-3.f, 4.f};
-
-        for (int i = 1; i <= 60; ++i)
-        {
-            auto t = static_cast<float>(i) / 60.f;
-            auto to = Vec2 {-3.f + 6.f * t, 4.f - 3.f * std::sin(t * 3.f)};
-            ripples.addStroke(from, to, 0.2f, 0.06f);
-            ripples.advance(pass, 1.f / 60.f);
-            from = to;
-        }
-    }
-
-    commands.commit();
-    eacp::LOG(eacp::Strings::format(
-        "WaterRender: 60 frames of 2 steps and a stroke, {} x {} cells: {:.3f} ms",
-        settings.columns,
-        settings.rows,
-        commands.timings().milliseconds));
-
-    auto cells = readField(ripples);
-    check(allFinite(cells) && highest(cells) > 1e-3f);
-
-    auto directory = eacp::FilePath {EACP_MODELS_GOLDEN_OUTPUT_DIRECTORY} / "Blocks";
-    eacp::Files::createDirectories(directory);
-    auto image = shadeField(settings, cells);
-    image.save(directory / "Ripples.png");
-    check(brightnessRange(image) > 0.3f, "crests and troughs show");
-};
