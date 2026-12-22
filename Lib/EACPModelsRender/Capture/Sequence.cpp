@@ -3,8 +3,8 @@
 #include "FixedStepClock.h"
 #include "Still.h"
 
+#include <EACPModels/Threads/BoundedTasks.h>
 #include <eacp/Core/Platform/ScopedAutoReleasePool.h>
-#include <eacp/Core/Threads/ThreadPool.h>
 #include <eacp/Core/Utils/Console.h>
 #include <eacp/Core/Utils/Files.h>
 #include <eacp/Core/Utils/Format.h>
@@ -24,7 +24,7 @@ namespace
 {
 constexpr auto framesPerReport = 300;
 
-// Compresses frames on the thread pool, a batch in memory at a time.
+// Compresses frames on the thread pool, framesInFlight of them at most.
 class FrameWriter
 {
 public:
@@ -37,18 +37,9 @@ public:
     {
         auto path = directory / sequenceFrameName(number);
         tasks.submit([this, image, path] { writeFrame(image, path); });
-
-        if (++pending < batch)
-            return;
-
-        finish();
     }
 
-    void finish()
-    {
-        tasks.wait();
-        pending = 0;
-    }
+    void finish() { tasks.wait(); }
 
     bool hasFailed() const { return failed; }
 
@@ -67,12 +58,11 @@ private:
         }
     }
 
-    static constexpr auto batch = 16;
+    static constexpr auto framesInFlight = 16;
 
     eacp::FilePath directory;
     std::atomic<bool> failed {false};
-    int pending = 0;
-    Threads::TaskGroup tasks;
+    BoundedTasks tasks {framesInFlight};
 };
 
 int failSequence(const std::string& appName, const std::string& reason)

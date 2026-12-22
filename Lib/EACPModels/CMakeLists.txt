@@ -93,6 +93,7 @@ target_sources(eacp-models PRIVATE
         Textures/AverageColour.cpp
         Textures/BlockCompression.cpp
         Textures/Ktx2.cpp
+        Threads/BoundedTasks.cpp
         Threads/Concurrently.cpp)
 
 # The include root is Lib/, so code spells its includes
