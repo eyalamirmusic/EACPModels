@@ -309,7 +309,10 @@ private:
     Array<int, maxTracedShadowLights> shadowChannels {-1, -1, -1};
     TraceEnvironment environment;
 
-    std::optional<GPU::Buffer> materials;
+    // One buffer per frame in flight, so a lamp that changes every frame never
+    // waits for the GPU to finish with the last frame's.
+    GPU::RetainedInstances<Vec4> materials;
+    const GPU::Buffer* boundMaterials = nullptr;
     std::optional<GPU::Buffer> lights;
     std::optional<GPU::Buffer> rays;
     std::optional<GPU::Buffer> hits;

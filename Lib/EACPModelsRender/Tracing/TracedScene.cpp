@@ -238,20 +238,49 @@ TraceGeometry makeTraceGeometry(const Model& model, const GpuModel& gpuModel)
     return geometry;
 }
 
-Vector<Blocks::TraceInstance>
-    posedTraceInstances(const GpuModel& model, const ModelDeformation& deformation)
+void PosedTraceInstances::reset(const GpuModel& model)
 {
-    auto instances = model.traceGeometry.scene.instances;
+    const auto& geometry = model.traceGeometry;
+    instances = geometry.scene.instances;
+    nodeWorlds.clear();
+    firstOf.clear();
 
-    for (int i = 0; i < instances.size(); ++i)
+    for (const auto& drawInstance: model.instances)
+        nodeWorlds.add(drawInstance.worldMatrix);
+
+    // makeTraceGeometry places the draw instances in their order.
+    for (int i = 0; i < geometry.placements.size(); ++i)
+        while (firstOf.size() <= geometry.placements[i].drawInstance)
+            firstOf.add(i);
+
+    firstOf.resize(model.instances.size() + 1, geometry.placements.size());
+}
+
+bool PosedTraceInstances::pose(const GpuModel& model,
+                               const ModelDeformation& deformation)
+{
+    auto moved = false;
+
+    for (int node = 0; node < nodeWorlds.size(); ++node)
     {
-        const auto& placement = model.traceGeometry.placements[i];
-        const auto& drawInstance = model.instances[placement.drawInstance];
+        const auto& drawInstance = model.instances[node];
         const auto* animated = deformation.nodeWorldMatrix(drawInstance.nodeIndex);
-        auto nodeWorld = animated != nullptr ? *animated : drawInstance.worldMatrix;
-        instances[i].transform = placedMatrix(model, placement, nodeWorld);
+        const auto& world =
+            animated != nullptr ? *animated : drawInstance.worldMatrix;
+
+        if (world == nodeWorlds[node])
+            continue;
+
+        nodeWorlds[node] = world;
+
+        for (int i = firstOf[node]; i < firstOf[node + 1]; ++i)
+        {
+            const auto& placement = model.traceGeometry.placements[i];
+            instances[i].transform = placedMatrix(model, placement, world);
+            moved = true;
+        }
     }
 
-    return instances;
+    return moved;
 }
 } // namespace EACPModels::Render

@@ -65,7 +65,10 @@ void ParticleKernel::reflectMembers(ShaderVisitor& visitor)
                     gravity,
                     wind,
                     turbulence,
-                    ground)
+                    ground,
+                    hasSupplied,
+                    recordStride)
+    EACP_GPU_FIELDS(visitor, firstSupplied, supplied)
 
     for (int index = 0; index < maxParticleAreas; ++index)
     {
@@ -90,8 +93,12 @@ void ParticleKernel::setSettings(const ParticleSettings& settings, int capacityT
                        1.f / std::max(settings.turbulenceScale, 1e-3f),
                        settings.turbulenceRate,
                        0.f};
-    ground =
-        Vec4 {settings.floor.value_or(0.f), settings.floor.has_value() ? 1.f : 0.f};
+    ground = Vec4 {settings.floor.value_or(0.f),
+                   settings.floor.has_value() ? 1.f : 0.f,
+                   std::clamp(settings.bounce, 0.f, 1.f),
+                   0.f};
+    hasSupplied = settings.suppliedBirths ? 1u : 0u;
+    recordStride = static_cast<std::uint32_t>(recordsPerParticleOf(settings));
     shelter.set(settings.shape == ParticleShape::Crown ? settings.shelter : nullptr);
 
     auto count = std::min(settings.areas.size(), maxParticleAreas);
@@ -198,7 +205,26 @@ void ParticleKernel::bear(const UInt& serial,
     motion = float4(start, lived);
 }
 
-void ParticleKernel::move(Var<Float4>& place, Var<Float4>& motion)
+void ParticleKernel::bearSupplied(const UInt& serial,
+                                  const UInt& slot,
+                                  Var<Float4>& place,
+                                  Var<Float4>& motion)
+{
+    auto from =
+        (serial - firstSupplied) * static_cast<unsigned>(recordsPerSuppliedParticle);
+    auto born = supplied.read4(from);
+    auto start = supplied.read4(from + 1u);
+
+    place = float4(born.xyz() + start.xyz() * born.w(), born.w());
+    motion = start;
+    write(records, slot + 2u, supplied.read4(from + 2u));
+    write(records, slot + 3u, supplied.read4(from + 3u));
+}
+
+// The plane is PackedParticleBirth's.
+void ParticleKernel::move(Var<Float4>& place,
+                          Var<Float4>& motion,
+                          const Float4& plane)
 {
     constexpr auto step = ParticleClock::stepSeconds;
 
@@ -210,11 +236,13 @@ void ParticleKernel::move(Var<Float4>& place, Var<Float4>& motion)
     auto taken = exp(wind.w() * -step);
     auto eased = var(air + (speed - air) * taken + gravity.xyz() * step);
 
-    ifThen(ground.y() > 0.5f && next.get().y() <= ground.x(),
+    auto floor = plane.x() * next.get().x() + plane.y() * next.get().z() + plane.z();
+    ifThen(plane.w() > 0.5f && next.get().y() <= floor,
            [&]
            {
-               next = float3(next.get().x(), ground.x(), next.get().z());
-               eased = float3(speed.x() * 0.86f, 0.f, speed.z() * 0.86f);
+               auto thrownUp = max(speed.y() * -1.f, 0.f) * ground.z();
+               next = float3(next.get().x(), floor, next.get().z());
+               eased = float3(speed.x() * 0.86f, thrownUp, speed.z() * 0.86f);
            });
 
     place = float4(next.get(), before.w() + step);
@@ -224,14 +252,24 @@ void ParticleKernel::move(Var<Float4>& place, Var<Float4>& motion)
 void ParticleKernel::define()
 {
     auto serial = firstSerial + threadId();
-    auto slot = (serial % capacity) * static_cast<unsigned>(recordsPerParticle);
+    auto slot = (serial % capacity) * recordStride;
     auto place = var(records.read4(slot));
     auto motion = var(records.read4(slot + 1u));
+    auto isSupplied = hasSupplied > 0u;
+    auto isNew = serial - firstBorn < numBorn;
+    auto plane = var(float4(constant(0.f), 0.f, ground.x(), ground.y()));
 
+    ifThen(isSupplied && !isNew, [&] { plane = records.read4(slot + 3u); });
     ifThen(
-        serial - firstBorn < numBorn,
-        [&] { bear(serial, place, motion); },
-        [&] { move(place, motion); });
+        isNew,
+        [&]
+        {
+            ifThen(
+                isSupplied,
+                [&] { bearSupplied(serial, slot, place, motion); },
+                [&] { bear(serial, place, motion); });
+        },
+        [&] { move(place, motion, plane.get()); });
 
     write(records, slot, place.get());
     write(records, slot + 1u, motion.get());

@@ -24,5 +24,6 @@ public:
     using GPU::ShaderProgram::var;
     using GPU::ShaderProgram::varying;
     using GPU::ShaderProgram::vertexInput;
+    using GPU::ShaderProgram::vertexStage;
 };
 } // namespace EACPModels::Blocks

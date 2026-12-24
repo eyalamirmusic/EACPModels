@@ -36,6 +36,12 @@ struct RayTracingTier
     // Each with one shadow ray more, from what it hits toward a light.
     int globalIlluminationRaysPerPixel = 1;
 
+    // The rays occlusion and shadows gather per pixel (and per light) in the
+    // one frame their history starts from nothing, as after a cut, which a
+    // ray or two alone leaves mottled. Traced as repeats of that frame's own,
+    // so they take time but no memory. 0 traces that frame as any other.
+    int visibilityRaysAfterCut = 0;
+
     // Surfaces rougher than this reflect only the environment.
     float reflectionRoughnessCutoff = 0.6f;
 

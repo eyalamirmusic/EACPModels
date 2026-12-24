@@ -143,6 +143,45 @@ inline eacp::Vector<PbrFeatures> templeVariants()
     return variants;
 }
 
+// The Raceway's draws beside those it shares with the demos above: its painted
+// and rubbered road, grass and gravel, the fences and plants repeated along the
+// lap, its lit screens and interiors, the crowd's clothing, and the cars' flaked
+// paint and lacquered carbon.
+inline eacp::Vector<PbrFeatures> racewayVariants()
+{
+    auto textured = [](PbrFeatures features)
+    {
+        features.baseColourTexture = true;
+        features.specularEnvironment = true;
+        features.shadows = true;
+        features.multiscatter = true;
+        return features;
+    };
+
+    return {
+        textured({}),
+        textured({.normalTexture = true}),
+        textured({.normalTexture = true, .clearcoat = true}),
+        textured({.metallicRoughnessTexture = true,
+                  .occlusionTexture = true,
+                  .clearcoat = true,
+                  .flakes = true}),
+        withoutParallax(vaultTextured({.specularExtension = true})),
+        withInstances(textured({})),
+        withInstances(textured({.normalTexture = true})),
+        withInstances(textured({.specularExtension = true})),
+        textured({.specularExtension = true, .diffuseTransmission = true}),
+        withInstances(
+            textured({.specularExtension = true, .diffuseTransmission = true})),
+        textured({.emissiveTexture = true}),
+        withInstances(textured({.emissiveTexture = true})),
+        withInstances({.specularEnvironment = true,
+                       .shadows = true,
+                       .specularExtension = true,
+                       .multiscatter = true}),
+    };
+}
+
 inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
 {
     auto variants = eacp::Vector<PbrFeatures> {
@@ -291,6 +330,12 @@ inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
         variants.add(withTracedLighting(temple));
     }
 
+    for (const auto& raceway: racewayVariants())
+    {
+        variants.add(raceway);
+        variants.add(withTracedLighting(raceway));
+    }
+
     return variants;
 }
 
@@ -313,6 +358,7 @@ inline eacp::Vector<GBufferFeatures> precompiledGBufferVariants()
             {.skinning = true},
             {.morphTargets = true},
             {.baseColourTexture = true, .alphaMasked = true},
+            {.baseColourTexture = true, .alphaMasked = true, .instances = true},
             {.baseColourTexture = true,
              .metallicRoughnessTexture = true,
              .alphaMasked = true},

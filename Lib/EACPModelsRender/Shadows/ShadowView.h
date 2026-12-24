@@ -38,6 +38,10 @@ struct ShadowViewVolume
 
     // Casters with a smaller bounding radius, in world units, are left out.
     float smallestRadius = 0.f;
+
+    // How far, in world units, a caster's level of detail may stray from its
+    // finest.
+    float detailError = 0.f;
     bool cullCasters = true;
 
     // The map's Blocks generation and the model's GpuModel::uploadId.
@@ -57,6 +61,9 @@ public:
         int count = 0;
         int culled = 0;
         Vector<Blocks::InstanceTransform> transforms;
+
+        // The level of detail all of them are drawn at.
+        int level = 0;
 
         const GpuPrimitive* primitive = nullptr;
         const InstanceBatch* instances = nullptr;

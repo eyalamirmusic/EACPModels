@@ -78,6 +78,23 @@ TraceDenoiserSettings bouncedDenoiserFor(const TracedLightingSettings& settings)
     return denoiser;
 }
 
+// Far past the frames a history remembers, so no repeat draws the same rays as
+// a frame that joins it later.
+constexpr auto firstRepeatedNoiseFrame = 1 << 24;
+
+int visibilityRepeatsAfterCut(const RayTracingTier& tier,
+                              const TraceDenoiserSettings& denoiser,
+                              int samplesPerFrame)
+{
+    if (!denoiser.temporal)
+        return 0;
+
+    auto longest = std::max(static_cast<int>(denoiser.maxHistory), 1);
+    auto frames =
+        (tier.visibilityRaysAfterCut + samplesPerFrame - 1) / samplesPerFrame;
+    return std::clamp(frames, 1, longest) - 1;
+}
+
 float brightestBouncedRay(const TracedLightingSettings& settings)
 {
     constexpr auto unlimited = 1e30f;
@@ -356,7 +373,10 @@ bool TracedLighting::setScene(const TraceScene& scene,
         return false;
 
     sceneSet = tracer->setScene(scene);
-    materials = recordStorageOf(traceMaterialRecords(materialsToUse));
+    auto records = traceMaterialRecords(materialsToUse);
+    boundMaterials = nullptr;
+    materials.clear();
+    materials.add(records.data(), records.size());
     materialCount = atLeastOne(static_cast<int>(materialsToUse.size()));
     currentMaterials.clear();
     currentMaterials.addFrom(materialsToUse);
@@ -366,14 +386,19 @@ bool TracedLighting::setScene(const TraceScene& scene,
 
 void TracedLighting::updateMaterials(Span<const TraceMaterial> updated)
 {
-    if (!sceneSet || atLeastOne(static_cast<int>(updated.size())) != materialCount
-        || std::ranges::equal(updated, currentMaterials))
+    if (!sceneSet || static_cast<int>(updated.size()) != currentMaterials.size())
         return;
 
-    currentMaterials.clear();
-    currentMaterials.addFrom(updated);
-    auto records = traceMaterialRecords(updated);
-    materials->update(records.data(), materials->size());
+    for (int i = 0; i < currentMaterials.size(); ++i)
+    {
+        if (updated[i] == currentMaterials[i])
+            continue;
+
+        currentMaterials[i] = updated[i];
+        auto records = traceMaterialRecords({&currentMaterials[i], 1});
+        materials.write(
+            i * traceMaterialRecordCount, records.data(), records.size());
+    }
 }
 
 bool TracedLighting::updateInstances(Span<const TraceInstance> instances)
@@ -506,7 +531,9 @@ bool TracedLighting::prepare(Layer& layer,
         && resized(settings.globalIllumination, layer.bouncedFilter, softGrid)
         && (softGrid == size || kernels->prepareUpsample());
 
-    if (!denoisersReady || !lights.has_value() || !materials.has_value()
+    boundMaterials = materials.sync();
+
+    if (!denoisersReady || !lights.has_value() || boundMaterials == nullptr
         || !fallbackCube->isValid())
         return false;
 
@@ -638,7 +665,7 @@ void TracedLighting::traceLayer(GPU::Frame& frame,
         k.shading.rays = *rays;
         k.shading.hits = *hits;
         k.shading.surfaces = layerSurfaces;
-        k.shading.materials = *materials;
+        k.shading.materials = *boundMaterials;
         k.shading.lights = *lights;
         k.shading.radiance = *radiance;
         k.shading.environment = surroundings.cube;
@@ -674,33 +701,56 @@ void TracedLighting::traceLayer(GPU::Frame& frame,
                                int lanes,
                                int samples)
     {
-        auto pass = beginStage(eacp::Strings::format("{} rays", effect));
         const auto& grid = target.grid;
-        common.set(target.surfaces,
-                   *rays,
-                   samples,
-                   layer.frameCount,
-                   settings.rayBias,
-                   settings.rayBiasPerDepth);
-        pass.dispatch(rayKernel, grid.width * lanes * samples, grid.height);
 
-        tracer->trace(pass,
-                      TraceQuery::AnyHit,
-                      {&*rays, grid.pixels() * lanes * samples},
-                      *visibility,
-                      TraceOptions {.mask = tracedOccluderMask});
+        auto traceSignal = [&](GPU::ComputePass& pass, int noiseFrame)
+        {
+            common.set(target.surfaces,
+                       *rays,
+                       samples,
+                       noiseFrame,
+                       settings.rayBias,
+                       settings.rayBiasPerDepth);
+            pass.dispatch(rayKernel, grid.width * lanes * samples, grid.height);
 
-        resolve.visibility = *visibility;
-        resolve.surfaces = target.surfaces;
-        resolve.signal = target.signal;
-        resolve.samples = static_cast<std::uint32_t>(samples);
-        resolve.lanes = static_cast<std::uint32_t>(lanes);
-        pass.dispatch(resolve, grid.width, grid.height);
+            tracer->trace(pass,
+                          TraceQuery::AnyHit,
+                          {&*rays, grid.pixels() * lanes * samples},
+                          *visibility,
+                          TraceOptions {.mask = tracedOccluderMask});
+
+            resolve.visibility = *visibility;
+            resolve.surfaces = target.surfaces;
+            resolve.signal = target.signal;
+            resolve.samples = static_cast<std::uint32_t>(samples);
+            resolve.lanes = static_cast<std::uint32_t>(lanes);
+            pass.dispatch(resolve, grid.width, grid.height);
+        };
+
+        auto repeats = filter.hasHistory()
+                           ? 0
+                           : visibilityRepeatsAfterCut(tier, denoiser, samples);
+
+        if (repeats > 0)
+        {
+            auto pass = beginStage(eacp::Strings::format("{} after a cut", effect));
+
+            for (int i = 0; i < repeats; ++i)
+            {
+                traceSignal(pass, firstRepeatedNoiseFrame + i);
+                filter.accumulate(pass, target.signal, target.surfaces, 2, denoiser);
+            }
+        }
+
+        auto pass = beginStage(eacp::Strings::format("{} rays", effect));
+        traceSignal(pass, layer.frameCount);
         pass.end();
 
+        // What the repeats gathered is this frame's own: it has not moved.
+        const auto* motion = repeats > 0 ? nullptr : &motionImage;
         auto denoisePass = beginStage(eacp::Strings::format("{} denoise", effect));
         filter.denoise(
-            denoisePass, target.signal, target.surfaces, 2, denoiser, &motionImage);
+            denoisePass, target.signal, target.surfaces, 2, denoiser, motion);
     };
 
     auto softTarget = [&](std::optional<GPU::Buffer>& signal,
@@ -864,7 +914,7 @@ void TracedLighting::traceGlobalIllumination(GPU::ComputePass& pass,
     auto surroundings = boundEnvironment();
     k.shading.rays = *rays;
     k.shading.hits = *hits;
-    k.shading.materials = *materials;
+    k.shading.materials = *boundMaterials;
     k.shading.lights = *lights;
     k.shading.radiance = *radiance;
     k.shading.lightRays = *lightRays;

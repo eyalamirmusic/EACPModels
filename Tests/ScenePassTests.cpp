@@ -216,6 +216,40 @@ auto tLightCutoff = test("ScenePass/lightCutoffBarelyChangesTheImage") = []
     check(dimmed.meanError > 1.f, "a large one is seen: " + dimmed.describe());
 };
 
+auto tSurfaceMarks = test("ScenePass/surfaceMarksDarkenWhatTheyLieOn") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    auto drawn = [](std::optional<float> depth, bool temporal)
+    {
+        auto view = LayeredView {wallsBehindWalls(false), nearAndFarLights()};
+        view.options.temporalAntialiasing.enabled = temporal;
+        auto mesh = Blocks::SurfaceMarkMesh {};
+
+        if (depth.has_value())
+        {
+            const Blocks::SurfaceMarkPoint points[] = {
+                {{0.f, -1.f, *depth}, {-1.f, 0.f, 0.f}},
+                {{0.f, 1.f, *depth}, {-1.f, 0.f, 0.f}}};
+            mesh.addStrip({points, 2});
+        }
+
+        auto marks = Blocks::SurfaceMarks {std::move(mesh)};
+        marks.setTime(1.0);
+        view.options.surfaceMarks = &marks;
+        return view.renderToImage(1.f);
+    };
+
+    for (auto temporal: {false, true})
+    {
+        auto bare = drawn({}, temporal);
+        check(compareImages(drawn(1.6f, temporal), bare, 24).meanError > 2.f,
+              "in front they are seen");
+        checkSameImage(drawn(-3.f, temporal), bare, 1, "behind walls mostly not");
+    }
+};
+
 auto tLightsEnd = test("ScenePass/aLightEndsAtItsCutoff") = []
 {
     if (!drawsLargeShaders())

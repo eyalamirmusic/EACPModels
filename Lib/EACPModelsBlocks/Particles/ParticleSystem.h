@@ -2,6 +2,7 @@
 
 #include "../Program/PipelinePrograms.h"
 #include "../Trace/CameraRays.h"
+#include "ParticleBirth.h"
 #include "ParticleKernel.h"
 #include "ParticleProgram.h"
 
@@ -20,6 +21,10 @@
 //   particles.prepare(pipelineOfTheScenePass);
 //   ...
 //   particles.draw(scenePass, view);
+//
+// An emitter bears its particles by itself, in areas that stand still. For what
+// moving things throw off (smoke, sparks), set suppliedBirths and hand it each
+// particle with bear().
 //
 // They blend over what the pass has drawn, so draw them last; those of one
 // emitter are not sorted, and emitters are drawn in the order they were added.
@@ -63,6 +68,9 @@ struct ParticleSystemView
     // The way the sun's light travels, and its colour times intensity.
     Vec3 sunTravel {0.f, -1.f, 0.f};
     Vec3 sunRadiance;
+    // The sun's cascades, fitted and drawn for this frame, for the emitters
+    // whose settings have shadowing; null leaves them in the sun.
+    CascadedShadowMap* sunShadow = nullptr;
     Vec3 ambient {1.f, 1.f, 1.f};
     // The first maxParticleSystemLights are used.
     Vector<ParticleLight> lights;
@@ -89,6 +97,12 @@ public:
     // loop's first frame, begins with the air full.
     void prewarm(float seconds);
 
+    // With suppliedBirths: adds particles to be born, in order of time and
+    // after those added before. Each waits for the simulate() that reaches its
+    // time; one that is late is born then, as old as it should be. prewarm()
+    // drops those still waiting.
+    void bear(Span<const ParticleBirth> births);
+
     // How many may be alive, which is what drawing costs.
     int getNumAlive() const;
 
@@ -101,13 +115,19 @@ private:
     void simulate(GPU::ComputePass& pass,
                   ParticleKernel& kernel,
                   const GPU::Buffer& openSky,
+                  GPU::StreamingBuffers& birthStream,
                   float seconds);
+    const Vector<ParticleClock::Step>& advanceSupplied(float seconds);
 
     ParticleSettings currentSettings;
     int capacity = 1;
+    bool suppliedBirths = false;
     float intensity = 1.f;
     float waiting = 0.f;
     ParticleClock clock;
+    Vector<ParticleBirth> waitingBirths;
+    // Those of the last simulate(), in order of birth.
+    Vector<PackedParticleBirth> newborn;
     std::optional<GPU::Buffer> records;
 };
 
@@ -155,6 +175,8 @@ private:
     PipelinePrograms<ParticleProgram> program;
     std::optional<GPU::Texture> noise;
     std::optional<GPU::Texture> standInDepth;
+    std::optional<GPU::Texture> standInCascades;
     std::optional<GPU::Buffer> standInShelter;
+    std::optional<GPU::StreamingBuffers> birthStream;
 };
 } // namespace EACPModels::Blocks

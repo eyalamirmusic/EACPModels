@@ -136,7 +136,8 @@ Bounds measureBounds(const Primitive& primitive)
 Vector<std::uint32_t> simplifyIndices(const Primitive& primitive,
                                       const Vector<std::uint32_t>& indices,
                                       float detailShare,
-                                      const SimplificationSettings& settings)
+                                      const SimplificationSettings& settings,
+                                      float* relativeError = nullptr)
 {
     auto triangles = indices.size() / 3;
     auto targetTriangles = std::max(
@@ -167,7 +168,7 @@ Vector<std::uint32_t> simplifyIndices(const Primitive& primitive,
                                        targetIndexCount,
                                        settings.maximumError,
                                        options,
-                                       nullptr);
+                                       relativeError);
     simplified.resize(indexCount);
     return simplified;
 }
@@ -261,6 +262,40 @@ Primitive simplifyPrimitive(const Primitive& primitive,
     dropUnusedVertices(primitive, simplified);
     simplified.bounds = measureBounds(simplified);
     return simplified;
+}
+
+Vector<CoarserIndices> makeCoarserIndices(const Primitive& primitive,
+                                          Span<const float> detailShares,
+                                          const SimplificationSettings& settings)
+{
+    constexpr auto worthwhileShare = 0.8f;
+    auto levels = Vector<CoarserIndices> {};
+    auto indices = getTriangleIndices(primitive);
+
+    if (!canSimplify(primitive, indices))
+        return levels;
+
+    auto positions = getPositions(primitive);
+    auto extent = meshopt_simplifyScale(
+        positions.data(), primitive.vertices.getSize(), sizeof(float) * 3);
+    auto previousCount = static_cast<float>(indices.size());
+
+    for (auto share: detailShares)
+    {
+        auto level = CoarserIndices {};
+        level.indices = simplifyIndices(
+            primitive, indices, std::clamp(share, 0.f, 1.f), settings, &level.error);
+        level.error *= extent;
+        auto count = static_cast<float>(level.indices.size());
+
+        if (level.indices.empty() || count > previousCount * worthwhileShare)
+            continue;
+
+        previousCount = count;
+        levels.add(std::move(level));
+    }
+
+    return levels;
 }
 
 Mesh simplifyMesh(const Mesh& mesh,

@@ -448,6 +448,28 @@ void uploadMorphTargets(GPU::Device& device,
     gpuPrim.morphTargetCount = static_cast<int>(targets.size());
 }
 
+GPU::IndexFormat indexFormatFor(const GpuPrimitive& primitive)
+{
+    return primitive.vertexCount <= 65535 ? GPU::IndexFormat::UInt16
+                                          : GPU::IndexFormat::UInt32;
+}
+
+GPU::Buffer uploadIndices(GPU::Device& device,
+                          const Vector<std::uint32_t>& indices,
+                          GPU::IndexFormat format)
+{
+    if (format == GPU::IndexFormat::UInt32)
+        return device.makeBuffer(indices, GPU::BufferUsage::Index);
+
+    auto indices16 = Vector<std::uint16_t> {};
+    indices16.reserve(indices.size());
+
+    for (auto index: indices)
+        indices16.add(static_cast<std::uint16_t>(index));
+
+    return device.makeBuffer(indices16, GPU::BufferUsage::Index);
+}
+
 GpuPrimitive uploadPrimitive(GPU::Device& device, const Primitive& primitive)
 {
     auto gpuPrim = GpuPrimitive {};
@@ -479,29 +501,68 @@ GpuPrimitive uploadPrimitive(GPU::Device& device, const Primitive& primitive)
 
     if (!primitive.indices.empty())
     {
-        if (primitive.vertices.size() <= 65535)
-        {
-            auto indices16 = Vector<std::uint16_t> {};
-            indices16.reserve(primitive.indices.size());
-
-            for (auto idx: primitive.indices)
-                indices16.add(static_cast<std::uint16_t>(idx));
-
-            gpuPrim.indexFormat = GPU::IndexFormat::UInt16;
-            gpuPrim.indexBuffer.emplace(
-                device.makeBuffer(indices16, GPU::BufferUsage::Index));
-        }
-        else
-        {
-            gpuPrim.indexFormat = GPU::IndexFormat::UInt32;
-            gpuPrim.indexBuffer.emplace(
-                device.makeBuffer(primitive.indices, GPU::BufferUsage::Index));
-        }
-
+        gpuPrim.indexFormat = indexFormatFor(gpuPrim);
+        gpuPrim.indexBuffer.emplace(
+            uploadIndices(device, primitive.indices, gpuPrim.indexFormat));
         gpuPrim.indexCount = static_cast<int>(primitive.indices.size());
     }
 
     return gpuPrim;
+}
+
+// A pose or a morph moves vertices that a simplification in the rest pose has
+// already judged, so those stay as they are.
+bool canBeCoarser(const GpuPrimitive& primitive)
+{
+    return !primitive.skinned && !primitive.hasMorphTargets();
+}
+
+void uploadCoarserLevels(GPU::Device& device,
+                         const Model& model,
+                         const UploadSettings& settings,
+                         GpuModel& result)
+{
+    constexpr auto mostCoarser = static_cast<std::size_t>(mostDetailLevels - 1);
+
+    struct Simplified
+    {
+        const Primitive* source = nullptr;
+        GpuPrimitive* target = nullptr;
+        Vector<CoarserIndices> levels;
+    };
+
+    const auto& shares = settings.coarserDetailShares;
+    auto wanted =
+        Span<const float> {shares.data(), std::min(shares.getSize(), mostCoarser)};
+    auto work = Vector<Simplified> {};
+
+    if (wanted.empty())
+        return;
+
+    for (int mesh = 0; mesh < model.meshes.size(); ++mesh)
+        for (int i = 0; i < model.meshes[mesh].primitives.size(); ++i)
+            if (canBeCoarser(result.meshes[mesh].primitives[i]))
+                work.add({&model.meshes[mesh].primitives[i],
+                          &result.meshes[mesh].primitives[i],
+                          {}});
+
+    forEachConcurrently(work.size(),
+                        [&](int i)
+                        {
+                            work[i].levels = makeCoarserIndices(
+                                *work[i].source, wanted, settings.simplification);
+                        });
+
+    for (auto& simplified: work)
+        for (const auto& level: simplified.levels)
+        {
+            auto format = indexFormatFor(*simplified.target);
+            simplified.target->coarserLevels.add(
+                {uploadIndices(device, level.indices, format),
+                 level.indices.size(),
+                 format,
+                 level.error});
+        }
 }
 
 void uploadMeshes(GPU::Device& device, const Model& model, GpuModel& result)
@@ -656,7 +717,7 @@ std::uint64_t nextUploadId()
 }
 } // namespace
 
-GpuModel GpuModel::upload(const Model& model)
+GpuModel GpuModel::upload(const Model& model, const UploadSettings& settings)
 {
     auto& device = GPU::Device::shared();
 
@@ -674,6 +735,7 @@ GpuModel GpuModel::upload(const Model& model)
     convertMaterials(model, result);
     uploadMaterialMaps(device, model, result);
     uploadMeshes(device, model, result);
+    uploadCoarserLevels(device, model, settings, result);
     collectDrawInstances(device, model, result);
     result.traceGeometry = makeTraceGeometry(model, result);
     uploadLights(device, model, result);
@@ -772,9 +834,16 @@ bool isIndexed(const GpuPrimitive& primitive)
 
 void drawBoundInstances(GPU::RenderPass& pass,
                         const GpuPrimitive& primitive,
-                        int count)
+                        int count,
+                        int level)
 {
-    if (isIndexed(primitive))
+    if (level > 0)
+    {
+        const auto& coarser = primitive.coarserLevels[level - 1];
+        pass.drawIndexedInstanced(
+            coarser.indexBuffer, coarser.indexCount, count, coarser.indexFormat);
+    }
+    else if (isIndexed(primitive))
         pass.drawIndexedInstanced(*primitive.indexBuffer,
                                   primitive.indexCount,
                                   count,
@@ -787,12 +856,19 @@ void drawBoundInstances(GPU::RenderPass& pass,
 void drawPrimitive(GPU::RenderPass& pass,
                    GPU::ShaderProgram& program,
                    const GpuPrimitive& primitive,
-                   const InstanceBatch* batch)
+                   const InstanceBatch* batch,
+                   int level)
 {
     program.bindInstances(pass);
 
     if (batch != nullptr)
-        drawBoundInstances(pass, primitive, batch->count());
+        drawBoundInstances(pass, primitive, batch->count(), level);
+    else if (level > 0)
+    {
+        const auto& coarser = primitive.coarserLevels[level - 1];
+        pass.drawIndexed(
+            coarser.indexBuffer, coarser.indexCount, coarser.indexFormat);
+    }
     else if (isIndexed(primitive))
         pass.drawIndexed(
             *primitive.indexBuffer, primitive.indexCount, primitive.indexFormat);
@@ -804,11 +880,22 @@ void drawPrimitive(GPU::RenderPass& pass,
                    GPU::ShaderProgram& program,
                    const GpuPrimitive& primitive,
                    const GPU::BufferRange& transforms,
-                   int count)
+                   int count,
+                   int level)
 {
     program.bindInstances(pass);
     pass.setVertexBuffer(transforms, Blocks::instanceTransformSlot);
-    drawBoundInstances(pass, primitive, count);
+    drawBoundInstances(pass, primitive, count, level);
+}
+
+int GpuPrimitive::levelWithin(float error) const
+{
+    auto level = 0;
+
+    while (level < coarserLevels.size() && coarserLevels[level].error <= error)
+        ++level;
+
+    return level;
 }
 
 int InstanceBatch::count() const

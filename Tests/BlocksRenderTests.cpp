@@ -1454,9 +1454,25 @@ struct Blurred final
 {
     bool rendered = false;
     Vector<float> values;
+    // The longest streak of each tile and its length.
+    Vector<Vec3> tiles;
+    int tilesAcross = 0;
 
     float at(int x, int y) const { return values[y * side + x]; }
 };
+
+void readTiles(const GPU::Texture& tiles, Blurred& result)
+{
+    auto halves = Vector<std::uint16_t> {};
+    halves.resize(tiles.width() * tiles.height() * 4);
+    tiles.read(halves.data());
+    result.tilesAcross = tiles.width();
+
+    for (int i = 0; i < halves.size(); i += 4)
+        result.tiles.add({GPU::halfToFloat(halves[i]),
+                          GPU::halfToFloat(halves[i + 1]),
+                          GPU::halfToFloat(halves[i + 2])});
+}
 
 Blurred blur(const Field& field, const Blocks::MotionBlurSettings& settings)
 {
@@ -1497,6 +1513,9 @@ Blurred blur(const Field& field, const Blocks::MotionBlurSettings& settings)
         for (int i = 0; i < side * side; ++i)
             result.values.add(GPU::halfToFloat(halves[i * 4]));
     }
+
+    if (const auto* tiles = motionBlur.getTiles())
+        readTiles(*tiles, result);
 
     return result;
 }
@@ -1585,6 +1604,59 @@ auto tMotionBlurAlong = test("BlocksMotionBlur/blursAlongTheMotionOnly") = []
     check(along.values.size() == side * side);
     check(largestChange(along, alongField) < 0.01f,
           "stripes along the motion stay sharp");
+};
+
+auto tMotionBlurTiles = test("BlocksMotionBlur/aTileHoldsItsOneMovingPixel") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    struct Pixel final
+    {
+        int x = 0;
+        int y = 0;
+    };
+
+    auto settings = enabledSettings();
+    auto tileSize = Blocks::motionBlurTileSize(settings);
+    auto motion = Vec2 {0.25f, -0.125f};
+    auto streak = Blocks::motionBlurStreak(motion,
+                                           {side * 1.f, side * 1.f},
+                                           settings.shutterFraction,
+                                           settings.maxLengthPixels);
+
+    // Inside a tile, in its last column, its last row and its first of both.
+    for (auto moving:
+         {Pixel {37, 22}, Pixel {47, 30}, Pixel {14, 63}, Pixel {32, 48}})
+    {
+        auto field = [&](int x, int y)
+        {
+            auto moves = x == moving.x && y == moving.y;
+            return Texel {stripes(x), moves ? motion : Vec2 {}};
+        };
+        auto blurred = blur(field, settings);
+        check(blurred.rendered);
+        check(blurred.tilesAcross == side / tileSize);
+        check(blurred.tiles.size() == blurred.tilesAcross * blurred.tilesAcross);
+
+        auto holder =
+            moving.y / tileSize * blurred.tilesAcross + moving.x / tileSize;
+
+        for (int tile = 0; tile < blurred.tiles.size(); ++tile)
+        {
+            auto due =
+                tile == holder ? Vec3 {streak.x, streak.y, length(streak)} : Vec3 {};
+            const auto& held = blurred.tiles[tile];
+            check(length(held - due) < 0.02f,
+                  eacp::Strings::format("pixel {}, {}: tile {} holds {}, {}, {}",
+                                        moving.x,
+                                        moving.y,
+                                        tile,
+                                        held.x,
+                                        held.y,
+                                        held.z));
+        }
+    }
 };
 
 auto tMotionBlurOff = test("BlocksMotionBlur/disabledDrawsNothing") = []

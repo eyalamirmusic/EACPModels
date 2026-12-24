@@ -86,6 +86,7 @@ target_sources(eacp-models PRIVATE
         Scene/CameraPath.cpp
         Scene/CollisionVolumes.cpp
         Scene/Markers.cpp
+        Scene/ModelMerging.cpp
         Scene/PunctualLights.cpp
         Scene/SceneBuilding.cpp
         Scene/SceneCamera.cpp

@@ -57,17 +57,19 @@ MotionBlur& MotionBlur::operator=(MotionBlur&&) noexcept = default;
 
 bool MotionBlur::prepare(int width, int height, int tileSize)
 {
+    prepareProgram(rowProgram);
     prepareProgram(tileProgram);
     prepareProgram(gatherProgram);
 
-    if (!tileProgram->pipeline().isValid() || !gatherProgram->pipeline().isValid())
+    if (!rowProgram->pipeline().isValid() || !tileProgram->pipeline().isValid()
+        || !gatherProgram->pipeline().isValid())
         return false;
 
-    keepTarget(tileTarget,
-               motionBlurTileCount(width, tileSize),
-               motionBlurTileCount(height, tileSize));
+    auto tilesAcross = motionBlurTileCount(width, tileSize);
+    keepTarget(rowTarget, tilesAcross, height);
+    keepTarget(tileTarget, tilesAcross, motionBlurTileCount(height, tileSize));
     keepTarget(target, width, height);
-    return tileTarget->isValid() && target->isValid();
+    return rowTarget->isValid() && tileTarget->isValid() && target->isValid();
 }
 
 bool MotionBlur::render(GPU::Frame& frame,
@@ -94,9 +96,16 @@ bool MotionBlur::render(GPU::Frame& frame,
                         static_cast<float>(tileSize),
                         static_cast<float>(motionBlurSampleCount(settings))};
 
-    tileProgram->motionImage = motion;
-    tileProgram->image = imageSize;
-    tileProgram->streak = streak;
+    rowProgram->motionImage = motion;
+    rowProgram->image = imageSize;
+    rowProgram->streak = streak;
+    drawInto(frame, *rowTarget, *rowProgram, "Motion blur rows");
+
+    tileProgram->rowImage = *rowTarget;
+    tileProgram->rows = Vec4 {1.f / static_cast<float>(rowTarget->width()),
+                              1.f / static_cast<float>(height),
+                              static_cast<float>(tileSize),
+                              static_cast<float>(height)};
     drawInto(frame, *tileTarget, *tileProgram, "Motion blur tiles");
 
     gatherProgram->sceneImage = scene;

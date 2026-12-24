@@ -96,4 +96,74 @@ void gatherInstancesInView(const Blocks::Frustum& frustum,
             gathered.transforms.add(placed.transforms[i]);
     }
 }
+
+DetailView DetailView::from(const SceneCamera& camera, int pixelHeight, float pixels)
+{
+    auto heightAtOneMetre = 2.f * std::tan(0.5f * camera.verticalFov);
+    auto height = static_cast<float>(std::max(pixelHeight, 1));
+    return {camera.eye, std::max(pixels, 0.f) * heightAtOneMetre / height};
+}
+
+int DetailView::levelFor(const GpuPrimitive& primitive,
+                         const Blocks::BoundingSphere& inWorld,
+                         float scale) const
+{
+    if (errorAtOneMetre <= 0.f || primitive.coarserLevels.empty() || scale <= 0.f)
+        return 0;
+
+    auto nearest = length(inWorld.centre - eye) - inWorld.radius;
+    return primitive.levelWithin(errorAtOneMetre * std::max(nearest, 0.f) / scale);
+}
+
+InstancesPerLevel DetailedGathering::gather(const Blocks::Frustum& frustum,
+                                            const DetailView& detail,
+                                            const Mat4& nodeWorld,
+                                            const GpuPrimitive& primitive,
+                                            const InstanceBatch& batch,
+                                            GatheredTransforms& gathered,
+                                            float reach)
+{
+    gathered.clear();
+
+    for (auto& level: levels)
+        level.clear();
+
+    auto sphere = Blocks::boundingSphereOf(primitive.bounds);
+    auto nodeScale = Blocks::largestAxisScale(nodeWorld);
+    const auto& placed = batch.placements.instancesOf(0);
+
+    for (int i = 0; i < placed.transforms.size(); ++i)
+    {
+        auto centre = transformPoint(batch.matrices[i], sphere.centre);
+        auto radius = sphere.radius * placed.boundingScales[i];
+
+        if (!frustum.containsSphere(centre, radius + reach))
+        {
+            ++gathered.numCulled;
+            continue;
+        }
+
+        auto inWorld = Blocks::BoundingSphere {transformPoint(nodeWorld, centre),
+                                               radius * nodeScale};
+        auto level = detail.levelFor(
+            primitive, inWorld, placed.boundingScales[i] * nodeScale);
+        levels[level].add(placed.transforms[i]);
+    }
+
+    auto counts = InstancesPerLevel {};
+
+    for (int level = 0; level < mostDetailLevels; ++level)
+    {
+        counts[level] = levels[level].size();
+        gathered.transforms.addFrom(levels[level]);
+    }
+
+    return counts;
+}
+
+void VisibleInstances::showAt(int level)
+{
+    perLevel = InstancesPerLevel {};
+    perLevel[level] = count;
+}
 } // namespace EACPModels::Render

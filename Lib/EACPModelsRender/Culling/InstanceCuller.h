@@ -22,7 +22,7 @@ struct CullingShape
 
 // Leaves out of a pass the draws, and of an instanced draw the instances,
 // that lie wholly outside its view, and the draws that have shrunk to nothing
-// (DrawCulling.h).
+// (DrawCulling.h), and chooses what is left its level of detail.
 class InstanceCuller
 {
 public:
@@ -31,7 +31,9 @@ public:
     void beginFrame();
 
     // The passes of one frame through the same view share what it finds.
-    void setView(const Mat4& viewProjection, Blocks::FrustumPlanes planes);
+    void setView(const Mat4& viewProjection,
+                 Blocks::FrustumPlanes planes,
+                 const DetailView& detail = {});
 
     VisibleInstances visibleOf(const CullingShape& shape,
                                const Mat4& worldMatrix,
@@ -52,7 +54,9 @@ private:
 
     Mat4 view;
     Blocks::FrustumPlanes viewPlanes = Blocks::FrustumPlanes::Sides;
+    DetailView viewDetail;
     bool hasView = false;
+    DetailedGathering byDetail;
     std::map<DrawKey, Found> foundThisView;
     GatheredTransforms gathered;
     OwningPointer<GPU::StreamingBuffers> stream;

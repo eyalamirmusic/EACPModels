@@ -52,6 +52,9 @@ struct DrawItem
     // The instances one instanced draw puts at pose; null for a single draw.
     const InstanceBatch* batch = nullptr;
 
+    // A single draw as the camera sees it.
+    VisibleInstances single;
+
     // RenderOptions::wind, where the material sways.
     Blocks::WindValues wind;
 
@@ -125,10 +128,15 @@ struct DrawLists
 
 void cullToCamera(InstanceCuller& culler,
                   const RenderOptions& options,
-                  const Mat4& viewProjection)
+                  const Mat4& viewProjection,
+                  const SceneCamera& camera,
+                  int pixelHeight)
 {
     if (options.frustumCulling)
-        culler.setView(viewProjection, Blocks::FrustumPlanes::SidesNearAndFar);
+        culler.setView(
+            viewProjection,
+            Blocks::FrustumPlanes::SidesNearAndFar,
+            DetailView::from(camera, pixelHeight, options.detailPixelError));
 }
 
 bool isWaterMaterial(const GpuModel& model,
@@ -193,8 +201,7 @@ VisibleInstances visibleInstances(const DrawItem& item,
                                   const GpuModel& model,
                                   InstanceCuller& culler)
 {
-    return item.batch != nullptr ? visibleOf(item, model, culler)
-                                 : VisibleInstances {};
+    return item.batch != nullptr ? visibleOf(item, model, culler) : item.single;
 }
 
 bool drawsBehindTransmission(const GpuMaterial& material, bool forceUnlit)
@@ -377,7 +384,10 @@ DrawLists collectDrawLists(const GpuModel& model,
                 item.batch = batch;
                 item.wind = wind;
 
-                if (batch == nullptr && !visibleOf(item, model, culler).any())
+                if (batch == nullptr)
+                    item.single = visibleOf(item, model, culler);
+
+                if (!item.single.any())
                 {
                     ++lists.culled;
                     return;
@@ -555,6 +565,25 @@ bool drawsParticlesInScenePass(const RenderOptions& options)
 {
     return !drawsGBufferFor(options)
            && Blocks::drawsAnyParticles(particleFieldsOf(options));
+}
+
+void drawSurfaceMarks(GPU::RenderPass& pass,
+                      const Mat4& viewProjection,
+                      const Vec3& eye,
+                      GPU::PixelFormat colourFormat,
+                      int sampleCount,
+                      const RenderOptions& options)
+{
+    if (options.surfaceMarks == nullptr)
+        return;
+
+    auto pipeline = GPU::RenderPipelineDescriptor {};
+    pipeline.colorFormat = colourFormat;
+    pipeline.sampleCount = sampleCount;
+    pipeline.depth = true;
+
+    if (options.surfaceMarks->prepare(pipeline))
+        options.surfaceMarks->draw(pass, viewProjection, eye);
 }
 
 float resolveWeightFor(const RenderOptions& options, int sampleCount)
@@ -812,6 +841,8 @@ const GPU::Texture& Renderer::effectsOver(GPU::Frame& frame,
         return scene;
 
     auto view = particleLightingOf(model);
+    auto sun = waterSunOf(model);
+    view.sunShadow = sun.has_value() ? sun->shadow : nullptr;
     view.viewProjection = camera.viewProjection(aspect);
     view.camera =
         Blocks::TraceCamera::fromView(camera.view, camera.verticalFov, aspect);
@@ -1270,7 +1301,7 @@ void Renderer::drawGBuffer(GPU::Frame& frame,
     auto water = Blocks::waterValues(options.water, options.timeSeconds);
 
     const auto fallbackMaterial = GpuMaterial {};
-    cullToCamera(culler, options, jittered);
+    cullToCamera(culler, options, jittered, camera, height);
     auto lists = collectDrawLists(model,
                                   camera.view,
                                   fallbackMaterial,
@@ -1731,24 +1762,6 @@ void Renderer::resetTemporalHistory()
     previousFrame.valid = false;
 }
 
-namespace
-{
-bool samePlacements(const Vector<Blocks::TraceInstance>& a,
-                    const Vector<Blocks::TraceInstance>& b)
-{
-    if (a.size() != b.size())
-        return false;
-
-    for (int i = 0; i < a.size(); ++i)
-        if (!std::equal(a[i].transform.data(),
-                        a[i].transform.data() + 16,
-                        b[i].transform.data()))
-            return false;
-
-    return true;
-}
-} // namespace
-
 Blocks::TracedLightingSettings RenderOptions::tracedLightingSettings() const
 {
     auto settings = Blocks::TracedLightingSettings {};
@@ -1775,10 +1788,14 @@ void Renderer::traceLighting(GPU::Frame& frame,
     if (geometry.empty() || gBufferTargets.getMotion() == nullptr)
         return;
 
-    if (tracedModel != &model || !traced.hasScene())
+    if (tracedModel != &model || tracedUpload != model.uploadId
+        || !traced.hasScene())
     {
         tracedModel = nullptr;
         traced.resetHistory();
+
+        if (!tracedInstances)
+            tracedInstances = makeOwned<PosedTraceInstances>();
 
         if (!traced.setScene(
                 geometry.scene,
@@ -1787,17 +1804,12 @@ void Renderer::traceLighting(GPU::Frame& frame,
             return;
 
         tracedModel = &model;
-        tracedInstances = geometry.scene.instances;
+        tracedUpload = model.uploadId;
+        tracedInstances->reset(model);
     }
 
-    auto posed = posedTraceInstances(model, deformation);
-
-    if (!samePlacements(posed, tracedInstances))
-    {
-        traced.updateInstances(
-            Span<const Blocks::TraceInstance>(posed.data(), posed.size()));
-        tracedInstances = std::move(posed);
-    }
+    if (tracedInstances->pose(model, deformation))
+        traced.updateInstances(tracedInstances->get());
 
     traced.updateMaterials(Span<const Blocks::TraceMaterial>(
         geometry.materials.data(), geometry.materials.size()));
@@ -2061,7 +2073,7 @@ int Renderer::drawScenePart(GPU::RenderPass& pass,
     auto environmentForDraws = pbrEnvironment(options);
 
     const auto fallbackMaterial = GpuMaterial {};
-    cullToCamera(culler, options, viewProjection);
+    cullToCamera(culler, options, viewProjection, camera, pass.targetHeight());
     auto lists = collectDrawLists(model,
                                   viewMatrix,
                                   fallbackMaterial,
@@ -2219,6 +2231,8 @@ int Renderer::drawScenePart(GPU::RenderPass& pass,
     if (part != ScenePart::afterCopy)
     {
         drawList(lists.opaque);
+        drawSurfaceMarks(
+            pass, viewProjection, cameraPosition, colorFormat, sampleCount, options);
         drawSky(pass,
                 viewMatrix,
                 cameraPosition,

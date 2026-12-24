@@ -27,6 +27,23 @@ Primitive simplifyPrimitive(const Primitive& primitive,
                             float detailShare,
                             const SimplificationSettings& settings = {});
 
+// A coarser way to draw a primitive's own vertices.
+struct CoarserIndices
+{
+    Vector<std::uint32_t> indices;
+
+    // The furthest it strays from the primitive's surface, in the mesh's units.
+    float error = 0.f;
+};
+
+// A triangle primitive at each of detailShares (0 to 1, finest first) that
+// leaves out at least a fifth of the triangles of the one before it: only new
+// indices, so every level is drawn from one vertex buffer.
+Vector<CoarserIndices>
+    makeCoarserIndices(const Primitive& primitive,
+                       Span<const float> detailShares,
+                       const SimplificationSettings& settings = {});
+
 Mesh simplifyMesh(const Mesh& mesh,
                   float detailShare,
                   const SimplificationSettings& settings = {});

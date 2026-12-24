@@ -3,9 +3,13 @@
 #include "../DeviceQuality.h"
 #include "../Renderer.h"
 
+#include <eacp/Core/App/App.h>
 #include <eacp/Core/App/Args.h>
 #include <eacp/Core/Utils/Time.h>
+#include <eacp/Graphics/Graphics.h>
 
+#include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -22,6 +26,12 @@ struct BenchSettings
 
     int frames = 0;
     int warmupFrames = 120;
+
+    // Times off-screen instead of in a window; runBenchedApp honours it.
+    bool offscreen = false;
+
+    // Called once the summary is printed.
+    std::function<void()> whenReported = [] { eacp::Apps::quit(0); };
 
     // A fixed render scale; without one it follows the output's pixel count.
     std::optional<float> renderScale;
@@ -52,6 +62,67 @@ struct BenchSettings
     bool noDepthPriming = false;
     std::optional<float> lightCutoff;
 };
+
+// Times a view whose FrameBench has these settings off-screen, drawing width by
+// height pixels whatever the display fits, until hasReported says its summary
+// is printed, and returns the exit code: 1 with a message when the drawn size
+// or the upscaler keeps changing and the timing never finishes. Each frame
+// waits for the GPU and reads the picture back, so the frame interval it
+// prints is longer than a window's; the CPU and GPU times leave that out.
+int renderBench(GPU::GPUView& view,
+                const BenchSettings& settings,
+                const std::function<bool()>& hasReported,
+                int width,
+                int height);
+
+// Says that --bench-offscreen needs --frames and returns the exit code.
+int reportMissingBenchFrames();
+
+// Says that the view has nothing to time and returns the exit code.
+int reportUnreadyBenchView();
+
+// runBenchedApp, except that off-screen a view isReady refuses is not timed.
+template <typename View, typename IsReady, typename... Args>
+int runBenchedAppIfReady(const Graphics::WindowOptions& options,
+                         BenchSettings& settings,
+                         IsReady&& isReady,
+                         Args&&... args)
+{
+    if (!settings.offscreen)
+        return Graphics::runWindowedApp<View>(options, std::forward<Args>(args)...);
+
+    if (!settings.isTimed())
+        return reportMissingBenchFrames();
+
+    auto reported = std::make_shared<bool>(false);
+    settings.whenReported = [reported] { *reported = true; };
+    auto view = View {std::forward<Args>(args)...};
+
+    if (!isReady(view))
+        return reportUnreadyBenchView();
+
+    return renderBench(
+        view,
+        settings,
+        [reported] { return *reported; },
+        options.width,
+        options.height);
+}
+
+// Opens View(args...) in a window, or, where the settings ask for it, times it
+// off-screen at the window's size in pixels. Pass the same settings object
+// among args, for the view's FrameBench.
+template <typename View, typename... Args>
+int runBenchedApp(const Graphics::WindowOptions& options,
+                  BenchSettings& settings,
+                  Args&&... args)
+{
+    return runBenchedAppIfReady<View>(
+        options,
+        settings,
+        [](const View&) { return true; },
+        std::forward<Args>(args)...);
+}
 
 // Every setting but frames as a command line option (--no-rt, --warmup...);
 // what an app means by --frames is its own.
@@ -102,7 +173,7 @@ struct TimingSeries
 // the CPU, and the whole frame and each labelled pass on the GPU, read back a
 // few frames late from GPU::Device::lastFrameTimings(). After the warm-up
 // and the timed frames it prints a summary, each line after "<app> bench:",
-// with the last frame's draws, and quits the app.
+// with the last frame's draws, and calls whenReported, which quits the app.
 class FrameBench
 {
 public:

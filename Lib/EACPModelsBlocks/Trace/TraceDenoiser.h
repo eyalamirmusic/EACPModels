@@ -151,6 +151,18 @@ public:
     // Forgets the history: the next frame starts accumulating afresh.
     void reset();
 
+    // Whether any signal joined the history since resize or reset cleared it.
+    bool hasHistory() const { return historyStarted; }
+
+    // Records signal joining the history alone, unfiltered: several traced in
+    // one frame gather there before that frame's denoise.
+    void accumulate(GPU::ComputePass& pass,
+                    const GPU::Buffer& signal,
+                    const GPU::Buffer& guide,
+                    int guideStride,
+                    const TraceDenoiserSettings& settings = {},
+                    const GPU::Texture* motion = nullptr);
+
     // Records the denoise of signal into the pass: result() and
     // resultBuffer() hold it once the pass has run. motion, when given, is a
     // G-buffer motion target the history is reprojected through, of any size
@@ -186,6 +198,7 @@ private:
     Vector<GPU::Buffer> histories;
     Vector<GPU::Buffer> historyGuides;
     int latestHistory = 0;
+    bool historyStarted = false;
     Vector<GPU::Buffer> scratch;
     std::optional<GPU::Texture> stillMotion;
     std::optional<GPU::Texture> texture;

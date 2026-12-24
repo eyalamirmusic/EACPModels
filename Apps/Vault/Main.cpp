@@ -62,8 +62,9 @@ int main(int argc, char** argv)
                                                   .minWidth = 480,
                                                   .minHeight = 270};
 
-    return eacp::Graphics::runWindowedApp<VaultDemo::VaultView>(
+    return EACPModels::Render::runBenchedApp<VaultDemo::VaultView>(
         options,
+        settings,
         file,
         quality.value_or(VaultDemo::qualityForThisDevice()),
         settings);

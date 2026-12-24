@@ -27,8 +27,12 @@ target_sources(eacp-models-blocks PRIVATE
         Instances/InstanceStreams.cpp
         Lens/Lens.cpp
         Lens/LensStreakProgram.cpp
+        Marks/SurfaceMarkMesh.cpp
+        Marks/SurfaceMarkProgram.cpp
+        Marks/SurfaceMarks.cpp
         Mesh/GpuMesh.cpp
         Mesh/MeshVertices.cpp
+        Particles/ParticleBirth.cpp
         Particles/ParticleClock.cpp
         Particles/ParticleField.cpp
         Particles/ParticleKernel.cpp
@@ -131,6 +135,7 @@ eacp_add_precompiled_shaders(eacp-models-blocks
             Exposure/ExposurePrograms.cpp
             GBuffer/DepthPrimingProgram.cpp
             Lens/LensStreakProgram.cpp
+            Marks/SurfaceMarkProgram.cpp
             Particles/ParticleKernel.cpp
             Particles/ParticleProgram.cpp
             Particles/ParticlePrograms.cpp

@@ -1,5 +1,7 @@
 #include "InstanceCuller.h"
 
+#include <algorithm>
+
 namespace EACPModels::Render
 {
 CullingShape CullingShape::of(const GpuMesh& mesh,
@@ -20,11 +22,14 @@ void InstanceCuller::beginFrame()
 }
 
 void InstanceCuller::setView(const Mat4& viewProjection,
-                             Blocks::FrustumPlanes planes)
+                             Blocks::FrustumPlanes planes,
+                             const DetailView& detail)
 {
-    if (hasView && view == viewProjection && viewPlanes == planes)
+    if (hasView && view == viewProjection && viewPlanes == planes
+        && viewDetail == detail)
         return;
 
+    viewDetail = detail;
     hasView = true;
     view = viewProjection;
     viewPlanes = planes;
@@ -37,6 +42,7 @@ VisibleInstances InstanceCuller::visibleOf(const CullingShape& shape,
 {
     auto everything = VisibleInstances {};
     everything.count = batch != nullptr ? batch->count() : 1;
+    everything.showAt(0);
 
     if (shape.primitive == nullptr)
         return everything;
@@ -59,6 +65,14 @@ VisibleInstances InstanceCuller::visibleOf(const CullingShape& shape,
                                    localReachOf(worldMatrix, shape.slack));
         everything.count = inView ? 1 : 0;
         everything.culled = inView ? 0 : 1;
+
+        if (inView)
+            everything.showAt(viewDetail.levelFor(
+                *shape.primitive,
+                Blocks::transformedSphere(
+                    Blocks::boundingSphereOf(shape.primitive->bounds), worldMatrix),
+                Blocks::largestAxisScale(worldMatrix)));
+
         return everything;
     }
 
@@ -77,19 +91,23 @@ VisibleInstances InstanceCuller::gather(const CullingShape& shape,
                                         const Mat4& worldMatrix,
                                         const InstanceBatch& batch)
 {
-    gatherInstancesInView(localFrustum(view, worldMatrix, viewPlanes),
-                          *shape.primitive,
-                          false,
-                          batch,
-                          gathered,
-                          localReachOf(worldMatrix, shape.slack));
+    auto visible = VisibleInstances {};
+    visible.perLevel = byDetail.gather(localFrustum(view, worldMatrix, viewPlanes),
+                                       viewDetail,
+                                       worldMatrix,
+                                       *shape.primitive,
+                                       batch,
+                                       gathered,
+                                       localReachOf(worldMatrix, shape.slack));
 
     const auto& transforms = gathered.transforms;
-    auto visible = VisibleInstances {};
     visible.count = transforms.size();
     visible.culled = gathered.numCulled;
 
-    if (visible.culled == 0 || visible.count == 0)
+    auto isOneLevel =
+        std::ranges::find(visible.perLevel, visible.count) != visible.perLevel.end();
+
+    if ((visible.culled == 0 && isOneLevel) || visible.count == 0)
         return visible;
 
     if (!stream)
@@ -107,12 +125,23 @@ void drawVisible(GPU::RenderPass& pass,
                  const InstanceBatch* batch,
                  const VisibleInstances& visible)
 {
-    if (!visible.any())
-        return;
+    auto transforms = visible.transforms.value_or(GPU::BufferRange {});
 
-    if (visible.transforms.has_value())
-        drawPrimitive(pass, program, primitive, *visible.transforms, visible.count);
-    else
-        drawPrimitive(pass, program, primitive, batch);
+    for (int level = 0; visible.any() && level < mostDetailLevels; ++level)
+    {
+        auto count = visible.perLevel[level];
+
+        if (count == 0)
+            continue;
+
+        if (!visible.transforms.has_value())
+            return drawPrimitive(pass, program, primitive, batch, level);
+
+        transforms.bytes =
+            static_cast<std::int64_t>(count)
+            * static_cast<std::int64_t>(sizeof(Blocks::InstanceTransform));
+        drawPrimitive(pass, program, primitive, transforms, count, level);
+        transforms.offset += transforms.bytes;
+    }
 }
 } // namespace EACPModels::Render

@@ -92,6 +92,12 @@ int main(int argc, char** argv)
                                             .minWidth = 480,
                                             .minHeight = 270};
 
-    return Graphics::runWindowedApp<ConservatoryView>(
-        options, file, drawnQuality, settings, tourTime, holdTour, settingsOpen);
+    return runBenchedApp<ConservatoryView>(options,
+                                           settings,
+                                           file,
+                                           drawnQuality,
+                                           settings,
+                                           tourTime,
+                                           holdTour,
+                                           settingsOpen);
 }

@@ -47,6 +47,8 @@ void ParticleProgram::reflectMembers(ShaderVisitor& visitor)
                     capacity,
                     seed,
                     shape,
+                    hasSupplied,
+                    recordStride,
                     viewProjection,
                     eye,
                     forward,
@@ -65,6 +67,7 @@ void ParticleProgram::reflectMembers(ShaderVisitor& visitor)
                     life,
                     glow,
                     blending,
+                    wisp,
                     noise,
                     viewDepth,
                     depthBuffer,
@@ -79,6 +82,7 @@ void ParticleProgram::reflectMembers(ShaderVisitor& visitor)
 
     shelter.visit(visitor);
     EACP_GPU_FIELDS(visitor, shelterHeights)
+    sunShadow.visit(visitor);
 }
 
 void ParticleProgram::setSettings(const ParticleSettings& settings,
@@ -87,6 +91,8 @@ void ParticleProgram::setSettings(const ParticleSettings& settings,
     capacity = static_cast<std::uint32_t>(capacityToUse);
     seed = settings.seed;
     shape = static_cast<std::uint32_t>(settings.shape);
+    hasSupplied = settings.suppliedBirths ? 1u : 0u;
+    recordStride = static_cast<std::uint32_t>(recordsPerParticleOf(settings));
 
     auto wraps = settings.followsCamera && !settings.areas.empty();
     auto extent = wraps ? settings.areas[0].halfExtent : Vec3 {1.f, 1.f, 1.f};
@@ -116,6 +122,10 @@ void ParticleProgram::setSettings(const ParticleSettings& settings,
                      settings.additive,
                      std::clamp(settings.forwardScattering, -0.95f, 0.95f),
                      settings.heightScale};
+    wisp = Vec4 {std::clamp(settings.raggedness, 0.f, 1.f),
+                 std::max(settings.stretchSeconds, 0.f),
+                 std::clamp(settings.shadowing, 0.f, 1.f),
+                 0.f};
     shelter.set(settings.shape == ParticleShape::Crown ? nullptr : settings.shelter);
 }
 
@@ -134,7 +144,8 @@ Float ParticleProgram::blinkOf(const UInt& serial, const Float& seconds)
 
 Float3 ParticleProgram::lightAt(const Float3& place,
                                 const Float3& toEye,
-                                const Float3& normal)
+                                const Float3& normal,
+                                const Float& sunShare)
 {
     auto isLeaf = isShape(ParticleShape::Leaf);
     auto bias = blending.z();
@@ -148,7 +159,8 @@ Float3 ParticleProgram::lightAt(const Float3& place,
         return select(isLeaf, leaf, scatteringToward(dot(travel, toEye), bias));
     };
 
-    auto light = ambient.xyz() + sunRadiance.xyz() * received(sunTravel.xyz());
+    auto light =
+        ambient.xyz() + sunRadiance.xyz() * (received(sunTravel.xyz()) * sunShare);
 
     for (int index = 0; index < maxParticleSystemLights; ++index)
     {
@@ -163,6 +175,29 @@ Float3 ParticleProgram::lightAt(const Float3& place,
     }
 
     return light;
+}
+
+// Never under the centre, and lifted toward the sun: what a large particle
+// has below the ground it is born on is in the ground's shadow.
+Float ParticleProgram::sunShareAt(const Float3& centre,
+                                  const Float3& offset,
+                                  const Float& drawnSize,
+                                  const Bool& isDrawn)
+{
+    constexpr auto spread = 0.6f;
+    constexpr auto lift = 0.3f;
+    auto aside = offset * spread;
+    auto place = centre + float3(aside.x(), abs(aside.y()), aside.z())
+                 - sunTravel.xyz() * (drawnSize * lift);
+    auto share = var(constant(1.f));
+    auto lookUp = [&]
+    { share = mix(1.f, sampleShadowInAir(*this, sunShadow, place), wisp.z()); };
+    ifThen(wisp.z() > 0.f && isDrawn, lookUp);
+
+    // A ragged puff is thick enough to shade its own far side.
+    auto sunward = clamp(dot(offset, sunTravel.xyz()) * -1.f / drawnSize, -1.f, 1.f);
+    auto ownShade = max(1.f + wisp.x() * 0.6f * sunward, 0.1f);
+    return share.get() * ownShade;
 }
 
 Float ParticleProgram::sceneDepthAt(const Float2& pixel)
@@ -188,13 +223,41 @@ Float ParticleProgram::sceneDepthAt(const Float2& pixel)
     return depth.get();
 }
 
+Float2 ParticleProgram::turnedCorner(const Look& look)
+{
+    auto upright = look.corner * float2(constant(1.f), blending.w());
+    return float2(upright.x() * cos(look.turn) - upright.y() * sin(look.turn),
+                  upright.x() * sin(look.turn) + upright.y() * cos(look.turn));
+}
+
+Float2 ParticleProgram::raggedPuffProfile(const Look& look)
+{
+    auto turned = turnedCorner(look);
+    auto offset = float2(look.random * 7.3f, look.random * 3.1f);
+    auto broad = sampleLevel(noise, turned * 0.09f + offset + look.age * 0.03f, 0.f);
+    auto warped = turned * 0.23f + offset * 1.7f - look.age * 0.05f
+                  + (broad.xy() - 0.5f) * 0.3f;
+    auto fine = sampleLevel(noise, warped, 0.f);
+
+    // Each narrower one way than the other, and dented by the broad noise.
+    auto narrowing = 1.f + wisp.x() * 0.9f * fract(look.random * 13.7f);
+    auto shaped = float2(turned.x(), turned.y() * narrowing)
+                  + (broad.xy() - 0.5f) * (wisp.x() * 1.3f);
+    auto body = max(1.f - dot(shaped, shaped), 0.f);
+    auto inside = max(1.f - dot(look.corner, look.corner), 0.f);
+
+    // The older, the more of its thin parts are gone.
+    auto wisps = broad.x() * 0.4f + fine.x() * 0.4f + fine.y() * 0.2f;
+    auto eaten = wisp.x() * (0.55f + 0.5f * look.age) * (1.f - wisps);
+    auto density = clamp((body - eaten) * 1.5f, 0.f, 1.f);
+    auto edge = min(inside * 2.5f, 1.f);
+    return float2(density * edge, 0.45f + wisps * 1.1f);
+}
+
 Float2 ParticleProgram::puffProfile(const Look& look)
 {
     auto radius = length(look.corner);
-    auto upright = look.corner * float2(constant(1.f), blending.w());
-    auto turned =
-        float2(upright.x() * cos(look.turn) - upright.y() * sin(look.turn),
-               upright.x() * sin(look.turn) + upright.y() * cos(look.turn));
+    auto turned = turnedCorner(look);
     auto offset = float2(look.random * 7.3f, look.random * 3.1f);
     auto broad = sampleLevel(noise, turned * 0.1f + offset + look.age * 0.04f, 0.f);
     auto warped = turned * 0.21f + offset * 1.7f - look.age * 0.06f
@@ -288,7 +351,13 @@ Float2 ParticleProgram::profileOf(const Look& look)
     ifThen(isShape(ParticleShape::Glow), spark);
     ifThen(isShape(ParticleShape::Streak), streak);
     ifThen(isShape(ParticleShape::Puff) && radius < 1.f && look.clearance > 0.f,
-           [&] { profile = puffProfile(look); });
+           [&]
+           {
+               ifThen(
+                   wisp.x() > 0.f,
+                   [&] { profile = raggedPuffProfile(look); },
+                   [&] { profile = puffProfile(look); });
+           });
     ifThen(isShape(ParticleShape::Crown), [&] { profile = crownProfile(look); });
     ifThen(isShape(ParticleShape::Leaf), [&] { profile = leafProfile(look); });
     return profile.get();
@@ -298,11 +367,20 @@ void ParticleProgram::define()
 {
     auto corner = vertexInput(&ParticleSystemCorner::position);
     auto serial = firstSerial + instanceId();
-    auto slot = (serial % capacity) * static_cast<unsigned>(recordsPerParticle);
+    auto slot = (serial % capacity) * recordStride;
     auto place = records.read4(slot);
     auto moving = records.read4(slot + 1u);
+
+    auto isSupplied = hasSupplied > 0u;
+    // Both stay on the particle's own first record where nothing was supplied.
+    auto scales = records.read4(slot + hasSupplied * 2u);
+    auto plane = records.read4(slot + hasSupplied * 3u);
+    auto own = select(isSupplied, scales, float4(constant(1.f), 1.f, 0.f, 1.f));
+    auto level = select(
+        isSupplied, plane, float4(constant(0.f), 0.f, motion.x(), motion.y()));
+    auto identity = serial * (1u - hasSupplied) + toUInt(own.z());
     auto draw = [&](ParticleDraw which)
-    { return particleRandom(serial, seed, which); };
+    { return particleRandom(identity, seed, which); };
 
     auto sinceStep = eye.w();
     auto velocity = moving.xyz();
@@ -310,9 +388,10 @@ void ParticleProgram::define()
     auto age = seconds / max(moving.w(), 1e-4f);
 
     auto carried = place.xyz() + velocity * sinceStep;
+    auto ground = level.x() * carried.x() + level.y() * carried.z() + level.z();
     auto landed =
         float3(carried.x(),
-               select(motion.y() > 0.5f, max(carried.y(), motion.x()), carried.y()),
+               select(level.w() > 0.5f, max(carried.y(), ground), carried.y()),
                carried.z());
     auto box = followExtent.xyz() * 2.f;
     auto wrapped =
@@ -325,7 +404,8 @@ void ParticleProgram::define()
     auto toEye = fromEye * (-1.f / max(length(fromEye), 1e-4f));
 
     auto ownSize = mix(size.x(), size.y(), clamp(age, 0.f, 1.f))
-                   * (1.f + size.z() * (draw(ParticleDraw::Size) * 2.f - 1.f));
+                   * (1.f + size.z() * (draw(ParticleDraw::Size) * 2.f - 1.f))
+                   * own.x();
     auto drawnSize = max(ownSize, max(depth, 0.f) * forward.w() * leastPixels);
 
     auto turn = draw(ParticleDraw::Angle);
@@ -379,21 +459,32 @@ void ParticleProgram::define()
                              select(isLeaf, tumbling.*axis, facing.*axis)));
     };
 
+    // Along the heading only, so the noise in a puff does not turn with it.
+    constexpr auto mostStretch = 3.f;
+    auto unstretched = facing.x * corner.x() + facing.y * corner.y();
+    auto stretch = select(isStreak || isCrown || isLeaf,
+                          0.f,
+                          min(speed * wisp.y() / drawnSize, mostStretch));
     auto world = choose(&Axes::centre) + choose(&Axes::x) * corner.x()
-                 + choose(&Axes::y) * corner.y();
+                 + choose(&Axes::y) * corner.y()
+                 + heading * (dot(unstretched, heading) * stretch);
 
     auto tone = select(life.x() > 0.5f, age, draw(ParticleDraw::Colour));
     auto colour = mix(colourAtBirth, colourAtDeath, clamp(tone, 0.f, 1.f));
-    auto brightness = 1.f + size.w() * (draw(ParticleDraw::Brightness) * 2.f - 1.f);
-    auto light = lightAt(centre, toEye, choose(&Axes::normal)) * glow.y()
-                 + glow.x() * blinkOf(serial, seconds);
-
-    auto opacity = colour.w() * clamp(age / life.y(), 0.f, 1.f)
+    auto brightness =
+        (1.f + size.w() * (draw(ParticleDraw::Brightness) * 2.f - 1.f)) * own.w();
+    auto opacity = colour.w() * own.y() * clamp(age / life.y(), 0.f, 1.f)
                    * clamp((1.f - age) / life.z(), 0.f, 1.f)
                    * clamp(depth / life.w() - 0.5f, 0.f, 1.f)
                    * (ownSize / max(drawnSize, 1e-6f));
     auto cover = shelter.heightAt(shelterHeights, float2(centre.x(), centre.z()));
     auto alive = age < 1.f && opacity > 0.0005f && centre.y() >= cover;
+
+    auto sunShare = Float {};
+    vertexStage(
+        [&] { sunShare = sunShareAt(centre, world - centre, drawnSize, alive); });
+    auto light = lightAt(centre, toEye, choose(&Axes::normal), sunShare) * glow.y()
+                 + glow.x() * blinkOf(identity, seconds);
 
     auto clip = viewProjection * float4(world, 1.f);
     auto nowhere = float4(constant(0.f), 0.f, -2.f, 1.f);
