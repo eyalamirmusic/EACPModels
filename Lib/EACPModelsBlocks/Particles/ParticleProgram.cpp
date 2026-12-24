@@ -41,6 +41,9 @@ ParticleProgram::ParticleProgram()
 
 void ParticleProgram::reflectMembers(ShaderVisitor& visitor)
 {
+    // First, for texture slot 0: the vertex stage reads it, and the iOS
+    // simulator ignores a vertex sampler's comparison in any other slot.
+    sunShadow.visit(visitor);
     EACP_GPU_FIELDS(visitor,
                     records,
                     firstSerial,
@@ -82,7 +85,6 @@ void ParticleProgram::reflectMembers(ShaderVisitor& visitor)
 
     shelter.visit(visitor);
     EACP_GPU_FIELDS(visitor, shelterHeights)
-    sunShadow.visit(visitor);
 }
 
 void ParticleProgram::setSettings(const ParticleSettings& settings,
