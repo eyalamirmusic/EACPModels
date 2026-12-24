@@ -3,7 +3,7 @@
 3D models (glTF 2.0, for example made in [Blender](https://www.blender.org)),
 loaded and rendered with [eacp](https://github.com/eyalamirmusic/eacp).
 
-Four static libraries and nine demo apps:
+Four static libraries and eleven demo apps:
 
 - `eacp-models` (`<EACPModels/EACPModels.h>`) loads glTF 2.0
   (`.gltf`, `.glb`), OBJ and, through a headless Blender, `.blend` scenes into
@@ -39,7 +39,9 @@ On success, `result.model` contains the scene and any warnings. On failure,
 an optional directory for external resources. Relative URIs must resolve
 within that directory (the working directory by default) or within the file's
 parent directory for path-based imports. Embedded data URIs also work.
-`importModel` picks the importer from the file's extension.
+`importModel` picks the importer from the file's extension. `appendModel`
+(`Scene/ModelMerging.h`) adds one loaded model to another, so the two draw as
+one, and returns where the added one's nodes, materials and other lists start.
 
 ## Meshes for a game's own renderer
 
@@ -129,10 +131,11 @@ into a pass the caller opened.
 | `Exposure/` | `AutoExposure`, the scene's mean log luminance measured and adapted on the GPU into a 1 x 1 texture; `ExposureUniforms` with `exposureOf` for a game's present program; `AutoExposureSettings`, `adaptLuminance` |
 | `Grading/` | `ColourGradingUniforms` with `applyColourGrading` (contrast, saturation, lift, gamma, gain) for a game's present program; `ColourGradingSettings`, `gradeColour` |
 | `Lens/` | `LensUniforms` with `loadThroughLens` (chromatic aberration and barrel distortion), `applyVignette` and `applyGrain` for a game's present program, packed by `packLens`; the star streaks `Bloom::render` draws; `LensSettings` |
-| `Particles/` | Two systems. `Particles`, fireflies, pollen and dust motes placed in the vertex shader from the time alone: soft round sprites, `Emissive` or `Lit` by the scene's lights through the sun's cascades; `ParticleField`. `ParticleSystem`, simulated in compute and drawn as soft, lit quads; `ParticlePresets.h` has rain, splashes, mist, fireflies, leaves and a waterfall's spray; `RainHits`, the same drops' landings on the CPU. The PBR renderer has them as `RenderOptions::particles` and `RenderOptions::particleSystem` |
+| `Particles/` | Two systems. `Particles`, fireflies, pollen and dust motes placed in the vertex shader from the time alone: soft round sprites, `Emissive` or `Lit` by the scene's lights through the sun's cascades; `ParticleField`. `ParticleSystem`, simulated in compute and drawn as soft, lit quads, born in areas or one by one as the game says (`suppliedBirths` and `ParticleEmitter::bear`, for what moving things throw off), bouncing where they land (`bounce`), shaded by the sun's cascades where the settings ask (`shadowing`), its puffs torn (`raggedness`) and drawn out (`stretchSeconds`) for smoke; `ParticlePresets.h` has rain, splashes, mist, fireflies, leaves and a waterfall's spray; `RainHits`, the same drops' landings on the CPU. The PBR renderer has them as `RenderOptions::particles` and `RenderOptions::particleSystem` |
 | `Present/` | `ScaledTarget`, the scene drawn at fewer pixels and presented to the frame through `UpscaleProgram` (a sharp Catmull-Rom filter without ringing), for a renderer without the depth and motion `TemporalUpscaling` needs |
 | `Quality/` | `QualityGovernor`, a level picked from the GPU's frame times; `ResolutionSetting`, the render scale a person picks or Auto within a pixel budget |
 | `Trace/` | Ray tracing: `Tracer` (`makeTracer`) on eacp's ray queries, hardware where the device has them and eacp's compute fallback elsewhere, camera and G-buffer rays, shading at hits, `TraceDenoiser` (temporal accumulation and a-trous passes); `TracedLighting`, ray-traced reflections, shadows, ambient occlusion and one-bounce global illumination from a G-buffer; `RayTracingTier` (`chooseRayTracingTier`: `Full`, or `Reduced` on the web) |
+| `Marks/` | `SurfaceMarks`, ribbons laid on a surface by what moves over it (skid marks, tracks), built once as a `SurfaceMarkMesh` whose points know when they were laid, shown as they stand at a moment, fading with age and looping if asked; they darken what is lit under them. The PBR renderer has them as `RenderOptions::surfaceMarks` |
 | `Volumetrics/` | `LightShafts`, the light a thin haze scatters toward the camera, marched against the shadow maps for a sun and up to `maxLightShaftSpots` spots; `LightShaftSettings` |
 | `Focus/` | `DepthOfField`, a thin lens's circle of confusion (`circleOfConfusion`) from the G-buffer's view depth, near and far in one gather; `DepthOfFieldSettings` |
 | `Water/` | Two systems. `WaterSettings` with `WaterUniforms`, a pool's procedural waves, rings and caustics worked out in the shader from the time alone, which the PBR renderer draws with `RenderOptions::water`. `RippleSimulation`, a wave equation in compute that drops and strokes disturb, read with `RippleReceiver`; `WaterCaustics`, the light the rippled surface throws, read with `CausticReceiver`; `WindWaves`, and the optics of a surface and its depths (`dielectricFresnel`, `WaterMedium`), which the PBR renderer draws with `RenderOptions::waterSurface` |
@@ -568,6 +571,20 @@ auto shares = std::array {0.75f, 0.5f};
 EACPModels::generateLevelsOfDetail(model, shares);
 ```
 
+The PBR renderer can make and choose levels by itself. A model uploaded with
+`UploadSettings::coarserDetailShares` has every rigid primitive simplified to
+those shares (`makeCoarserIndices`: new indices over the same vertices), and
+each primitive and instance is drawn at the coarsest one that strays from the
+finest by at most `RenderOptions::detailPixelError` pixels of the scene, or
+`ShadowSettings::detailTexelError` texels of a shadow cascade (1 each; 0 draws
+the finest):
+
+```cpp
+auto settings = EACPModels::Render::UploadSettings {};
+settings.coarserDetailShares = {0.5f, 0.2f, 0.07f};
+auto gpuModel = EACPModels::Render::GpuModel::upload(model, settings);
+```
+
 ## Game data from Blender
 
 A game can author its markers, collision and tuning values in Blender and
@@ -771,8 +788,11 @@ SunkenTemple has only `--size`).
   open. `--still out.png --at 20` draws the tour's 20th second
   off-screen and writes it (`renderStill`, which RallyCockpit shares), and
   `--frames 600` times that many frames in the window (`FrameBench`, which
-  the Vault shares) and prints each GPU pass and the draws culled; `--hold`
-  keeps the camera at `--at` meanwhile, to time one view. `--sequence
+  the Vault and Raceway share) and prints each GPU pass and the draws culled;
+  `--hold` keeps the camera at `--at` meanwhile, to time one view. With
+  `--bench-offscreen`, which needs `--frames`, those three time without a
+  window, at a size that may be larger than the display (`runBenchedApp`;
+  the Vault takes it as `--width` and `--height`). `--sequence
   frames --size 3840x2160` renders the whole tour off-screen into numbered
   PNGs, a fixed 1/60 s apart however long each takes (`renderSequence`;
   `--fps`, `--from`, `--to` and `--settle` set the rest), at 100% render
@@ -837,6 +857,45 @@ SunkenTemple has only `--size`).
   another time's light and weather, `--no-rt`, `--reduced` for the web's and
   phones' settings), `--bench` times frames through the loop, and
   `--check-flight` measures how close the camera comes to the stone.
+- **Raceway**: a GT race in the last hour of sun, a 42 s lap of a fictional
+  1.7 km circuit that loops without a seam and plays by itself: nothing
+  steers it but the camera. Twelve cars, three original designs in four
+  liveries each, brake, slide and ride the kerbs past a stadium of almost
+  14,000 spectators, the two in front trading the lead. Every team, sponsor
+  and maker is invented. `Assets/src/RacewayCircuit.py` generates the circuit, with
+  `RacewayStadium.py`, and `Assets/src/RacewayCars.py` the cars, with
+  `RacewayCarB.py` and `RacewayCarC.py` (as the Vault, with `basisu`;
+  quantized and meshopt-compressed). The app embeds both files and joins them
+  with `appendModel`; the web and phones embed lighter exports of the same
+  race, `Assets/RacewayCircuitLight.glb` and `Assets/RacewayCarsLight.glb`
+  (`RACEWAY_LIGHT_ASSET` embeds them elsewhere): smaller textures, simpler
+  cars, two thirds of the crowd and thinner plants. A replay's cameras cut
+  through twelve shots, among them the braking into the hairpin, a crane, a
+  helicopter, a kerb, a wheel arch, a bumper and the finish line, each with
+  its own lens and focus. Tyre smoke, sparks, kerb dust, scraps of rubber
+  and exhaust flames are born where the cars throw them off
+  (`ParticleEmitter::bear`), skid marks build up over the lap
+  (`RenderOptions::surfaceMarks`), headlamps light the road, brake lamps
+  glow behind and discs glow when hot. It is drawn under a live
+  `Atmosphere` with temporal antialiasing, auto-exposure, a grade, bloom,
+  haze, depth of field and motion blur from a shutter that stays open as
+  long at any frame rate, and the crowd and far cars in coarser
+  [levels of detail](#levels-of-detail). `--quality` is `Performance` (no
+  ray tracing), `High` (ray-traced reflections and ambient occlusion) or
+  `Ultra` (the same traced finer); without it the device decides between the
+  first two. Auto resolution draws at most about 1600 x 900, 1920 x 1080 and
+  2560 x 1440 pixels in them; the web, phones and software rasterizers keep to
+  about 1280 x 720 and the `Mobile` ray tracing tier. `Space` pause, `C` the replay, a chase, an
+  onboard or a free camera (a drag takes the free one, a double click or
+  double tap returns to the replay; `--camera Automatic`, `Chase`, `Onboard`
+  or `Free` starts there), `1`–`9` and `0` one of the first ten shots,
+  `Left`/`Right` the shot before or after, `T` ray tracing, `S` shadows,
+  `G` bloom, `A` temporal antialiasing, `E` auto-exposure, `D` depth of field, `M` motion blur, `H` the haze, `L` the
+  lens's vignette, aberration and grain, `=`/`-` exposure. `--still out.png
+  --at 20` draws the lap's 20th second off-screen, `--sequence frames --size
+  3840x2160` the whole lap into numbered PNGs, with the Conservatory's
+  options, and `--frames 600` times that many frames in the window, or off it
+  with the Conservatory's `--bench-offscreen`.
 - **BlocksScene**: a scene built from `eacp-models-blocks` rather than
   opened from a file: instanced cubes and spheres on a ground, shadowed,
   hazed and under a gradient sky, with the camera turning round it.
@@ -850,7 +909,8 @@ through the browser's chooser and drops on the canvas, and for iOS and
 Android. On those three each carries its default model inside the app (the
 Viewer `Assets/MultiMaterial.glb`, LitScene the room, AnimatedCharacter
 `Assets/TwoBoneRig.glb`, ClockworkWorkshop the workshop, Conservatory the
-palm house, Vault the vault and SunkenTemple the temple on every platform).
+palm house, Vault the vault, SunkenTemple the temple and Raceway the circuit
+and its cars on every platform).
 On a touch screen one finger orbits, a double tap
 frames the model, and two fingers pinch to zoom and drag to pan.
 

@@ -45,6 +45,16 @@ Made in Blender for this repository:
   made by the scripts, so they are the whole source: `blender_export_assets`
   runs them and exports the `.glb` files, recording their provenance
   (Blender 5.3.1). Own work.
+- `src/RacewayCircuit.py`, `src/RacewayStadium.py` and `RacewayCircuit.glb`:
+  the Raceway demo's circuit, with its landscape, stands, crowd and pits.
+  `src/RacewayCars.py`, `src/RacewayCarB.py`, `src/RacewayCarC.py` and
+  `RacewayCars.glb`: its twelve race cars. `src/RacewayCircuitLight.py` and
+  `src/RacewayCarsLight.py` run the same scripts lighter for the web and
+  phones, `RacewayCircuitLight.glb` and `RacewayCarsLight.glb`. The circuit,
+  the cars and every team, sponsor and maker named on them are fictional. Every texture is made
+  by the scripts, so they are the whole source: `blender_export_assets` runs
+  them and exports the `.glb` files, recording their provenance (Blender
+  5.3.1). Own work.
 - `ShadingSampler-Quantized.glb`, `-Compact.glb`, `-Bare.glb`,
   `-Meshopt.glb`, `TwoBoneRig-Compact.glb` and `LitRoom-Compact.glb`: the
   same scenes exported with `export_gltf.py`'s compact options
