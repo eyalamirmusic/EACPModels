@@ -949,6 +949,19 @@ auto tTracingAffordable =
     check(options.rtAo && options.rayTracingTier.memoryBudgetBytes == 0);
 };
 
+auto tStartsRayTraced = test("DeviceQuality/heavyScenesStartTracedAtFullAlone") = []
+{
+    check(heavySceneStartsRayTraced(DeviceQuality::Full));
+    check(!heavySceneStartsRayTraced(DeviceQuality::Reduced));
+
+    for (auto appChoice: {false, true})
+    {
+        check(startsRayTraced(BenchSettings {}, appChoice) == appChoice);
+        check(startsRayTraced(BenchSettings {.rayTracing = true}, appChoice));
+        check(!startsRayTraced(BenchSettings {.noRayTracing = true}, appChoice));
+    }
+};
+
 auto tGlobalIlluminationTier =
     test("DeviceQuality/globalIlluminationWhereAskedForAndTheTierTracesIt") = []
 {

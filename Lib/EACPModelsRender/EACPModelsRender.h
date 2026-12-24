@@ -1,9 +1,11 @@
 #pragma once
 
+#include "AdaptiveQuality.h"
 #include "AnimatedModel.h"
 #include "Analysis/ImageAnalysis.h"
 #include "Analysis/ImageComparison.h"
 #include "Bench/FrameBench.h"
+#include "Bench/FrameMonitor.h"
 #include "Capture/FixedStepClock.h"
 #include "Capture/Sequence.h"
 #include "Capture/Still.h"
@@ -13,8 +15,11 @@
 #include "DrawCulling.h"
 #include "Environment/AtmosphereBackground.h"
 #include "Environment/AtmosphereLighting.h"
+#include "Environment/CubePrefilter.h"
 #include "Environment/EnvironmentLighting.h"
 #include "Environment/KeyLight.h"
+#include "Environment/LocalReflections.h"
+#include "Environment/ReflectionProbe.h"
 #include "Environment/ShIrradiance.h"
 #include "Environment/SkyRenderer.h"
 #include "FlyThroughCamera.h"

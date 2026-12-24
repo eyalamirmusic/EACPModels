@@ -244,9 +244,18 @@ Vector<Blocks::WaterRing> ringsUnderRim(const Bounds& fountain)
 }
 } // namespace
 
+std::string conservatoryAsset()
+{
+#ifdef CONSERVATORY_LIGHT_ASSET
+    return "ConservatoryLight.glb";
+#else
+    return "Conservatory.glb";
+#endif
+}
+
 ImportResult importConservatory()
 {
-    return importBundledGltf("Conservatory.glb");
+    return importBundledGltf(conservatoryAsset());
 }
 
 Bounds naveRoom(const Model& model, Span<const Mat4> worlds)

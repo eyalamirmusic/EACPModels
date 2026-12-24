@@ -1,6 +1,6 @@
 add_library(eacp-models-ui STATIC)
 
-target_sources(eacp-models-ui PRIVATE Capture.cpp)
+target_sources(eacp-models-ui PRIVATE Capture.cpp FrameReadout.cpp)
 target_include_directories(eacp-models-ui PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_link_libraries(eacp-models-ui PUBLIC eacp-models-render)
 

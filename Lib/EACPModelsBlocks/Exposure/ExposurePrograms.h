@@ -25,8 +25,11 @@ struct LuminanceMeasureProgram final : ComposedProgram
     GPU::Uniform<GPU::Float2> logRange;
 };
 
-// One level from the one twice its size: one bilinear tap at the corner the
-// 2 x 2 texels it covers share, which is their mean.
+// How many times smaller each level is than the one before it.
+inline constexpr auto luminanceReduction = 4;
+
+// One level from the one four times its size: the mean of four bilinear taps,
+// each at the corner a 2 x 2 quarter of the texels it covers share.
 struct LuminanceReduceProgram final : ComposedProgram
 {
     LuminanceReduceProgram();

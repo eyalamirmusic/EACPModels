@@ -133,4 +133,20 @@ EnvironmentLighting makeVaultEnvironment(const EnvironmentSettings& settings)
     constexpr auto towardsMoon = Vec3 {0.3f, 0.6f, 0.75f};
     return EnvironmentLighting::fromHdr(makeNightEnvironment(towardsMoon), settings);
 }
+
+Bounds vaultRoom()
+{
+    auto room = Bounds {};
+    room.include(Vec3 {-4.f, 0.f, -3.2f});
+    room.include(Vec3 {4.f, 3.6f, 3.2f});
+    return room;
+}
+
+ReflectionProbeSettings vaultReflectionProbe()
+{
+    return {.position = {0.f, 2.8f, 0.f},
+            .roomBounds = vaultRoom(),
+            .size = 512,
+            .radianceClamp = 8.f};
+}
 } // namespace VaultDemo

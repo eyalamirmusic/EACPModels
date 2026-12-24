@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Deformation.h"
+#include "../Environment/LocalReflections.h"
 #include "../Environment/ShIrradiance.h"
 #include "../GpuModel.h"
 #include "../Shadows/ShadowLayout.h"
@@ -147,8 +148,9 @@ struct PbrShader final : Blocks::ComposedProgram
     //   texCoord set (0 or 1). emissiveUv: [0] row 0 with texCoord in w, [1] row 1.
     // irradianceShA / irradianceShB: IrradianceSH coefficients 0-3 and 4-7 in
     //   the columns' xyz, already scaled by the environment intensity;
-    //   coefficient 8 is (A[0].w, A[1].w, A[2].w), A[3].w is the specular
-    //   cube's highest mip level and B[0].w the environment intensity.
+    //   coefficient 8 is (A[0].w, A[1].w, A[2].w), A[3].w is the bound
+    //   specular cube's highest mip level and B[0].w what its radiance is
+    //   scaled by: the environment intensity, or 1 for a local cube.
     GPU::Uniform<GPU::Float4x4> materialParameters;
     GPU::Uniform<GPU::Float4x4> uvRow0s;
     GPU::Uniform<GPU::Float4x4> uvRow1s;
@@ -267,12 +269,22 @@ struct PbrShader final : Blocks::ComposedProgram
     // too, ahead of the caustics.
     Blocks::WetnessUniforms wetness;
 
+    // Light captured in the room (the hasLocalLighting variant, from
+    // PbrEnvironment::local): specularEnvironment then holds the room's cube,
+    // read as projectOntoRoom has it. localLightingOrigin: where it was
+    // captured, and in w 1 to project onto the room's bounds.
+    // localLightingMinimum and localLightingMaximum: those bounds, the
+    // latter's w how fast the projection fades outside them.
+    GPU::Uniform<GPU::Float4> localLightingOrigin;
+    GPU::Uniform<GPU::Float4> localLightingMinimum;
+    GPU::Uniform<GPU::Float4> localLightingMaximum;
+
     // EACP_SHADER's list stops at 27 members, so the reflection is written
     // out as lists, the shadow members after the rest, then the material
     // extensions and the scene colour, then the layered materials, then the
     // traced lighting, then the height map's matrix, then the fog, then the
     // rain, then the water, then the caustics, then the wind, then the wetness,
-    // so every slot the others had stays where it was.
+    // then the local lighting, so every slot the others had stays where it was.
     void reflectMembers(eacp::GPU::ShaderVisitor& visitor) override
     {
         reflectSurfaceMembers(visitor);
@@ -302,6 +314,8 @@ struct PbrShader final : Blocks::ComposedProgram
         EACP_GPU_FIELDS(visitor, causticLight)
         wind.visit(visitor);
         wetness.visit(visitor);
+        EACP_GPU_FIELDS(
+            visitor, localLightingOrigin, localLightingMinimum, localLightingMaximum)
     }
 
     void reflectSurfaceMembers(eacp::GPU::ShaderVisitor& visitor) {
@@ -429,6 +443,7 @@ struct PbrShader final : Blocks::ComposedProgram
             overrideConstant<Bool>("multiscatterSpecular", false);
         auto hasTracedLighting = overrideConstant<Bool>("hasTracedLighting", false);
         auto hasWeather = overrideConstant<Bool>("hasWeather", false);
+        auto hasLocalLighting = overrideConstant<Bool>("hasLocalLighting", false);
 
         auto restPosition = vertexInput(&GpuVertex::position);
         auto restNormal = vertexInput(&GpuVertex::normal);
@@ -1578,6 +1593,21 @@ struct PbrShader final : Blocks::ComposedProgram
         auto ambientRadiance = [&](const Float3& d)
         { return max(evaluateIrradianceSH(irradianceSh, d), 0.f); };
 
+        auto hasSpecularCube = hasSpecularIbl || hasLocalLighting;
+        auto prefilteredRadiance =
+            [&](const Float3& from, const Float3& direction, const Float& level)
+        {
+            auto looked = select(hasLocalLighting,
+                                 projectOntoRoom(from,
+                                                 direction,
+                                                 localLightingOrigin,
+                                                 localLightingMinimum,
+                                                 localLightingMaximum),
+                                 direction);
+            return sampleLevel(specularEnvironment, looked, level).xyz()
+                   * environmentIntensity;
+        };
+
         auto environmentSpecular = [&](const Float3& normal,
                                        const Float& cosine,
                                        const Float& surfaceRoughness,
@@ -1607,8 +1637,7 @@ struct PbrShader final : Blocks::ComposedProgram
             auto table = brdfTable(cosine, surfaceRoughness);
             auto prefilterLevel = surfaceRoughness * specularMaxLevel;
             auto prefiltered = tracedOver(
-                sampleLevel(specularEnvironment, reflected, prefilterLevel).xyz()
-                * environmentIntensity);
+                prefilteredRadiance(fragPosition, reflected, prefilterLevel));
             auto iblSpecular =
                 prefiltered
                 * (fresnelRoughness * table.x() + grazingF90 * table.y());
@@ -1616,7 +1645,7 @@ struct PbrShader final : Blocks::ComposedProgram
             auto shSpecular = tracedOver(ambientRadiance(reflected))
                               * (normalF0 * table.x() + grazingF90 * table.y());
 
-            return select(hasSpecularIbl, iblSpecular, shSpecular);
+            return select(hasSpecularCube, iblSpecular, shSpecular);
         };
 
         auto ambientSpecular =
@@ -1656,9 +1685,8 @@ struct PbrShader final : Blocks::ComposedProgram
         auto throughAlong = [&](const Float3& direction, const Float3& ray)
         {
             auto environmentThrough = select(
-                hasSpecularIbl,
-                sampleLevel(specularEnvironment, direction, throughLevel).xyz()
-                    * environmentIntensity,
+                hasSpecularCube,
+                prefilteredRadiance(fragPosition + ray, direction, throughLevel),
                 ambientRadiance(direction));
             auto seen = var(environmentThrough);
 

@@ -24,9 +24,9 @@ namespace ConservatoryDemo
 // shafts, D depth of field, L the lens's vignette, aberration, streaks and grain,
 // W the pool's ripples and caustics, = and - change the exposure
 // compensation, U cycles the render resolution: automatic (within
-// conservatoryPixelBudget), 100%, 75%, 67% and 50%. The Settings button sets
-// that and ray tracing on screen. Ray tracing starts off where
-// rayTracingIsAffordable says no.
+// conservatoryPixelBudget), 100%, 75%, 67% and 50%, Y shows the frame times. The
+// Settings button sets that and ray tracing on screen. Ray tracing starts off
+// at Reduced quality.
 struct ConservatoryView final : TouchNavigable<GPU::GPUView>
 {
     // Opens file, or the palm house the app carries when none is given.
@@ -69,6 +69,7 @@ struct ConservatoryView final : TouchNavigable<GPU::GPUView>
     Renderer renderer;
     RenderResolution resolution {quality};
     Controls::SettingsOverlay settings {*this, resolution};
+    Controls::FrameReadout readout {*this, resolution, settings};
 
 private:
     void useOrbitCamera();
@@ -81,6 +82,7 @@ private:
     void focusOn(const SceneCamera& shown);
     void applySettings(const BenchSettings& benchSettings);
     void setRayTracing(bool on);
+    void chooseRayTracing(bool on);
     void toggleGlobalIllumination();
     void toggleParticles();
     void toggleHaze();

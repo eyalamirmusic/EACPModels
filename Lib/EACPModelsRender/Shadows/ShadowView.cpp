@@ -13,6 +13,28 @@ bool isDeformed(const ShadowCaster& caster)
     return caster.jointPalette.has_value() || caster.primitive->hasMorphTargets();
 }
 
+template <typename T>
+bool sameValues(const Vector<T>& kept, Span<const T> now)
+{
+    return std::equal(kept.begin(), kept.end(), now.begin(), now.end());
+}
+
+template <typename T>
+void keepValues(Vector<T>& kept, Span<const T> now)
+{
+    kept.clear();
+
+    for (const auto& value: now)
+        kept.add(value);
+}
+
+bool samePose(const ShadowView::Caster& kept, const ShadowCaster& caster)
+{
+    auto isUnknown = caster.jointPalette.has_value() && caster.joints.empty();
+    return !isUnknown && sameValues(kept.joints, caster.joints)
+           && sameValues(kept.morphWeights, caster.morphWeights);
+}
+
 // What of a masked material cuts holes in its shadow; empty for the rest.
 void writeCutout(const GpuMaterial& material, Vector<float>& cutout)
 {
@@ -231,11 +253,12 @@ bool ShadowView::update(const ShadowViewVolume& volume,
         auto deformed = isDeformed(caster);
         writeCutout(*caster.material, cutout);
 
-        auto same = !testsAll && !deformed && kept.primitive == caster.primitive
+        auto same = !testsAll && kept.primitive == caster.primitive
                     && kept.instances == caster.instances
                     && kept.worldMatrix == caster.worldMatrix
                     && sameCutout(kept.cutout, cutout)
-                    && sameWind(kept.wind, caster.wind);
+                    && sameWind(kept.wind, caster.wind)
+                    && (!deformed || samePose(kept, caster));
 
         if (same)
             continue;
@@ -246,6 +269,13 @@ bool ShadowView::update(const ShadowViewVolume& volume,
         kept.worldMatrix = caster.worldMatrix;
         kept.cutout = cutout;
         kept.wind = caster.wind;
+
+        if (deformed)
+        {
+            keepValues(kept.joints, caster.joints);
+            keepValues(kept.morphWeights, caster.morphWeights);
+        }
+
         cullInto(volume, deformed, kept);
         changed = changed || wasDrawn || kept.count > 0;
     }

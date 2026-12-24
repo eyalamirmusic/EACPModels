@@ -133,7 +133,7 @@ into a pass the caller opened.
 | `Lens/` | `LensUniforms` with `loadThroughLens` (chromatic aberration and barrel distortion), `applyVignette` and `applyGrain` for a game's present program, packed by `packLens`; the star streaks `Bloom::render` draws; `LensSettings` |
 | `Particles/` | Two systems. `Particles`, fireflies, pollen and dust motes placed in the vertex shader from the time alone: soft round sprites, `Emissive` or `Lit` by the scene's lights through the sun's cascades; `ParticleField`. `ParticleSystem`, simulated in compute and drawn as soft, lit quads, born in areas or one by one as the game says (`suppliedBirths` and `ParticleEmitter::bear`, for what moving things throw off), bouncing where they land (`bounce`), shaded by the sun's cascades where the settings ask (`shadowing`), its puffs torn (`raggedness`) and drawn out (`stretchSeconds`) for smoke; `ParticlePresets.h` has rain, splashes, mist, fireflies, leaves and a waterfall's spray; `RainHits`, the same drops' landings on the CPU. The PBR renderer has them as `RenderOptions::particles` and `RenderOptions::particleSystem` |
 | `Present/` | `ScaledTarget`, the scene drawn at fewer pixels and presented to the frame through `UpscaleProgram` (a sharp Catmull-Rom filter without ringing), for a renderer without the depth and motion `TemporalUpscaling` needs |
-| `Quality/` | `QualityGovernor`, a level picked from the GPU's frame times; `ResolutionSetting`, the render scale a person picks or Auto within a pixel budget |
+| `Quality/` | `QualityGovernor`, a level picked from the GPU's frame times, or from the interval between frames with the CPU's and any GPU times; `ResolutionSetting`, the render scale a person picks or Auto within a pixel budget |
 | `Trace/` | Ray tracing: `Tracer` (`makeTracer`) on eacp's ray queries, hardware where the device has them and eacp's compute fallback elsewhere, camera and G-buffer rays, shading at hits, `TraceDenoiser` (temporal accumulation and a-trous passes); `TracedLighting`, ray-traced reflections, shadows, ambient occlusion and one-bounce global illumination from a G-buffer; `RayTracingTier` (`chooseRayTracingTier`: `Full`, or `Reduced` on the web) |
 | `Marks/` | `SurfaceMarks`, ribbons laid on a surface by what moves over it (skid marks, tracks), built once as a `SurfaceMarkMesh` whose points know when they were laid, shown as they stand at a moment, fading with age and looping if asked; they darken what is lit under them. The PBR renderer has them as `RenderOptions::surfaceMarks` |
 | `Volumetrics/` | `LightShafts`, the light a thin haze scatters toward the camera, marched against the shadow maps for a sun and up to `maxLightShaftSpots` spots; `LightShaftSettings` |
@@ -190,7 +190,9 @@ into a pass the caller opened.
   `ShadowFilter::Taps9` fixed. Each map draws only the casters in its own
   volume (`ShadowSettings::cullCasters`) and is kept while its light and they
   are still (`reuseMaps`); `farCascadeInterval` draws the far cascades by
-  turns. `SceneDraws::shadows` counts what was drawn, culled and reused.
+  turns, `cascadeMargin` fits every cascade wider (0.2 for 20% wider texels)
+  so that a moving camera keeps them, and `windInterval` moves the shadows of
+  what sways only every so many frames. `SceneDraws::shadows` counts what was drawn, culled and reused.
 - **The PBR renderer under a live sky.** `Renderer::setAtmosphere(atmosphere)`
   lights the scene from an `Atmosphere` in place of an `EnvironmentLighting`,
   every frame it changes, and draws it as the sky with
@@ -203,6 +205,23 @@ into a pass the caller opened.
   light shafts and fog follow it, and holds its direction for the first
   twentieth of a degree so that a slow sun's shadows do not crawl.
   `setAtmosphereNow` with `resetTemporalHistory` jumps in time.
+- **Reflection probe.** `Renderer::setReflectionProbe({.position, .roomBounds})`
+  captures the scene around a point into a cube in the next frame, through the
+  ordinary scene pass, and prefilters it as an environment's is; later frames
+  cost nothing. A reloaded model or a rebuilt GPU device captures it again, and
+  so does `recaptureReflectionProbe()` for changed lights. `radianceClamp` dims
+  small bright lights that would sparkle. Surfaces then reflect the cube in
+  place of the environment's, coats, flakes and glass included, at the radiance
+  it was captured with, whatever `environmentIntensity` is; traced reflections
+  go over it, and diffuse light stays the environment's. Each lookup is
+  projected onto the walls of `roomBounds` (box projection), so reflections
+  line up with an axis-aligned box of a room. The projection fades out over a
+  tenth of the room's smallest side outside the bounds, and surfaces further
+  out read the cube unprojected, as they do everywhere with empty bounds or
+  ones `position` is not inside. It costs one shader override
+  (`hasLocalLighting`) and no texture slot; without a probe, nothing.
+  `RenderOptions::reflectionProbe` off leaves it out of a frame, and
+  uncaptured until a frame wants it.
 - **Bloom.** `Bloom::render(frame, hdrTarget, settings)`, with no pass open,
   downsamples the resolved HDR scene through `mipCount` half-size levels
   and tent-filters back up, each level adding to the one above, in passes of
@@ -251,7 +270,7 @@ into a pass the caller opened.
   weights in both, so their own motion is not in it.
 - **Auto-exposure and grading.** `AutoExposure::render` measures the HDR
   scene's mean log2 luminance (clamped to `minLuminance`..`maxLuminance`)
-  into a 64 x 64 level, halves it to 1 x 1 and eases last frame's value
+  into a 64 x 64 level, averages it down to 1 x 1 in three passes and eases last frame's value
   towards it (`brighteningSpeed`, `darkeningSpeed`, `deltaSeconds`), all on
   the GPU; the present program's exposure is then `key / adapted`, times its
   own. `ColourGradingUniforms` grades the display colour after the tone
@@ -286,7 +305,12 @@ into a pass the caller opened.
   renderer turns them on with `RenderOptions::rtReflections`, `rtShadows`,
   `rtAo` and `rtGlobalIllumination` (`rayTracingTier`, `rtAoRadius`,
   `rtGlobalIlluminationReach`, `rtGlobalIlluminationClamp`), all off by
-  default. Global illumination replaces the environment's diffuse light
+  default. Where pipelines are built in the background (the web), turning
+  ray tracing on or off shows once the ones it needs are ready, and frames
+  are drawn as before until then (`Renderer::setWaitsForRayTracing`). A
+  reflection probe first needed with ray tracing off is captured during that
+  wait, a face or a prefiltered level a frame.
+  Global illumination replaces the environment's diffuse light
   wherever it was traced, under the material's own occlusion alone; glass
   drawn over the traced layer, and tiers that trace none, keep the
   environment's. The effects run over the trace geometry each `GpuModel` builds at upload (rest pose: skinning and
@@ -687,6 +711,82 @@ its interface and shows nothing, so an app needs no conditional.
 device's budget added. The overlay takes either, so a game that draws with the
 blocks alone can show the same control over its own renderer.
 
+## Frame times
+
+Conservatory, SunkenTemple, Vault and RallyCockpit show what their latest 240
+frames took, on every platform and in the browser: `Y`, the Settings panel's
+"Frame times" checkbox or `--frame-times` turns the readout on. It gives the
+frame rate, the average, median and 95th percentile of the interval between
+frames and of the CPU's time building one, the GPU's time where the device
+reports it, and the sizes drawn and shown. While it is on it also prints them
+each time all 240 frames are new, to the terminal or the web page's output.
+The interval follows the display: one at its refresh interval means "at least
+this fast", and only a longer one compares two settings. A gap of over two
+seconds, as while a tab is hidden, starts the timings again.
+
+A web page takes command line options as `arg` parameters, one for each word:
+
+```text
+Conservatory.html?arg=--frame-times&arg=--no-rt&arg=--render-scale&arg=0.5
+```
+
+`--no-rt` starts without ray tracing and `--rt` with it, so that both can be
+timed. Given neither, it is on where the device can afford it, but off at
+`Reduced` quality (the web and phones) in Conservatory and RallyCockpit, whose
+frames take about twice as long with it; `T` and the Settings panel still turn
+it on. `--render-scale` holds the scale, which Auto would choose by the
+output's size. In a desktop window `--size` (the Vault's `--width` and
+`--height`) sets that size; a page's canvas fills the room the browser window
+leaves it, so keep the window and its zoom the same between runs and check the
+readout's output size. Conservatory's `--at 20 --hold` keeps the camera on one
+view.
+
+To add the readout to a view, give it a `Controls::FrameReadout`
+(`eacp-models-ui`), whose header shows how; `FrameMonitor`
+(`EACPModelsRender/Bench/FrameMonitor.h`) is the timing alone.
+
+## Adaptive quality
+
+At `Reduced` quality (the web, phones and software rasterizers) those four
+demos lower what they draw while their frames come late, and raise it again
+when there is room. The aim is 60 frames a second, or the display's rate where
+that is slower, which is detected. The steps, one at a time:
+
+1. 75%, 67%, then 50% of Auto's render scale, though never below a third of
+   the output's.
+2. Ray tracing off, where the app had it on. Unless that is taken back for not
+   helping, as below, it stays off until someone turns it on.
+
+Frames are late when, for about two seconds, they take on average over 6% more
+time than that allows (under 57 a second at 60 Hz): missing refreshes regularly
+counts, missing one now and then does not. Late frames lower it only when more
+pixels are to blame. Where the device reports the GPU's time, that and the
+CPU's say so; a slow pace with both waiting is the display's own. Where it does
+not, as in some browsers, two steps that do not shorten the frames, and then the
+lowest one, are taken back. A busy CPU lowers nothing, and steps still being
+tried are taken back when it turns out to be the cause. So they are when someone
+picks a resolution, switches ray tracing, resizes the window or turns this off
+before they have shown that they help. Going up a step needs a GPU that spends
+about half the time there is, or a display faster than 60 Hz that is kept up
+with; otherwise it is tried after 30 steady seconds, undone at the
+first late second, and tried again after twice as long each time. Loading,
+stutters, hidden tabs and the frames after a change do not count, nor do those
+still drawn as before while the pipelines for ray tracing on or off compile.
+
+A choice wins: a resolution other than Auto, or ray tracing switched by a key
+or the panel, is left alone. The Settings panel's "Adaptive quality" checkbox
+and `--no-adaptive-quality` turn it off, and `--adaptive-quality` turns it on
+at `Full` quality too. `--render-scale`, `--no-upscale`, `--rt`, `--no-rt` and
+timed `--frames` runs start with it off, and a still or a sequence never
+adapts. The frame times show its state, as "Adaptive 67%, on time (GPU)": the
+share of Auto's scale, what holds the frames up, and whether the GPU's times or
+only the display's tell. Each change is printed too.
+
+`FrameReadout::adaptQuality` adds it to a view that has the readout and draws
+continuously. `Render::AdaptiveQuality` maps the steps, and the blocks'
+`QualityGovernor` decides; a game gives it its own levels and each frame's
+`FrameTimes`.
+
 ## Demo apps
 
 Each app opens models given on the command line, picked with `O` or dropped
@@ -701,8 +801,7 @@ Auto, which draws a window of up to 2560 x 1440 pixels in full and a larger one
 (or, at `Reduced` quality in the apps that use the PBR renderer, one larger
 than 1280 x 720) at about that many, upscaled. `--still out.png` draws any of them off-screen, `--settings-open`
 with the panel in the picture; `--size 1920x1080` and `--render-scale 0.5` set
-the picture's size and scale (the Vault takes `--width` and `--height`, and
-SunkenTemple has only `--size`).
+the picture's size and scale (the Vault takes `--width` and `--height`).
 
 - **Viewer**: any `.glb`, `.gltf`, `.obj` or `.blend`, with an `.hdr`
   environment. Every model it opens reloads when the file changes, and
@@ -759,12 +858,15 @@ SunkenTemple has only `--size`).
 - **Conservatory**: the flagship, a Victorian iron-and-glass palm house at
   blue hour, `Assets/Conservatory.glb`, which `Assets/src/Conservatory.py`
   generates (as the Vault, with `basisu`; quantized and meshopt-compressed)
-  and the app embeds on every platform: more than two million triangles of
+  and the app embeds: about seven and a half million triangles of
   cast iron, a glazed vault, an encaustic tile floor and a pool with a
   tiered fountain, lit by nine swaying lanterns, the glowing doorway and a
   cool sky (`makeBlueHourEnvironment`), with moonlight breaking through a
   gapped layer of cloud (`CloudGaps`, above the house and single-sided, so
-  only its shadow shows) into separate shafts. A 128 s tour (`CameraPath`, a
+  only its shadow shows) into separate shafts. The web and phones embed a
+  lighter export of the same scene, `Assets/ConservatoryLight.glb`
+  (`CONSERVATORY_LIGHT_ASSET` embeds it elsewhere): textures of half the size
+  and simpler leaves and ironwork, about 1.7 million triangles. A 128 s tour (`CameraPath`, a
   closed curve through its points) starts on the file's camera and visits
   the cafe table, the koi, the potting bench, orchids, the sundial, the
   birdcage, a lantern and the gallery's scrollwork, pulling focus as it
@@ -776,7 +878,9 @@ SunkenTemple has only `--size`).
   beds, dust in the vault and the fountain's mist, in boxes found from the
   model's named nodes. `RenderOptions::water` ripples the pool, with rings
   where the fountain drips, and casts moving caustics on its floor. The
-  quality tier follows the device, as the Vault's does. Auto resolution
+  quality tier follows the device, as the Vault's does; at `Reduced` ray
+  tracing starts off, and the lantern's shadow map draws three of its six
+  faces a frame and the sun's far cascade every fourth. Auto resolution
   draws at most about 1600 x 900 while ray tracing is on and the quality's budget while it is
   off. `Space` pause, `F` the tour or an orbit camera kept
   inside the nave (a drag orbits, a double click or double tap returns to
@@ -825,7 +929,11 @@ SunkenTemple has only `--size`).
   occlusion, light shafts in a faint haze under the sculpture's spot, and a
   gentle depth of field (50 mm at f/4) that the fly-through focuses on the
   exhibit in the middle of the picture, pulling focus as the camera turns;
-  the orbit camera keeps everything sharp. The renderer's
+  the orbit camera keeps everything sharp. A reflection probe above the
+  vitrine (`vaultReflectionProbe`) gives marble, brass and glass the room to
+  reflect while ray tracing is off, in place of the night sky; it is captured
+  when first needed. Settings turns it off, and so does `--no-probe`, for a
+  `--still` as well. The renderer's
   `qualityForThisDevice` (`DeviceQuality.h`) picks a quality
   tier per platform (full on desktops; reduced, with smaller shadow maps,
   a shorter bloom chain and the `Reduced` ray tracing tier, on the web,
@@ -854,7 +962,7 @@ SunkenTemple has only `--size`).
   also turns on and off). `--still out.png --time 40` renders a picture without a window
   (`--frames` to advance first, `--sequence 8` to write the last eight too,
   `--size WxH`, `--orbit`, `--stir` for a drag on the water, `--hour 47` for
-  another time's light and weather, `--no-rt`, `--reduced` for the web's and
+  another time's light and weather, `--rt`, `--no-rt`, `--reduced` for the web's and
   phones' settings), `--bench` times frames through the loop, and
   `--check-flight` measures how close the camera comes to the stone.
 - **Raceway**: a GT race in the last hour of sun, a 42 s lap of a fictional

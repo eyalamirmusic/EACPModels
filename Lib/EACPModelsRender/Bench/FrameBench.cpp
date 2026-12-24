@@ -19,8 +19,32 @@ namespace
 constexpr auto startupFramesReported = 5;
 } // namespace
 
+void addComparisonOptions(eacp::Args::Parser& cli, BenchSettings& settings)
+{
+    cli.flag("--rt",
+             settings.rayTracing,
+             "start with ray-traced lighting where the app would not");
+    cli.flag("--no-rt", settings.noRayTracing, "no ray-traced lighting");
+    cli.flag("--frame-times",
+             settings.frameTimes,
+             "show and print what the latest frames took");
+    cli.flag("--adaptive-quality",
+             settings.adaptiveQuality,
+             "lower and raise the quality with the frame rate, as the web and "
+             "phones do by default");
+    cli.flag("--no-adaptive-quality",
+             settings.noAdaptiveQuality,
+             "keep the quality whatever the frame rate");
+}
+
+bool startsRayTraced(const BenchSettings& settings, bool appChoice)
+{
+    return !settings.noRayTracing && (settings.rayTracing || appChoice);
+}
+
 void addBenchOptions(eacp::Args::Parser& cli, BenchSettings& settings)
 {
+    addComparisonOptions(cli, settings);
     cli.option("--warmup", settings.warmupFrames, "frames drawn before timing");
     cli.flag("--bench-offscreen",
              settings.offscreen,
@@ -36,7 +60,6 @@ void addBenchOptions(eacp::Args::Parser& cli, BenchSettings& settings)
              settings.upscalerFallback,
              "use eacp's compute upscaler, not the platform's");
     cli.flag("--fullscreen", settings.fullScreen, "open full screen");
-    cli.flag("--no-rt", settings.noRayTracing, "no ray-traced lighting");
     cli.flag("--no-gi",
              settings.noGlobalIllumination,
              "no ray-traced global illumination");
@@ -52,6 +75,9 @@ void addBenchOptions(eacp::Args::Parser& cli, BenchSettings& settings)
     cli.option("--rt-overlay-scale",
                settings.rayTracingOverlayScale,
                "traced glass reflections' share of the trace grid");
+    cli.flag("--no-probe",
+             settings.noReflectionProbe,
+             "no captured reflections of the room");
     cli.flag("--no-shafts", settings.noLightShafts, "no light shafts");
     cli.flag("--no-dof", settings.noDepthOfField, "no depth of field");
     cli.flag("--no-bloom", settings.noBloom, "no bloom");
@@ -66,6 +92,13 @@ void addBenchOptions(eacp::Args::Parser& cli, BenchSettings& settings)
     cli.option("--far-cascades-every",
                settings.farCascadeInterval,
                "frames between draws of the far shadow cascades");
+    cli.option("--cascade-margin",
+               settings.cascadeMargin,
+               "how much wider the shadow cascades are fitted, 0.2 for 20%, to "
+               "keep them as the camera moves");
+    cli.option("--shadow-wind-every",
+               settings.shadowWindInterval,
+               "frames between moves of the shadows of what sways");
     cli.flag("--no-exposure", settings.noAutoExposure, "no auto-exposure");
     cli.flag("--no-water", settings.noWater, "no ripples or caustics");
     cli.flag(
@@ -129,6 +162,12 @@ void applyBenchSettings(RenderOptions& options, const BenchSettings& settings)
 
     if (settings.farCascadeInterval.has_value())
         options.shadows.farCascadeInterval = *settings.farCascadeInterval;
+
+    if (settings.cascadeMargin.has_value())
+        options.shadows.cascadeMargin = *settings.cascadeMargin;
+
+    if (settings.shadowWindInterval.has_value())
+        options.shadows.windInterval = *settings.shadowWindInterval;
 
     if (settings.noAutoExposure)
         options.autoExposure.enabled = false;

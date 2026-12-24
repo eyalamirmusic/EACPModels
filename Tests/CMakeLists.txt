@@ -183,9 +183,11 @@ endif ()
 if (TARGET eacp-models-render)
     nano_add_executable(EACPModelsRenderTests
             SOURCES
+                AdaptiveQualityTests.cpp
                 AnimatedRenderTests.cpp
                 CullingRenderTests.cpp
                 EnvironmentRenderTests.cpp
+                FrameMonitorTests.cpp
                 GoldenImages.cpp
                 GoldenRenderTests.cpp
                 GoldenScenes.cpp
@@ -198,6 +200,7 @@ if (TARGET eacp-models-render)
                 MaterialExtensionRenderTests.cpp
                 ParticleRenderTests.cpp
                 PbrRenderTests.cpp
+                ReflectionProbeRenderTests.cpp
                 RenderResolutionTests.cpp
                 RenderTests.cpp
                 ScenePassTests.cpp
@@ -208,6 +211,7 @@ if (TARGET eacp-models-render)
                 TouchNavigationTests.cpp
                 TraceRenderTests.cpp
                 TracedRenderTests.cpp
+                TracingSwitchTests.cpp
                 TransmissionRenderTests.cpp
                 WaterRenderTests.cpp
                 WaterSurfaceRenderTests.cpp
@@ -234,7 +238,9 @@ if (TARGET eacp-models-render)
 
     # The on-screen settings, driven with made-up mouse events and no window.
     if (EACP_HAS_TEXT)
-        target_sources(EACPModelsRenderTests PRIVATE SettingsOverlayTests.cpp)
+        target_sources(EACPModelsRenderTests PRIVATE
+                FrameReadoutTests.cpp
+                SettingsOverlayTests.cpp)
         target_link_libraries(EACPModelsRenderTests PRIVATE eacp-models-ui)
     endif ()
 endif ()
@@ -252,8 +258,10 @@ if (TARGET eacp-models-blocks)
                 BlocksTextureTests.cpp
                 CausticTests.cpp
                 EffectTests.cpp
+                ExposureRenderTests.cpp
                 ParticleSystemRenderTests.cpp
                 ParticleTests.cpp
+                QualityGovernorTests.cpp
                 RippleRenderTests.cpp
                 ScaledTargetTests.cpp
                 ShelterTests.cpp
@@ -347,6 +355,21 @@ if (EMSCRIPTEN)
                 EACP_WEB_NESTED_PUMP TRUE)
         eacp_web_discover_tests(EACPModelsTraceWebTests HEADLESS)
         list(APPEND web_suites EACPModelsTraceWebTests)
+    endif ()
+
+    # The prefiltered cubes on WebGPU, which fills their levels without GPU
+    # mip generation, as pages like the tracer's.
+    if (TARGET eacp-models-render)
+        nano_add_executable(EACPModelsProbeWebTests
+                SOURCES EnvironmentRenderTests.cpp ReflectionProbeRenderTests.cpp
+                TARGETS eacp-models-render eacp-test-support)
+        eacp_web_link_options(probe_web_link_options)
+        target_link_options(EACPModelsProbeWebTests PRIVATE ${probe_web_link_options})
+        target_link_libraries(EACPModelsProbeWebTests PRIVATE eacp-core-nested-pump)
+        set_target_properties(EACPModelsProbeWebTests PROPERTIES
+                EACP_WEB_NESTED_PUMP TRUE)
+        eacp_web_discover_tests(EACPModelsProbeWebTests HEADLESS)
+        list(APPEND web_suites EACPModelsProbeWebTests)
     endif ()
 
     file(WRITE "${CMAKE_BINARY_DIR}/CTestCustom.cmake"

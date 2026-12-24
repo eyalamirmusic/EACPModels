@@ -29,6 +29,16 @@ int farCascadeInterval(const ShadowSettings& settings)
     return settings.reuseMaps ? std::max(settings.farCascadeInterval, 1) : 1;
 }
 
+float cascadeMargin(const ShadowSettings& settings)
+{
+    return settings.reuseMaps ? std::max(settings.cascadeMargin, 0.f) : 0.f;
+}
+
+bool isBlown(const ShadowCaster& caster)
+{
+    return caster.wind.moments.x != 0.f;
+}
+
 // Whether a light turned by no more than half a degree.
 bool isSameHeading(const Vec3& before, const Vec3& now)
 {
@@ -230,6 +240,8 @@ void ShadowRenderer::ensureStandIns(GPU::Frame* frame)
 
 void ShadowRenderer::forgetMaps()
 {
+    heldWind.reset();
+
     for (auto& view: cascadeViews)
         view.forget();
 
@@ -424,6 +436,43 @@ bool ShadowRenderer::holdsCascade(int index,
            && cascadeViews[index].isFor(cascadeVolume(held, model, settings));
 }
 
+bool ShadowRenderer::keepsFit(int index,
+                              const ShadowCascade& fitted,
+                              const PunctualLight& sun,
+                              const GpuModel& model,
+                              const ShadowSettings& settings) const
+{
+    if (cascadeMargin(settings) == 0.f || index >= heldCascades.size())
+        return false;
+
+    const auto& held = heldCascades[index];
+    return cascadeOrigins[index] == CascadeOrigin {sun.direction, model.bounds}
+           && cascadeStillFits(held, fitted)
+           && cascadeViews[index].isFor(cascadeVolume(held, model, settings));
+}
+
+void ShadowRenderer::holdWind(Vector<ShadowCaster>& casters,
+                              const ShadowSettings& settings)
+{
+    auto interval = settings.reuseMaps ? settings.windInterval : 1;
+    auto blown = std::find_if(casters.begin(), casters.end(), isBlown);
+
+    if (interval <= 1 || blown == casters.end())
+    {
+        heldWind.reset();
+        return;
+    }
+
+    if (!heldWind.has_value() || heldWind->frames >= interval)
+        heldWind = HeldWind {blown->wind};
+
+    ++heldWind->frames;
+
+    for (auto& caster: casters)
+        if (isBlown(caster))
+            caster.wind = heldWind->wind;
+}
+
 void ShadowRenderer::drawCascades(GPU::Frame& frame,
                                   const PunctualLight& sun,
                                   const GpuModel& model,
@@ -440,6 +489,12 @@ void ShadowRenderer::drawCascades(GPU::Frame& frame,
     fitting.firstPaddedCascade = firstFarCascade;
     fitting.padding = farCascadeInterval(settings) > 1 ? farCascadePadding : 0.f;
 
+    if (auto margin = cascadeMargin(settings); margin > 0.f)
+    {
+        fitting.firstPaddedCascade = 0;
+        fitting.padding = margin;
+    }
+
     auto cascades = fitDirectionalCascades(
         camera, aspectRatio, sun.direction, paddedBounds(model.bounds), fitting);
 
@@ -451,11 +506,15 @@ void ShadowRenderer::drawCascades(GPU::Frame& frame,
     {
         held[i] = holdsCascade(i, cascades[i], sun, model, settings);
 
-        if (held[i])
+        if (held[i] || keepsFit(i, cascades[i], sun, model, settings))
         {
             auto farDistance = cascades[i].farDistance;
             cascades[i] = heldCascades[i];
             cascades[i].farDistance = farDistance;
+        }
+        else
+        {
+            cascadeOrigins[i] = {sun.direction, model.bounds};
         }
     }
 
@@ -605,8 +664,10 @@ void ShadowRenderer::render(GPU::Frame& frame,
     ensureStandIns(&frame);
     ++framesDrawn;
 
-    if (!frame.isValid())
+    if (!frame.isValid() || !wasFrameValid)
         forgetMaps();
+
+    wasFrameValid = frame.isValid();
 
     if (!settings.enabled || !model.isValid())
         return forgetMaps();
@@ -632,6 +693,7 @@ void ShadowRenderer::render(GPU::Frame& frame,
     if (!anyCaster)
     {
         slots.clear();
+        heldWind.reset();
         return;
     }
 
@@ -640,6 +702,8 @@ void ShadowRenderer::render(GPU::Frame& frame,
     for (const auto& caster: allCasters)
         if (castsShadow(caster))
             kept.add(caster);
+
+    holdWind(kept, settings);
 
     auto casters = Span<const ShadowCaster>(kept.data(), kept.size());
 

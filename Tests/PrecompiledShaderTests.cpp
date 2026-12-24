@@ -1,6 +1,7 @@
 #include <EACPModelsRender/EACPModelsRender.h>
 #include <EACPModelsRender/Environment/AtmosphereBackgroundShaders.h>
 #include <EACPModelsRender/Environment/IblShaders.h>
+#include <EACPModelsRender/Environment/ProbeFaceShader.h>
 #include <EACPModelsRender/Environment/SkyShader.h>
 #include <EACPModelsRender/Shaders/GBufferShader.h>
 #include <EACPModelsRender/PbrBinding.h>
@@ -131,6 +132,7 @@ auto tEveryShader = test("PrecompiledShaders/everyRendererShaderIsPrecompiled") 
     check(isPreparedPrecompiled<CubeDownsampleShader>());
     check(isPreparedPrecompiled<PrefilterShader>());
     check(isPreparedPrecompiled<BrdfLutShader>());
+    check(isPreparedPrecompiled<ProbeFaceShader>());
     check(isPreparedPrecompiled<OverlayShader>());
     check(isPreparedPrecompiled<WaterShader>());
     check(isPreparedPrecompiled<WaterVolumeShader>());
@@ -282,18 +284,25 @@ auto tAntialiasingShaders =
 
     check(shader.pipeline().isValid());
     check(shader.isPrecompiled({}));
+
+    for (const auto& features: precompiledPerSamplePbrVariants())
+        check(shader.isPrecompiled(features.overrides()));
 };
+
+void checkListedOnce(const eacp::Vector<PbrFeatures>& variants)
+{
+    for (int index = 0; index < variants.size(); ++index)
+    {
+        check(variants[index] != PbrFeatures {}, "the defaults are always compiled");
+
+        for (int other = index + 1; other < variants.size(); ++other)
+            check(variants[index] != variants[other]);
+    }
+}
 
 auto tListedOnce = test("PrecompiledShaders/eachVariantIsListedOnce") = []
 {
-    const auto pbr = precompiledPbrVariants();
-
-    for (int index = 0; index < pbr.size(); ++index)
-    {
-        check(pbr[index] != PbrFeatures {}, "the defaults are always compiled");
-
-        for (int other = index + 1; other < pbr.size(); ++other)
-            check(pbr[index] != pbr[other]);
-    }
+    checkListedOnce(precompiledPbrVariants());
+    checkListedOnce(precompiledPerSamplePbrVariants());
 };
 } // namespace

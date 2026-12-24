@@ -1,3 +1,5 @@
+#include "LargeShaderDevice.h"
+
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
 
@@ -506,6 +508,41 @@ auto tMorphWeightShiftsCoverage = test("Skinning/MorphWeightShiftsCoverage") = [
     check(!coveredAt(unweighted, camera, probe));
     check(coveredAt(weighted, camera, probe));
     check(coveredAt(defaultWeighted, camera, probe));
+};
+
+auto tPosedShadows = test("Skinning/ShadowMapsAreDrawnWhenThePoseChanges") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    auto options = directLightOnlyOptions();
+    options.shadows.enabled = true;
+    options.shadows.directionalMapSize = 256;
+
+    auto drawnBy = [](DeformedModelView& view)
+    {
+        view.renderAt(imageSize);
+        return view.renderer.shadowFrame().counts.mapsDrawn;
+    };
+
+    auto skinned = makeSkinnedBar({});
+    auto bar = DeformedModelView {skinned, frontCamera(), options};
+    replaceLights(bar.gpuModel, {makeSunLight({0.5f, -1.f, -1.f})});
+    bar.palettes = restPalettes(skinned);
+    check(drawnBy(bar) == maxShadowCascades);
+    check(drawnBy(bar) == 0, "a still pose");
+    bar.palettes[0][1] = Mat4::translation({0.2f, 0.f, 0.f});
+    check(drawnBy(bar) == maxShadowCascades, "a joint moved");
+    check(drawnBy(bar) == 0, "and stopped");
+
+    auto square =
+        DeformedModelView {makeMorphSquare(1, 0, 0.f), frontCamera(), options};
+    replaceLights(square.gpuModel, {makeSunLight({0.5f, -1.f, -1.f})});
+    square.morphWeights = {{0.5f}};
+    check(drawnBy(square) == maxShadowCascades);
+    check(drawnBy(square) == 0, "still weights");
+    square.morphWeights = {{1.f}};
+    check(drawnBy(square) == maxShadowCascades, "a weight changed");
 };
 
 auto tMorphUsesLargestWeights = test("Skinning/MorphUsesLargestWeights") = []

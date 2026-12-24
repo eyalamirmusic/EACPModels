@@ -1,3 +1,4 @@
+#include "GoldenImages.h"
 #include "LargeShaderDevice.h"
 
 #include <EACPModels/EACPModels.h>
@@ -770,6 +771,49 @@ auto tWaterWithEverything = test("WaterSurface/drawsWithEveryEffectOn") = []
     auto view = PoolView {makePool({.beach = true}), grazingCamera(), options};
     view.addRipples();
     checkDrawnEverywhere(view.renderSteps(20, 4));
+};
+
+auto tGlassOverWater = test("WaterSurface/glassInFrontRefractsTheWater") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    auto poolWithGlassAt = [](const Vec3& at)
+    {
+        auto clear = matte({1.f, 1.f, 1.f}, 0.f);
+        clear.doubleSided = false;
+        clear.transmission = TransmissionLayer {.factor = 1.f};
+
+        auto scene = SceneBuilder {};
+        scene.model = makePool();
+        scene.addSphere(scene.addMaterial(clear), at, 0.35f);
+        scene.model.scenes[0].roots.add(scene.model.nodes.size() - 1);
+        return scene.model;
+    };
+
+    auto shoot = [](const Model& model, bool culls, std::string_view name)
+    {
+        auto options = waterOptions();
+        options.frustumCulling = culls;
+        auto view = PoolView {model, grazingCamera(), options};
+        auto image = view.renderFrames(2);
+        checkDrawnEverywhere(image);
+        GoldenImages::saveRender(image, name);
+        return std::pair {image, view.renderer.lastSceneDraws()};
+    };
+
+    auto inFront = poolWithGlassAt({-0.8f, 0.45f, 2.6f});
+    auto [seen, seenDraws] = shoot(inFront, true, "GlassOverWater");
+    check(seenDraws.transmissionLayers == 1);
+    check(seenDraws.transmissiveDraws == 1);
+
+    auto behind = poolWithGlassAt({-1.5f, 0.75f, 12.f});
+    auto [culled, culledDraws] = shoot(behind, true, "GlassBehindTheCamera");
+    auto [drawn, drawnDraws] = shoot(behind, false, "GlassBehindDrawn");
+    check(culledDraws.transmissionLayers == 0, "only the water's copy is made");
+    check(drawnDraws.transmissionLayers == 1);
+    check(differingPixels(culled, drawn, 0.f) == 0);
+    check(differingPixels(seen, culled, 2.f / 255.f) > 100);
 };
 
 auto tWaterWindowHasNoBorder =

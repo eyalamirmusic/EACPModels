@@ -227,6 +227,16 @@ auto tPaddedCascades = test("Shadows/paddedCascadesCoverTheViewAsItMoves") = []
         check(!cascadeCovers(first[i], moved[i].slice), "across the room");
     }
 
+    check(cascadeStillFits(first[3], nudged[3]));
+    check(!cascadeStillFits(first[3], moved[3]));
+
+    auto shrunk = nudged[3];
+    shrunk.slice.radius *= 0.5f;
+    shrunk.texelWorldSize *= 0.5f;
+    check(cascadeCovers(first[3], shrunk.slice)
+              && !cascadeStillFits(first[3], shrunk),
+          "too coarse for a slice half the size");
+
     settings.padding = 0.f;
     auto tight = fitAt({0.f, 1.5f, 2.f});
     check(near(tight[0].texelWorldSize, first[0].texelWorldSize, 1e-7f),

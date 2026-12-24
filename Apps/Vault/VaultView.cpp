@@ -26,19 +26,9 @@ int exhibitForKey(std::uint16_t keyCode)
 }
 
 // The mouse moves the orbit camera a third as far as the library's default,
-// and never closer than a margin to the room's walls, floor and ceiling:
-// Assets/src/Vault.py's ROOM_HALF_X, ROOM_HALF_Y and ROOM_HEIGHT, with
-// glTF's Y up.
+// and never closer than a margin to the room's walls, floor and ceiling.
 constexpr auto vaultOrbitSensitivity = 0.35f;
 constexpr auto vaultWallMargin = 0.25f;
-
-Bounds vaultRoom()
-{
-    auto room = Bounds {};
-    room.include(Vec3 {-4.f, 0.f, -3.2f});
-    room.include(Vec3 {4.f, 3.6f, 3.2f});
-    return insetBounds(room, vaultWallMargin);
-}
 
 const char* onOff(bool on)
 {
@@ -61,7 +51,7 @@ VaultView::VaultView(const std::optional<FilePath>& file,
     navigation.sensitivity = vaultOrbitSensitivity;
 
     if (!file)
-        navigation.room = vaultRoom();
+        navigation.room = insetBounds(vaultRoom(), vaultWallMargin);
 
     auto loaded = file ? loadScene(importModel(*file), file->fileName())
                        : loadScene(importVault(), "Vault.glb");
@@ -78,7 +68,7 @@ VaultView::VaultView(const std::optional<FilePath>& file,
     // Temporal antialiasing settles over frames and auto-exposure adapts
     // over time, so the view draws continuously even while paused.
     setContinuous(true);
-    setRayTracing(rayTracingIsAffordable(quality));
+    setRayTracing(startsRayTraced(benchSettings, rayTracingIsAffordable(quality)));
     applyBenchSettings(benchSettings);
 }
 
@@ -89,12 +79,29 @@ void VaultView::applyBenchSettings(const BenchSettings& benchToApply)
     settings.addToggle(
         "Ray tracing",
         [this] { return options.anyRayTracing(); },
-        [this](bool on) { setRayTracing(on); });
+        [this](bool on) { chooseRayTracing(on); });
+
+    if (navigation.room)
+    {
+        renderer.setReflectionProbe(vaultReflectionProbe());
+        wantsReflectionProbe = !benchToApply.noReflectionProbe;
+        settings.addToggle(
+            "Reflection probe",
+            [this] { return wantsReflectionProbe; },
+            [this](bool on) { wantsReflectionProbe = on; });
+    }
+
     settings.addToggle(
         "Light shafts",
         [this] { return options.lightShafts.enabled; },
         [this](bool on) { options.lightShafts.enabled = on; });
     settings.setVisible(!benchToApply.isTimed());
+    readout.applyBenchSettings(benchToApply);
+    readout.adaptQuality(
+        quality,
+        benchToApply,
+        makeRayTracingSwitch(
+            renderer, options, [this](bool on) { setRayTracing(on); }));
     wantsFullScreen = benchToApply.fullScreen;
     wantsDepthOfField = !benchToApply.noDepthOfField;
 }
@@ -205,6 +212,12 @@ void VaultView::setRayTracing(bool on)
     setRayTracedLighting(options, on);
 }
 
+void VaultView::chooseRayTracing(bool on)
+{
+    setRayTracing(on);
+    readout.keepChosenRayTracing();
+}
+
 // The fly-through pulls focus to the exhibit in the middle of the picture
 // over a fraction of a second, at once after a cut, and holds it while none
 // is; the orbit camera keeps everything sharp.
@@ -270,6 +283,8 @@ void VaultView::useOrbitCamera()
 
 void VaultView::update(Threads::FrameTime time)
 {
+    auto timing = readout.timeUpdate();
+
     if (!bench.isActive())
         return updateScene(time);
 
@@ -297,6 +312,7 @@ void VaultView::render(GPU::Frame& frame)
     if (wantsFullScreen)
         enterFullScreen();
 
+    auto timing = readout.timeRender();
     auto pixelSize = frame.pixelSize();
     resolution.apply(options, pixelSize);
 
@@ -317,6 +333,7 @@ void VaultView::renderScene(GPU::Frame& frame)
 {
     auto shown = currentCamera();
     focusOn(shown);
+    options.reflectionProbe = wantsReflectionProbe && !options.anyRayTracing();
     renderer.render(frame, vault.getGpuModel(), shown, options, vault.deformation());
 }
 
@@ -400,7 +417,7 @@ void VaultView::keyDown(const Graphics::KeyEvent& event)
     else if (event.keyCode == C)
         options.colourGrading.enabled = !options.colourGrading.enabled;
     else if (event.keyCode == T)
-        setRayTracing(!options.anyRayTracing());
+        chooseRayTracing(!options.anyRayTracing());
     else if (event.keyCode == H)
         options.lightShafts.enabled = !options.lightShafts.enabled;
     else if (event.keyCode == D)
@@ -411,6 +428,8 @@ void VaultView::keyDown(const Graphics::KeyEvent& event)
         options.exposure = stepExposure(options.exposure, -0.5f);
     else if (event.keyCode == U)
         resolution.cycle();
+    else if (event.keyCode == Y)
+        readout.toggle();
     else
         return passKeyOn();
 

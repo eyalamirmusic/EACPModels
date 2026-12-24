@@ -40,7 +40,18 @@ void enableRayTracedEffects(RenderOptions& options, VaultQuality quality);
 RenderOptions makeStillVaultOptions(VaultQuality quality);
 
 // The night the vault sits in, which it has no window onto: a dim moonlit
-// sky that only metal and glass reflect, the vault's own lights carrying
-// the picture.
+// sky that only metal and glass reflect, and only without the reflection
+// probe, the vault's own lights carrying the picture.
 EnvironmentLighting makeVaultEnvironment(const EnvironmentSettings& settings = {});
+
+// The inner faces of the room's walls, floor and ceiling: Assets/src/Vault.py's
+// ROOM_HALF_X, ROOM_HALF_Y and ROOM_HEIGHT, with glTF's Y up.
+Bounds vaultRoom();
+
+// The room as its marble, brass and glass reflect it, seen from high above the
+// vitrine: lower down the exhibits hide more of the walls, and the floor shows
+// them where they are not. The faces are fine enough for the neon letters, and
+// the clamp keeps the sign and the ceiling panel, lights already, from washing
+// over the rough walls.
+ReflectionProbeSettings vaultReflectionProbe();
 } // namespace VaultDemo

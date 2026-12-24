@@ -1,10 +1,12 @@
 add_library(eacp-models-render STATIC)
 
 target_sources(eacp-models-render PRIVATE
+        AdaptiveQuality.cpp
         AnimatedModel.cpp
         Analysis/ImageAnalysis.cpp
         Analysis/ImageComparison.cpp
         Bench/FrameBench.cpp
+        Bench/FrameMonitor.cpp
         Capture/FixedStepClock.cpp
         Capture/Sequence.cpp
         Capture/Still.cpp
@@ -14,8 +16,10 @@ target_sources(eacp-models-render PRIVATE
         DrawCulling.cpp
         Environment/AtmosphereBackground.cpp
         Environment/AtmosphereLighting.cpp
+        Environment/CubePrefilter.cpp
         Environment/EnvironmentLighting.cpp
         Environment/KeyLight.cpp
+        Environment/ReflectionProbe.cpp
         Environment/SkyRenderer.cpp
         FlyThroughCamera.cpp
         GBufferBinding.cpp
@@ -36,6 +40,7 @@ target_sources(eacp-models-render PRIVATE
         SkeletonOverlay.cpp
         Tonemap.cpp
         Tracing/TracedScene.cpp
+        Tracing/TracingSwitch.cpp
         Transmission/SceneColour.cpp
         Water/WaterRenderer.cpp
         Wind/SwayingMaterials.cpp)

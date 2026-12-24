@@ -29,11 +29,14 @@ namespace SunkenTempleDemo
 // antialiasing, E auto-exposure, C colour grading, T the ray-traced
 // reflections, shadows and occlusion, H the mist and its shafts, D depth of
 // field (the flight's only), = and - change the exposure, U cycles the render
-// scale: automatic, 100%, 75%, 67% and 50%. The Settings button sets that, ray
-// tracing and the mist on screen.
+// scale: automatic, 100%, 75%, 67% and 50%, Y shows the frame times. The
+// Settings button sets that, ray tracing and the mist on screen.
 struct TempleView final : TouchNavigable<GPU::GPUView>
 {
-    explicit TempleView(DeviceQuality qualityToUse = qualityForThisDevice());
+    // Of the bench settings it takes the ray tracing, render scale and frame
+    // times.
+    explicit TempleView(DeviceQuality qualityToUse = qualityForThisDevice(),
+                        const BenchSettings& benchSettings = {});
 
     bool isLoaded() const { return loaded; }
 
@@ -68,6 +71,7 @@ struct TempleView final : TouchNavigable<GPU::GPUView>
     RenderOptions options;
     RenderResolution resolution {quality};
     Controls::SettingsOverlay settings {*this, resolution};
+    Controls::FrameReadout readout {*this, resolution, settings};
 
     // Seconds the light and the weather run ahead of the flight.
     float hourOffset = 0.f;
@@ -93,6 +97,7 @@ private:
     float hourOf(float seconds) const;
     void focusOn(const SceneCamera& shown, float seconds);
     void setMist(bool on);
+    void chooseRayTracing(bool on);
     void addSettingsToggles();
 
     Ray rayThrough(const Graphics::Point& point) const;

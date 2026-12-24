@@ -462,7 +462,7 @@ auto tExposureTarget = test("Exposure/autoExposurePutsAnEvenSceneAtTheKey") = []
         return;
 
     check(view.renderer.autoExposure().hasResult());
-    check(view.renderer.autoExposure().getNumLevels() == 7, "64 down to 1");
+    check(view.renderer.autoExposure().getNumLevels() == 4, "64, 16, 4, 1");
 
     auto key = linearToSrgb(0.18f);
     check(isNear(centreOf(image), {key, key, key}, 2.5f / 255.f),

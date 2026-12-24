@@ -66,6 +66,11 @@ bool rayTracingIsAffordable(DeviceQuality quality)
     return rayTracingIsAffordable(quality, software);
 }
 
+bool heavySceneStartsRayTraced(DeviceQuality quality)
+{
+    return quality == DeviceQuality::Full;
+}
+
 double renderPixelBudgetFor(DeviceQuality quality)
 {
     return quality == DeviceQuality::Full ? Blocks::defaultRenderPixelBudget

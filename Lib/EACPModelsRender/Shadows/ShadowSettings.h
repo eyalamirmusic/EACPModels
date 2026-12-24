@@ -49,7 +49,8 @@ struct ShadowSettings
 
     // Keeps a map from the frame before when its light, every caster in its
     // volume and these settings are as they were. A skinned or morphed caster
-    // has its maps drawn every frame, and so has one swaying in the wind.
+    // has its maps drawn whenever its pose changes, and one swaying in the wind
+    // whenever the wind moves it.
     bool reuseMaps = true;
 
     // Draws the third and fourth cascades only every so many frames, by
@@ -59,6 +60,19 @@ struct ShadowSettings
     // Moving casters' shadows in them then lag by up to that many frames less
     // one. 1 draws them whenever they change; needs reuseMaps.
     int farCascadeInterval = 1;
+
+    // How much wider than its slice each cascade is fitted, as a share of the
+    // slice's radius, so that a moving camera keeps the cascade until the slice
+    // leaves it. The texels grow by the same share: 0.2 makes them 20% wider,
+    // as a map of 1707 texels rather than 2048 would. Above 0 it takes the
+    // place of farCascadeInterval's 5%. 0 fits the cascades to every move of
+    // the camera; needs reuseMaps.
+    float cascadeMargin = 0.f;
+
+    // How many frames the shadows of what sways in the wind stand still between
+    // moves, in every map at once, while the plants themselves sway every
+    // frame. 1 moves them together; needs reuseMaps.
+    int windInterval = 1;
 
     // How many of the point light's six faces a frame may draw, by turns, the
     // others held as they were drawn while the light keeps its range and

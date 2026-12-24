@@ -52,7 +52,7 @@ const char* onOff(bool on)
 
 // Tracing without ray queries takes a desktop hundreds of milliseconds a
 // frame at Full's grid: T still turns it on.
-bool startsRayTraced(DeviceQuality quality)
+bool templeStartsRayTraced(DeviceQuality quality)
 {
     auto runsAtFullGrid = quality == DeviceQuality::Full;
     return rayTracingIsAffordable(quality)
@@ -69,7 +69,8 @@ int takeDue(float& due, float perSecond, float seconds)
 }
 } // namespace
 
-TempleView::TempleView(DeviceQuality qualityToUse)
+TempleView::TempleView(DeviceQuality qualityToUse,
+                       const BenchSettings& benchSettings)
     : quality(qualityToUse)
 {
     setSampleCount(1);
@@ -88,8 +89,18 @@ TempleView::TempleView(DeviceQuality qualityToUse)
         weather->attachTo(options);
 
     ripples.setSettings(makePoolRipples(quality, pool));
-    setRayTracedLighting(options, startsRayTraced(quality));
+    setRayTracedLighting(
+        options, startsRayTraced(benchSettings, templeStartsRayTraced(quality)));
+    resolution.applyBenchSettings(benchSettings);
     addSettingsToggles();
+    readout.applyBenchSettings(benchSettings);
+    readout.adaptQuality(
+        quality,
+        benchSettings,
+        makeRayTracingSwitch(renderer,
+                             options,
+                             [this](bool on)
+                             { setRayTracedLighting(options, on); }));
     jumpTo(0.f);
 }
 
@@ -211,6 +222,7 @@ void TempleView::updateTitle()
 
 void TempleView::update(Threads::FrameTime time)
 {
+    auto timing = readout.timeUpdate();
     auto seconds = static_cast<float>(std::max(time.delta, 0.0));
 
     if (seconds > 0.f)
@@ -301,6 +313,7 @@ void TempleView::focusOn(const SceneCamera& shown, float seconds)
 
 void TempleView::render(GPU::Frame& frame)
 {
+    auto timing = readout.timeRender();
     resolution.apply(options, frame.pixelSize());
 
     if (loaded)
@@ -418,12 +431,18 @@ void TempleView::setMist(bool on)
     options.lightShafts.enabled = on;
 }
 
+void TempleView::chooseRayTracing(bool on)
+{
+    setRayTracedLighting(options, on);
+    readout.keepChosenRayTracing();
+}
+
 void TempleView::addSettingsToggles()
 {
     settings.addToggle(
         "Ray tracing",
         [this] { return options.anyRayTracing(); },
-        [this](bool on) { setRayTracedLighting(options, on); });
+        [this](bool on) { chooseRayTracing(on); });
     settings.addToggle(
         "Mist",
         [this] { return options.fog.enabled; },
@@ -461,7 +480,7 @@ void TempleView::keyDown(const Graphics::KeyEvent& event)
     else if (event.keyCode == C)
         options.colourGrading.enabled = !options.colourGrading.enabled;
     else if (event.keyCode == T)
-        setRayTracedLighting(options, !options.anyRayTracing());
+        chooseRayTracing(!options.anyRayTracing());
     else if (event.keyCode == H)
         setMist(!options.fog.enabled);
     else if (event.keyCode == D)
@@ -472,6 +491,8 @@ void TempleView::keyDown(const Graphics::KeyEvent& event)
         exposureCompensation = stepExposure(exposureCompensation, -0.5f);
     else if (event.keyCode == U)
         resolution.cycle();
+    else if (event.keyCode == Y)
+        readout.toggle();
     else
         return passKeyOn();
 

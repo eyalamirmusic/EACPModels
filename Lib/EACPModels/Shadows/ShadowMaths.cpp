@@ -223,6 +223,13 @@ bool cascadeCovers(const ShadowCascade& cascade, const CascadeSliceSphere& slice
            && centre.z - deep >= 0.f && centre.z + deep <= 1.f;
 }
 
+bool cascadeStillFits(const ShadowCascade& earlier, const ShadowCascade& fitted)
+{
+    constexpr auto widestTexel = 1.05f;
+    return earlier.texelWorldSize <= fitted.texelWorldSize * widestTexel
+           && cascadeCovers(earlier, fitted.slice);
+}
+
 ShadowDepthRange localShadowRange(const PunctualLight& light,
                                   const Bounds& sceneBounds)
 {

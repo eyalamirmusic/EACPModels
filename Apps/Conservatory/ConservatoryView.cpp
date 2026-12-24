@@ -37,7 +37,7 @@ ConservatoryView::ConservatoryView(const std::optional<FilePath>& file,
     navigation.sensitivity = orbitSensitivity;
 
     auto loaded = file ? loadScene(importModel(*file), file->fileName())
-                       : loadScene(importConservatory(), "Conservatory.glb");
+                       : loadScene(importConservatory(), conservatoryAsset());
 
     if (!loaded)
     {
@@ -52,7 +52,8 @@ ConservatoryView::ConservatoryView(const std::optional<FilePath>& file,
         heldTourSeconds = tourSeconds;
 
     setContinuous(true);
-    setRayTracing(rayTracingIsAffordable(quality));
+    setRayTracing(
+        startsRayTraced(benchSettings, heavySceneStartsRayTraced(quality)));
     applySettings(benchSettings);
     settings.setOpen(settingsOpen);
 }
@@ -61,13 +62,17 @@ void ConservatoryView::applySettings(const BenchSettings& benchSettings)
 {
     applyBenchSettings(options, benchSettings);
     resolution.applyBenchSettings(benchSettings);
-    resolution.setPixelBudget(
-        conservatoryPixelBudget(quality, options.anyRayTracing()));
     settings.addToggle(
         "Ray tracing",
         [this] { return options.anyRayTracing(); },
-        [this](bool on) { setRayTracing(on); });
+        [this](bool on) { chooseRayTracing(on); });
     settings.setVisible(!benchSettings.isTimed());
+    readout.applyBenchSettings(benchSettings);
+    readout.adaptQuality(
+        quality,
+        benchSettings,
+        makeRayTracingSwitch(
+            renderer, options, [this](bool on) { setRayTracing(on); }));
     wantsFullScreen = benchSettings.fullScreen;
     wantsDepthOfField = !benchSettings.noDepthOfField;
     wantsGlobalIllumination = !benchSettings.noGlobalIllumination;
@@ -204,7 +209,12 @@ void ConservatoryView::toggleTour()
 void ConservatoryView::setRayTracing(bool on)
 {
     setRayTracedLighting(options, on, wantsGlobalIllumination);
-    resolution.setPixelBudget(conservatoryPixelBudget(quality, on));
+}
+
+void ConservatoryView::chooseRayTracing(bool on)
+{
+    setRayTracing(on);
+    readout.keepChosenRayTracing();
 }
 
 void ConservatoryView::toggleGlobalIllumination()
@@ -227,6 +237,8 @@ void ConservatoryView::toggleHaze()
 
 void ConservatoryView::update(Threads::FrameTime time)
 {
+    auto timing = readout.timeUpdate();
+
     if (!bench.isActive())
         return updateScene(time);
 
@@ -258,7 +270,10 @@ void ConservatoryView::render(GPU::Frame& frame)
     if (wantsFullScreen)
         enterFullScreen();
 
+    auto timing = readout.timeRender();
     auto pixelSize = frame.pixelSize();
+    resolution.setPixelBudget(
+        conservatoryPixelBudget(quality, renderer.drawsRayTracing(options)));
     resolution.apply(options, pixelSize);
 
     if (!bench.isActive())
@@ -353,7 +368,7 @@ bool ConservatoryView::changeSetting(std::uint16_t keyCode)
     auto toggle = [](bool& setting) { setting = !setting; };
 
     if (keyCode == T)
-        setRayTracing(!options.anyRayTracing());
+        chooseRayTracing(!options.anyRayTracing());
     else if (keyCode == I)
         toggleGlobalIllumination();
     else if (keyCode == P)
@@ -382,6 +397,8 @@ bool ConservatoryView::changeSetting(std::uint16_t keyCode)
         options.exposure = stepExposure(options.exposure, -0.5f);
     else if (keyCode == U)
         resolution.cycle();
+    else if (keyCode == Y)
+        readout.toggle();
     else
         return false;
 

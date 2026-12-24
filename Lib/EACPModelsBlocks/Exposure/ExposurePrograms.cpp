@@ -64,8 +64,18 @@ void LuminanceReduceProgram::define()
     auto corner = vertexInput(&FullscreenCornerVertex::position);
     setPosition(float4(corner, 0.f, 1.f));
 
-    auto uv = fragmentCoordinate().xy() * targetTexelSize;
-    setFragment(float4(sampleLevel(source, uv, 0.f).x(), 0.f, 0.f, 1.f));
+    auto centre = fragmentCoordinate().xy();
+
+    auto tap = [&](float x, float y)
+    {
+        auto uv = (centre + float2(constant(x), y)) * targetTexelSize;
+        return sampleLevel(source, uv, 0.f).x();
+    };
+
+    constexpr auto quarter = 1.f / static_cast<float>(luminanceReduction);
+    auto sum = tap(-quarter, -quarter) + tap(quarter, -quarter)
+               + tap(-quarter, quarter) + tap(quarter, quarter);
+    setFragment(float4(sum * 0.25f, 0.f, 0.f, 1.f));
 }
 
 ExposureAdaptProgram::ExposureAdaptProgram()

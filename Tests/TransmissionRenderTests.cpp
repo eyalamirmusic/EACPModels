@@ -582,6 +582,145 @@ auto tNestedGlass = test("Transmission/glassSeesGlassBehindIt") = []
 
 namespace
 {
+struct Shot
+{
+    Image image;
+    SceneDraws draws;
+    int copyPasses = 0;
+    int glassPasses = 0;
+};
+
+// Several frames, for the pass timings of one to have come back.
+Shot shootAround(const Model& model,
+                 const Vec3& centre,
+                 int sampleCount,
+                 bool culls,
+                 std::string_view name)
+{
+    auto view = GlassView {model};
+    auto reach = Vec3 {1.5f, 1.5f, 1.5f};
+    view.camera.frame(boxBounds(centre - reach, centre + reach));
+    view.options.sampleCount = sampleCount;
+    view.options.frustumCulling = culls;
+    view.setBounds({0.f, 0.f, 128.f, 128.f});
+
+    auto shot = Shot {};
+
+    for (int i = 0; i < 6; ++i)
+        shot.image = view.renderToImage(1.f);
+
+    for (const auto& pass: Device::shared().lastFrameTimings().passes)
+    {
+        shot.copyPasses += pass.label == "Scene colour" ? 1 : 0;
+        shot.glassPasses += pass.label == "Scene behind glass" ? 1 : 0;
+    }
+
+    if (shot.image.isValid())
+        GoldenImages::saveRender(shot.image, name);
+
+    shot.draws = view.renderer.lastSceneDraws();
+    return shot;
+}
+
+int changedPixels(const Image& a, const Image& b)
+{
+    auto count = 0;
+
+    for (int y = 0; y < a.height(); ++y)
+        for (int x = 0; x < a.width(); ++x)
+        {
+            auto p = a.at(x, y);
+            auto q = b.at(x, y);
+            count += p.r != q.r || p.g != q.g || p.b != q.b ? 1 : 0;
+        }
+
+    return count;
+}
+
+constexpr auto farFromGlass = Vec3 {60.f, 0.f, 0.f};
+
+Material halfClear()
+{
+    auto material = Material {};
+    material.baseColourFactor = {0.1f, 0.8f, 0.2f, 0.5f};
+    material.alphaMode = AlphaMode::Blend;
+    return material;
+}
+
+// The glass at the origin, and out of its sight a red sphere behind a
+// blended one.
+Model glassAndFarSpheres()
+{
+    auto model = glassScene(0.f, false);
+    addSphere(model, 0.8f, glowingRed(), placedAt(farFromGlass));
+    addSphere(
+        model, 0.5f, halfClear(), placedAt(farFromGlass + Vec3 {0.4f, 0.f, 1.f}));
+    return model;
+}
+
+void checkPasses(const Shot& shot, int copies, int glassPasses)
+{
+    check(shot.draws.transmissionLayers == copies);
+    check(shot.draws.sceneColourCopied == (copies > 0));
+
+    if (Device::shared().supportsPassTimings())
+    {
+        check(shot.copyPasses == copies,
+              eacp::Strings::format("{} copy passes", shot.copyPasses));
+        check(shot.glassPasses == glassPasses,
+              eacp::Strings::format("{} glass passes", shot.glassPasses));
+    }
+}
+} // namespace
+
+auto tGlassOutOfView = test("Transmission/glassOutOfViewCostsNoCopyOrPass") = []
+{
+    if (!hasDevice())
+        return;
+
+    auto model = glassAndFarSpheres();
+
+    for (auto samples: {1, 4})
+    {
+        auto suffix = eacp::Strings::format("{}", samples);
+        auto culled = shootAround(
+            model, farFromGlass, samples, true, "GlassOutOfView" + suffix);
+        auto drawn = shootAround(
+            model, farFromGlass, samples, false, "GlassOutOfViewDrawn" + suffix);
+        check(culled.image.isValid() && drawn.image.isValid());
+
+        checkPasses(culled, 0, 0);
+        checkPasses(drawn, 1, 1);
+        check(culled.draws.draws == 2 && culled.draws.culledDraws == 1);
+        check(changedPixels(culled.image, drawn.image) == 0,
+              "the picture is the one drawn with the copy and the pass");
+        check(redness(centreMean(culled.image)) > 0.1f);
+    }
+};
+
+auto tEmptyGlassLayer = test("Transmission/anEmptyLayerIsSkippedAlone") = []
+{
+    if (!hasDevice())
+        return;
+
+    // Instanced glass takes a layer of its own before it is culled.
+    auto model = glassScene(0.f, true);
+    auto far = addSphere(model, 1.f, glass(0.f), placedAt({}));
+    model.nodes[far].instances.add(placedAt({60.f, 0.f, -9.f}));
+    model.nodes[far].instances.add(placedAt({64.f, 0.f, -9.f}));
+
+    auto culled = shootAround(model, {}, 1, true, "GlassLayerEmpty");
+    auto drawn = shootAround(model, {}, 1, false, "GlassLayerDrawn");
+    checkPasses(culled, 1, 1);
+    checkPasses(drawn, 2, 2);
+    check(culled.draws.draws + culled.draws.culledDraws == drawn.draws.draws);
+    check(culled.draws.instances + culled.draws.culledInstances
+          == drawn.draws.instances);
+    check(changedPixels(culled.image, drawn.image) == 0);
+};
+
+namespace
+{
 Blocks::RainOnGlass heavyRain()
 {
     auto rain = Blocks::RainOnGlass {};

@@ -24,8 +24,10 @@ namespace VaultDemo
 // the middle of the picture), = and - change the exposure compensation, U
 // cycles the render scale: automatic (each quality draws about its
 // renderPixelBudgetFor pixels and upscales the rest), 100%, 75%, 67% and
-// 50%. The Settings button sets that, ray tracing and the light shafts on
-// screen. Ray tracing starts off where rayTracingIsAffordable says no.
+// 50%, Y shows the frame times. The Settings button sets that, ray tracing and
+// the light shafts on screen. Ray tracing starts off where
+// rayTracingIsAffordable says no; while it is off a reflection probe, captured
+// when first needed, gives the surfaces the room to reflect.
 struct VaultView final : TouchNavigable<GPU::GPUView>
 {
     // Opens file, or the vault the app carries when none is given.
@@ -73,12 +75,14 @@ struct VaultView final : TouchNavigable<GPU::GPUView>
     Renderer renderer;
     RenderResolution resolution {quality};
     Controls::SettingsOverlay settings {*this, resolution};
+    Controls::FrameReadout readout {*this, resolution, settings};
 
 private:
     void useOrbitCamera();
     void cut();
     void updateTitle();
     void setRayTracing(bool on);
+    void chooseRayTracing(bool on);
     void focusOn(const SceneCamera& shown);
     void applyBenchSettings(const BenchSettings& benchToApply);
     void updateScene(Threads::FrameTime time);
@@ -92,6 +96,7 @@ private:
     std::string error;
     std::string shownTitle;
     bool wantsDepthOfField = true;
+    bool wantsReflectionProbe = false;
     bool refocusAtOnce = true;
     float secondsSinceLastFrame = 0.f;
 };
