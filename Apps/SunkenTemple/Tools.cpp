@@ -43,9 +43,6 @@ void prepareOffscreen(TempleView& view, const HeadlessSettings& settings)
                     0.f,
                     static_cast<float>(settings.width),
                     static_cast<float>(settings.height)});
-
-    if (settings.noRayTracing)
-        setRayTracedLighting(view.options, false);
 }
 
 // A second's drag from the left to the right, ending with the last frame.
@@ -99,7 +96,7 @@ int renderStill(const HeadlessSettings& settings)
     if (!GPU::Device::shared().isValid())
         return fail("no GPU device");
 
-    auto view = TempleView {qualityFor(settings)};
+    auto view = TempleView {qualityFor(settings), settings.drawing};
 
     if (!view.isLoaded())
         return fail("the temple did not load");
@@ -154,7 +151,7 @@ int runBenchmark(const HeadlessSettings& settings)
     if (!device.isValid())
         return fail("no GPU device");
 
-    auto view = TempleView {qualityFor(settings)};
+    auto view = TempleView {qualityFor(settings), settings.drawing};
     prepareOffscreen(view, settings);
     auto time = Threads::FrameTime {};
 

@@ -39,6 +39,7 @@ struct BenchSettings
     bool noUpscale = false;
     bool upscalerFallback = false;
     bool fullScreen = false;
+    bool rayTracing = false;
     bool noRayTracing = false;
     bool noGlobalIllumination = false;
 
@@ -48,6 +49,7 @@ struct BenchSettings
     std::optional<float> rayTracingScale;
     std::optional<float> rayTracingSoftScale;
     std::optional<float> rayTracingOverlayScale;
+    bool noReflectionProbe = false;
     bool noLightShafts = false;
     bool noDepthOfField = false;
     bool noBloom = false;
@@ -56,11 +58,21 @@ struct BenchSettings
     bool noShadowCulling = false;
     bool noShadowReuse = false;
     std::optional<int> farCascadeInterval;
+    std::optional<float> cascadeMargin;
+    std::optional<int> shadowWindInterval;
     bool noAutoExposure = false;
     bool noWater = false;
     bool noLens = false;
     bool noDepthPriming = false;
     std::optional<float> lightCutoff;
+
+    // Shows the frame times of an untimed run (Controls::FrameReadout).
+    bool frameTimes = false;
+
+    // Quality that follows the frame rate whatever the device, or on none
+    // (AdaptiveQuality).
+    bool adaptiveQuality = false;
+    bool noAdaptiveQuality = false;
 };
 
 // Times a view whose FrameBench has these settings off-screen, drawing width by
@@ -123,6 +135,14 @@ int runBenchedApp(const Graphics::WindowOptions& options,
         [](const View&) { return true; },
         std::forward<Args>(args)...);
 }
+
+// Those a demo with no other bench options takes: --rt, --no-rt,
+// --frame-times, --adaptive-quality and --no-adaptive-quality.
+void addComparisonOptions(eacp::Args::Parser& cli, BenchSettings& settings);
+
+// Whether to start ray traced: off for --no-rt, on for --rt, and the app's own
+// choice for neither.
+bool startsRayTraced(const BenchSettings& settings, bool appChoice);
 
 // Every setting but frames as a command line option (--no-rt, --warmup...);
 // what an app means by --frames is its own.

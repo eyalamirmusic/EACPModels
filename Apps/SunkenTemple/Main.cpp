@@ -29,14 +29,14 @@ int main(int argc, char** argv)
     cli.option("--sequence",
                settings.sequence,
                "also write this many of --still's last frames, numbered (0)");
-    cli.option("--size",
-               size,
-               "the size as WxH (1280x720 for --still, 1920x1080 for --bench)");
+    cli.option(
+        "--size", size, "the size as WxH (1280x720, or 1920x1080 for --bench)");
     cli.flag("--orbit", settings.fromOrbit, "draw --still from the orbit camera");
     cli.flag("--stir", settings.stir, "drag across the picture during --still");
-    cli.flag("--no-rt",
-             settings.noRayTracing,
-             "no ray-traced lighting in --still and --bench");
+    addComparisonOptions(cli, settings.drawing);
+    cli.option("--render-scale",
+               settings.drawing.renderScale,
+               "a fixed render scale, 0.25 to 1, upscaled to the size");
     cli.flag("--reduced",
              settings.reduced,
              "the web's and phones' settings in --still and --bench");
@@ -66,10 +66,11 @@ int main(int argc, char** argv)
         return SunkenTempleDemo::renderStill(settings);
 
     auto options = eacp::Graphics::WindowOptions {.title = "Sunken Temple",
-                                                  .width = 1280,
-                                                  .height = 720,
+                                                  .width = settings.width,
+                                                  .height = settings.height,
                                                   .minWidth = 480,
                                                   .minHeight = 270};
 
-    return eacp::Graphics::runWindowedApp<SunkenTempleDemo::TempleView>(options);
+    return eacp::Graphics::runWindowedApp<SunkenTempleDemo::TempleView>(
+        options, EACPModels::Render::qualityForThisDevice(), settings.drawing);
 }

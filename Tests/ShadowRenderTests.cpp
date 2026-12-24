@@ -386,16 +386,32 @@ struct ShadowStage
     // kept, by a renderer that never drew before.
     Image renderAfresh()
     {
-        auto renderer = std::move(view.renderer);
         auto shadows = view.options.shadows;
-        view.renderer = Renderer {};
-        view.renderer.setEnvironment(EnvironmentLighting::neutral());
         view.options.shadows.cullCasters = false;
         view.options.shadows.reuseMaps = false;
-        auto image = render();
-        view.renderer = std::move(renderer);
+        auto image = renderByAnother();
         view.options.shadows = shadows;
         return image;
+    }
+
+    // The same frame by a renderer that never drew before.
+    Image renderByAnother()
+    {
+        auto renderer = std::move(view.renderer);
+        view.renderer = Renderer {};
+        view.renderer.setEnvironment(EnvironmentLighting::neutral());
+        auto image = render();
+        view.renderer = std::move(renderer);
+        return image;
+    }
+
+    int drawAfterStep(const Vec3& by)
+    {
+        auto& camera = view.camera;
+        camera.eye = camera.eye + by;
+        camera.view = camera.view * Mat4::translation(by * -1.f);
+        render();
+        return counts().mapsDrawn;
     }
 
     ModelImageView view;
@@ -583,23 +599,113 @@ auto tFarCascades = test("ShadowReuse/farCascadesTakeTurnsWhereAsked") = []
     replaceLights(stage.view.gpuModel, {makeSunLight({1.f, -1.2f, 0.3f})});
     stage.view.options.shadows.farCascadeInterval = 2;
 
-    auto step = [&](const Vec3& by)
-    {
-        auto& camera = stage.view.camera;
-        camera.eye = camera.eye + by;
-        camera.view = camera.view * Mat4::translation(by * -1.f);
-        stage.render();
-        return stage.counts().mapsDrawn;
-    };
-
-    step({});
+    stage.render();
 
     for (int frame = 0; frame < 4; ++frame)
-        check(step({0.01f, 0.f, 0.f}) == 3, "two near cascades and one far one");
+        check(stage.drawAfterStep({0.01f, 0.f, 0.f}) == 3,
+              "two near cascades and one far one");
 
-    check(step({6.f, 0.f, 0.f}) == maxShadowCascades, "too far to keep any");
+    check(stage.drawAfterStep({6.f, 0.f, 0.f}) == maxShadowCascades,
+          "too far to keep any");
 
     auto lights = Vector<PunctualLight> {makeSunLight({1.f, -1.4f, 0.3f})};
     replaceLights(stage.view.gpuModel, lights);
-    check(step({}) == maxShadowCascades, "the sun moved");
+    check(stage.drawAfterStep({}) == maxShadowCascades, "the sun moved");
+};
+
+auto tStillCascades = test("ShadowReuse/onlyWhatChangesACascadeDrawsIt") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    auto model = makeGroundAndCube();
+    auto mover = addCube(model, {0.f, 0.f, -1.1f});
+    auto outsider = addCube(model, {20.f, 0.f, 20.f});
+    auto stage = ShadowStage {model};
+    replaceLights(stage.view.gpuModel, {makeSunLight({1.f, -1.2f, 0.3f})});
+
+    auto first = stage.render();
+    check(stage.counts().mapsDrawn == maxShadowCascades);
+    checkSameImage(stage.render(), first, "a still scene");
+    check(stage.counts().mapsDrawn == 0
+          && stage.counts().mapsReused == maxShadowCascades);
+
+    stage.place(outsider, {20.f, 0.5f, 20.f});
+    stage.render();
+    check(stage.counts().mapsDrawn == 0, "moved outside every cascade");
+
+    stage.place(mover, {-0.3f, 0.3f, -0.9f});
+    auto moved = stage.render();
+    check(stage.counts().mapsDrawn > 0 && stage.counts().mapsReused > 0,
+          "only the cascades that reach the caster");
+    checkSameImage(moved, stage.renderAfresh(), "the caster moved");
+
+    replaceLights(stage.view.gpuModel, {makeSunLight({1.f, -1.21f, 0.3f})});
+    auto turned = stage.render();
+    check(stage.counts().mapsDrawn == maxShadowCascades, "the sun moved");
+    checkSameImage(turned, stage.renderAfresh(), "the sun moved");
+
+    check(stage.drawAfterStep({0.01f, 0.f, 0.f}) == maxShadowCascades,
+          "with no margin every step fits them again");
+};
+
+auto tCascadeMargin = test("ShadowReuse/aMarginKeepsCascadesAsTheCameraMoves") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    auto model = makeGroundAndCube();
+    auto mover = addCube(model, {0.f, 0.f, -1.1f});
+    addCube(model, {20.f, 0.f, 20.f});
+    auto stage = ShadowStage {model};
+    auto& shadows = stage.view.options.shadows;
+    replaceLights(stage.view.gpuModel, {makeSunLight({1.f, -1.2f, 0.3f})});
+
+    stage.render();
+    auto texel = stage.view.renderer.shadowFrame().cascades[1].texelWorldSize;
+    shadows.cascadeMargin = 0.2f;
+    stage.render();
+    check(stage.counts().mapsDrawn == maxShadowCascades, "a new margin");
+    auto widened = stage.view.renderer.shadowFrame().cascades[1].texelWorldSize;
+    check(std::abs(widened - texel * 1.2f) < texel * 1e-3f);
+
+    for (int frame = 0; frame < 3; ++frame)
+        check(stage.drawAfterStep({0.002f, 0.f, 0.f}) == 0, "a small step");
+
+    auto change = brightnessChange(stage.renderByAnother(), stage.render(), 0.05f);
+    check(change.darkened < 0.001f,
+          eacp::Strings::format("{:.3f}% darker than fitted anew",
+                                change.darkened * 100.f));
+
+    auto drawn = stage.drawAfterStep({0.4f, 0.f, 0.f});
+    check(drawn > 0 && drawn < maxShadowCascades,
+          "past the near cascades' margin, not the far ones'");
+
+    check(stage.drawAfterStep({12.f, 0.f, 0.f}) == maxShadowCascades);
+    checkSameImage(stage.render(), stage.renderByAnother(), "fitted anew");
+
+    check(stage.drawAfterStep({-12.4f, 0.f, 0.f}) == maxShadowCascades, "and back");
+    stage.place(mover, {-0.3f, 0.3f, -0.9f});
+    auto moved = stage.render();
+    check(stage.counts().mapsDrawn > 0, "a caster moved");
+    checkSameImage(moved, stage.renderByAnother(), "a caster moved");
+
+    replaceLights(stage.view.gpuModel, {makeSunLight({1.f, -1.201f, 0.3f})});
+    auto turned = stage.render();
+    check(stage.counts().mapsDrawn == maxShadowCascades, "the sun moved");
+    checkSameImage(turned, stage.renderByAnother(), "the sun moved");
+
+    shadows.directionalMapSize = 512;
+    auto resized = stage.render();
+    check(stage.counts().mapsDrawn == maxShadowCascades, "a new size");
+    checkSameImage(resized, stage.renderByAnother(), "resized");
+
+    stage.view.gpuModel = GpuModel::upload(model);
+    replaceLights(stage.view.gpuModel, {makeSunLight({1.f, -1.201f, 0.3f})});
+    stage.render();
+    check(stage.counts().mapsDrawn == maxShadowCascades, "loaded again");
+
+    stage.view.renderer.resetTemporalHistory();
+    stage.render();
+    check(stage.counts().mapsDrawn == maxShadowCascades, "after a cut");
 };

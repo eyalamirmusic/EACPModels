@@ -6,8 +6,10 @@
 
 namespace ConservatoryDemo
 {
-// The palm house the app carries inside itself: Assets/Conservatory.glb, which
-// blender_export_assets generates from Assets/src/Conservatory.py and embeds.
+// The palm house the app carries inside itself, which blender_export_assets
+// generates from Assets/src and embeds: Assets/Conservatory.glb, or
+// ConservatoryLight.glb for the web and phones (CONSERVATORY_LIGHT_ASSET).
+std::string conservatoryAsset();
 ImportResult importConservatory();
 
 // Where a free camera may go: the nave between its columns, up into the

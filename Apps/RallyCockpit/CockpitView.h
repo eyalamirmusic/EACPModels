@@ -28,11 +28,14 @@ ImportResult importCockpit();
 // switches to orbiting), R reframes the orbit camera, S turns shadows on
 // and off, M the mist, B motion blur, W the rain, A temporal antialiasing,
 // T ray-traced reflections, shadows and occlusion, = and - change exposure,
-// U cycles the render resolution.
+// U cycles the render resolution, Y shows the frame times. Ray tracing starts
+// off at Reduced quality.
 struct CockpitView final : TouchNavigable<GPU::GPUView>
 {
-    // Opens file, or the cockpit the app carries when none is given.
-    explicit CockpitView(const std::optional<FilePath>& file = {});
+    // Opens file, or the cockpit the app carries when none is given. Of the
+    // bench settings it takes the ray tracing, render scale and frame times.
+    explicit CockpitView(const std::optional<FilePath>& file = {},
+                         const BenchSettings& benchSettings = {});
 
     // False, with the reason printed, when the import failed.
     bool loadScene(ImportResult result, const std::string& name);
@@ -64,8 +67,10 @@ struct CockpitView final : TouchNavigable<GPU::GPUView>
     Renderer renderer;
     RenderResolution resolution {quality};
     Controls::SettingsOverlay settings {*this, resolution};
+    Controls::FrameReadout readout {*this, resolution, settings};
 
 private:
+    void chooseRayTracing(bool on);
     void cut();
     void useOvercastSky();
     void reframe();

@@ -55,6 +55,10 @@ struct PbrFeatures
     // turns any of them on: one flag, so they double the variants once.
     bool weather = false;
 
+    // Light captured in the room (PbrEnvironment::local) in place of the
+    // environment's.
+    bool localLighting = false;
+
     bool operator==(const PbrFeatures&) const = default;
 
     GPU::OverrideValues overrides() const
@@ -86,6 +90,7 @@ struct PbrFeatures
         values.set("multiscatterSpecular", multiscatter);
         values.set("hasTracedLighting", tracedLighting);
         values.set("hasWeather", weather);
+        values.set("hasLocalLighting", localLighting);
         return values;
     }
 };

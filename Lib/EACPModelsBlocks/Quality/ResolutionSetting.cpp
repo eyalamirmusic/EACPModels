@@ -2,6 +2,7 @@
 
 #include <eacp/Core/Utils/Format.h>
 
+#include <algorithm>
 #include <cmath>
 
 namespace EACPModels::Blocks
@@ -116,10 +117,27 @@ void ResolutionSetting::cycle()
     setAuto();
 }
 
+void ResolutionSetting::setAutoShare(float share)
+{
+    autoShare = std::clamp(share, 0.f, 1.f);
+}
+
+float ResolutionSetting::getAutoShare() const
+{
+    return autoShare;
+}
+
+float ResolutionSetting::autoScaleFor(const UpscaleSize& outputSize,
+                                      float share) const
+{
+    auto whole = getRenderScaleForPixelBudget(
+        outputSize.width, outputSize.height, pixelBudget);
+    return std::max(whole * share, std::min(whole, lowestSharedScale));
+}
+
 float ResolutionSetting::scaleFor(const UpscaleSize& outputSize) const
 {
-    return fixedScale.value_or(getRenderScaleForPixelBudget(
-        outputSize.width, outputSize.height, pixelBudget));
+    return fixedScale.value_or(autoScaleFor(outputSize, autoShare));
 }
 
 bool ResolutionSetting::upscales() const

@@ -52,6 +52,10 @@ bool rayTracingIsAffordable(DeviceQuality quality, bool softwareRasteriser);
 // it first traces (Blocks::TracedLighting::render).
 bool rayTracingIsAffordable(DeviceQuality quality = qualityForThisDevice());
 
+// Whether a scene that ray tracing makes about twice as slow starts with it:
+// at Full only, where a Reduced frame is better spent on its frame rate.
+bool heavySceneStartsRayTraced(DeviceQuality quality);
+
 // The pixels a frame draws at this quality before upscaling: about
 // Blocks::defaultRenderPixelBudget at Full, reducedRenderPixelBudget at
 // Reduced.

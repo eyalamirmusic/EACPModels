@@ -5,6 +5,7 @@
 #include "Environment/AtmosphereBackground.h"
 #include "Environment/AtmosphereLighting.h"
 #include "Environment/EnvironmentLighting.h"
+#include "Environment/ReflectionProbe.h"
 #include "Environment/SkyRenderer.h"
 #include "GpuModel.h"
 #include "OrbitCamera.h"
@@ -13,6 +14,7 @@
 #include "Shadows/ShadowRenderer.h"
 #include "Shadows/ShadowSettings.h"
 #include "Tonemap.h"
+#include "Tracing/TracingSwitch.h"
 #include "Transmission/SceneColour.h"
 #include "Water/WaterRenderer.h"
 #include "Water/WaterSurface.h"
@@ -41,6 +43,7 @@
 #include <EACPModelsBlocks/Volumetrics/LightShafts.h>
 #include <EACPModelsBlocks/Water/Water.h>
 #include <EACPModelsBlocks/Water/WaterCaustics.h>
+#include <eacp/Core/Utils/Time.h>
 #include <eacp/GPU/GPU.h>
 #include <eacp/Graphics/Graphics.h>
 
@@ -128,6 +131,10 @@ struct RenderOptions
     // Scales the environment's diffuse, specular and sky light; 0 turns the
     // image-based lighting off and leaves the punctual lights alone.
     float environmentIntensity = 1.f;
+
+    // Reflects the probe Renderer::setReflectionProbe asked for. Off, surfaces
+    // reflect the environment, and the probe is kept but not captured.
+    bool reflectionProbe = true;
 
     // 0 shows the sky sharp; up to 1 blurs it through the prefiltered levels.
     float skyBlur = 0.f;
@@ -391,7 +398,9 @@ Graphics::Color displayedBackground(const RenderOptions& options);
 // blocks' overlapLayers over their screen rectangles): one behind a nearer
 // one it overlaps draws a layer earlier, and each layer after the first sees
 // a fresh copy holding the layers before it, up to maxTransmissionLayers
-// copies. Without overlapping transmissive draws there is one copy.
+// copies. Without overlapping transmissive draws there is one copy. A layer
+// with nothing in view makes no copy and no pass, and with no transmissive
+// draw in view the scene is one pass again.
 //
 // With options.waterSurface on, it is drawn over a copy of its own after the
 // opaque draws and the sky, and before the transmissive and blended ones.
@@ -426,6 +435,34 @@ struct Renderer
 
     // Null without an atmosphere.
     const AtmosphereLighting* atmosphereLighting() const;
+
+    // Captures the scene around a point into a ReflectionProbe, in the next
+    // render(): once, then again only after other settings, another upload of
+    // the model, a rebuilt GPU device or recaptureReflectionProbe(), which is
+    // for lights, an environment or a scene that changed. The capture is the
+    // ordinary scene pass, shadows included, without the jitter, ray tracing,
+    // water surface, particles and post effects. One first needed after a wait
+    // for ray tracing to go off (setWaitsForRayTracing) is made during it
+    // instead, a face or a prefiltered level a frame.
+    void setReflectionProbe(const ReflectionProbeSettings& settings);
+    void clearReflectionProbe();
+    void recaptureReflectionProbe();
+
+    // Null without a probe, before its first capture and during one. Until
+    // then, and in the capture itself, surfaces reflect the environment; after
+    // it, the probe, its lookups projected onto roomBounds (LocalLighting).
+    const ReflectionProbe* reflectionProbe() const;
+
+    // Whether options that turn ray tracing on or off show from the render()
+    // they are first given to, or, after a wait of frames drawn as before,
+    // once the pipelines they need are built in the background. The reflection
+    // probe, sampleCount, sampleShading and temporal antialiasing wait too, as
+    // a game may change them with it. By default it waits only where pipelines
+    // can be built that way (the web).
+    void setWaitsForRayTracing(bool waits);
+
+    // Whether the next render() with these options draws ray tracing.
+    bool drawsRayTracing(const RenderOptions& options) const;
 
     // deformation is this frame's skin palettes, morph weights and node
     // matrices (see ModelDeformation); empty renders the rest pose.
@@ -528,6 +565,13 @@ private:
         afterCopy
     };
 
+    // inSteps, one a frame, for a probe that no frame reflects yet.
+    enum class ProbeCapture
+    {
+        atOnce,
+        inSteps
+    };
+
     struct PipelineKey
     {
         GPU::PixelFormat colorFormat = GPU::PixelFormat::RGBA16Float;
@@ -603,6 +647,36 @@ private:
     Blocks::WindValues windFor(const GpuMaterial& material,
                                const RenderOptions& options) const;
 
+    // Draws options, on the way to the ones asked for where they differ.
+    void renderShown(GPU::Frame& frame,
+                     const GpuModel& model,
+                     const SceneCamera& camera,
+                     const RenderOptions& options,
+                     const RenderOptions& asked,
+                     const ModelDeformation& deformation);
+
+    // Traces as asked, for no draw to read, until a frame does so with every
+    // pipeline ready: what turning ray tracing on waits for.
+    void prepareTracing(GPU::Frame& frame,
+                        const GpuModel& model,
+                        const SceneCamera& camera,
+                        const RenderOptions& asked,
+                        const ModelDeformation& deformation,
+                        int width,
+                        int height,
+                        bool hasGBuffer);
+
+    // Makes the asked-for counterparts of the scene's pipelines, a few
+    // milliseconds' worth a call. True once each has one.
+    bool preparePipelinesFor(const GpuModel& model, const RenderOptions& asked);
+
+    // Whether a draw needs a pipeline that pipelineTime has no more room for.
+    bool leavesForLater(const PipelineKey& key);
+
+    // Whether the probe asked for is still to be captured, or being captured.
+    bool awaitsProbe(const GpuModel& model, const RenderOptions& asked) const;
+
+    bool hasPipeline(const PipelineKey& key) const;
     PbrShader& shaderFor(const PipelineKey& key);
     GBufferShader& gBufferShaderFor(const GBufferKey& key);
     TonemapShader& tonemapShaderFor(const TonemapKey& key);
@@ -707,6 +781,16 @@ private:
     Blocks::ParticleLighting particleLighting(const GpuModel& model,
                                               const RenderOptions& options);
 
+    // Once this frame's shadow maps are drawn, which it leaves as they were.
+    void captureReflectionProbe(GPU::Frame& frame,
+                                const GpuModel& model,
+                                const SceneCamera& camera,
+                                float aspect,
+                                Span<const ShadowCaster> casters,
+                                const RenderOptions& options,
+                                const ModelDeformation& deformation,
+                                ProbeCapture how);
+
     // Returns how many transmission layers the transmissive draws make.
     int drawScenePart(GPU::RenderPass& pass,
                       const GpuModel& model,
@@ -741,7 +825,14 @@ private:
     AtmosphereLightingSettings atmosphereSettings;
     std::optional<AtmosphereLighting> atmosphereLight;
     AtmosphereBackground atmosphereBackground;
+    std::optional<ReflectionProbe> probe;
+
+    // Runs while a capture in steps draws, and whether it left draws out.
+    std::optional<eacp::Time::Stopwatch> pipelineTime;
+    bool leftDrawsForLater = false;
     OwningPointer<GPU::StreamingBuffers> jointPalettes;
+    // The palettes this frame's shadow casters point at.
+    Vector<OwningPointer<Vector<Mat4>>> casterPalettes;
     // What the camera sees, for the G-buffer's draws and the scene's.
     InstanceCuller culler;
     ShadowRenderer shadowMaps;
@@ -773,6 +864,10 @@ private:
     Vec4 tracedFrameView;
     Vec4 tracedFrameLights;
     std::optional<GPU::Buffer> neutralTraced;
+    TracingSwitch tracingSwitch {GPU::AsyncPipelines::isSupported()};
+    // Whether prepareTracing left the scene's structures to a build that some
+    // pipeline was not ready for.
+    bool tracedSceneIncomplete = false;
     // Whether this frame's G-buffer kept a snapshot from before its glass,
     // which the opaque lighting is traced from, and whether the glass then
     // traced reflections of its own (TracedLighting::renderOverlay).

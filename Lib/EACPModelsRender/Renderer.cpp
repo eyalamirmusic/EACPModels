@@ -10,6 +10,9 @@
 #include <EACPModels/Lighting/LumaWeightedResolve.h>
 #include <EACPModelsBlocks/Culling/ScreenFootprint.h>
 #include <EACPModels/Maths/NormalMatrix.h>
+#include <EACPModels/Scene/CameraPath.h>
+#include <eacp/Core/Maths/Constants.h>
+#include <eacp/Core/Utils/Time.h>
 
 #include <algorithm>
 #include <cmath>
@@ -333,12 +336,20 @@ bool hasTransmissiveDraws(const GpuModel& model, bool forceUnlit)
     return found;
 }
 
+enum class WantedDraws
+{
+    // With the transmissive draws among the opaque ones.
+    together,
+    transmissiveApart,
+    transmissiveAndBlended
+};
+
 template <typename WindOf>
 DrawLists collectDrawLists(const GpuModel& model,
                            const Mat4& viewMatrix,
                            const GpuMaterial& fallbackMaterial,
                            const ModelDeformation& deformation,
-                           bool separateTransmissive,
+                           WantedDraws wanted,
                            bool forceUnlit,
                            InstanceCuller& culler,
                            WindOf&& windOf)
@@ -362,15 +373,20 @@ DrawLists collectDrawLists(const GpuModel& model,
                 continue;
 
             const auto& material = materialFor(model, primitive, fallbackMaterial);
+            auto blended = material.alphaMode == AlphaMode::Blend;
+            auto transmissive = wanted != WantedDraws::together
+                                && drawsBehindTransmission(material, forceUnlit);
+
+            if (wanted == WantedDraws::transmissiveAndBlended && !blended
+                && !transmissive)
+                continue;
+
             auto skinned = isSkinnedDraw(instance, primitive);
             auto palette = skinned ? deformation.skinPalette(instance.nodeIndex)
                                    : Span<const Mat4> {};
-            auto blended = material.alphaMode == AlphaMode::Blend;
-            auto& list = blended ? lists.blended
-                         : separateTransmissive
-                                 && drawsBehindTransmission(material, forceUnlit)
-                             ? lists.transmissive
-                             : lists.opaque;
+            auto& list = blended        ? lists.blended
+                         : transmissive ? lists.transmissive
+                                        : lists.opaque;
             auto wind = windOf(material);
 
             auto add = [&](const InstancePose& pose, const InstanceBatch* batch)
@@ -460,6 +476,78 @@ Vector<DrawItem> drawsInLayer(const Vector<DrawItem>& items, int layer)
             inLayer.add(item);
 
     return inLayer;
+}
+
+struct GlassLayer
+{
+    bool drawsGlass = false;
+    int culledDraws = 0;
+    int culledInstances = 0;
+};
+
+// What is in view to draw once the solid scene is: the transmissive draws a
+// layer at a time, then the blended ones in the last layer's pass.
+struct DrawsAfterCopy
+{
+    bool readsCopy() const
+    {
+        return blendedReadsCopy
+               || std::any_of(layers.begin(),
+                              layers.end(),
+                              [](const GlassLayer& layer)
+                              { return layer.drawsGlass; });
+    }
+
+    Vector<GlassLayer> layers;
+    bool drawsBlended = false;
+    bool blendedReadsCopy = false;
+};
+
+DrawsAfterCopy findDrawsAfterCopy(DrawLists& lists,
+                                  const GpuModel& model,
+                                  const Mat4& viewProjection,
+                                  bool forceUnlit,
+                                  InstanceCuller& culler)
+{
+    auto found = DrawsAfterCopy {};
+    found.layers.resize(
+        assignTransmissionLayers(lists.transmissive, viewProjection));
+
+    for (const auto& item: lists.transmissive)
+    {
+        auto& layer = found.layers[item.transmissionLayer];
+        auto visible = visibleInstances(item, model, culler);
+
+        if (visible.any())
+            layer.drawsGlass = true;
+        else
+            ++layer.culledDraws;
+
+        layer.culledInstances += visible.culled;
+    }
+
+    found.drawsBlended = !lists.blended.empty();
+    found.blendedReadsCopy =
+        std::any_of(lists.blended.begin(),
+                    lists.blended.end(),
+                    [&](const DrawItem& item)
+                    { return isTransmissive(*item.material, forceUnlit); });
+    return found;
+}
+
+// A camera that sees all of the scene in the first of evenSlices slices of its
+// depth.
+SceneCamera cameraOutside(const Bounds& bounds, int evenSlices)
+{
+    constexpr auto fieldOfView = eacp::Maths::pi / 3.f;
+    auto radius = std::max(length(bounds.size()) * 0.5f, 1e-3f);
+    auto centre = bounds.centre();
+    auto sceneDepth = radius * 2.f;
+    return cameraLookingAt(centre + Vec3 {0.f, 0.f, radius * 2.f},
+                           centre,
+                           fieldOfView,
+                           radius,
+                           radius + sceneDepth * static_cast<float>(evenSlices));
 }
 
 int pixelExtent(float size)
@@ -600,6 +688,14 @@ Graphics::Color storedClearColour(const Graphics::Color& clear, float weight)
     auto stored = compressForResolve({clear.r, clear.g, clear.b}, weight);
     return {stored.x, stored.y, stored.z, clear.a};
 }
+
+// What a frame that draws meanwhile spends on making pipelines for later ones.
+constexpr auto pipelineMillisecondsPerFrame = 6.0;
+
+bool awaitsPipelines()
+{
+    return GPU::AsyncPipelines::stats(GPU::Device::shared()).pending() > 0;
+}
 } // namespace
 
 Graphics::Color displayedBackground(const RenderOptions& options)
@@ -661,6 +757,39 @@ const AtmosphereLighting* Renderer::atmosphereLighting() const
     return atmosphereLight.has_value() ? &*atmosphereLight : nullptr;
 }
 
+void Renderer::setReflectionProbe(const ReflectionProbeSettings& settings)
+{
+    if (!probe.has_value() || probe->getSettings() != settings)
+        probe.emplace(settings);
+}
+
+void Renderer::clearReflectionProbe()
+{
+    probe.reset();
+}
+
+void Renderer::recaptureReflectionProbe()
+{
+    if (probe.has_value())
+        probe->requestCapture();
+}
+
+const ReflectionProbe* Renderer::reflectionProbe() const
+{
+    return probe.has_value() && probe->isReady() ? &*probe : nullptr;
+}
+
+void Renderer::setWaitsForRayTracing(bool waits)
+{
+    tracingSwitch.setWaits(waits);
+}
+
+bool Renderer::drawsRayTracing(const RenderOptions& options) const
+{
+    return tracingSwitch.isWaiting(options) ? tracingSwitch.getShown().isOn()
+                                            : options.anyRayTracing();
+}
+
 const GPU::Texture* Renderer::hdrTarget() const
 {
     return hdrTexture.has_value() ? &*hdrTexture : nullptr;
@@ -679,6 +808,108 @@ const ShadowFrame& Renderer::shadowFrame() const
 const SceneDraws& Renderer::lastSceneDraws() const
 {
     return sceneDraws;
+}
+
+void Renderer::prepareTracing(GPU::Frame& frame,
+                              const GpuModel& model,
+                              const SceneCamera& camera,
+                              const RenderOptions& asked,
+                              const ModelDeformation& deformation,
+                              int width,
+                              int height,
+                              bool hasGBuffer)
+{
+    if (tracingSwitch.isTracingReady() || awaitsPipelines())
+        return;
+
+    auto scope = GPU::AsyncPipelines::Scope {GPU::Device::shared()};
+
+    if (!hasGBuffer)
+    {
+        drawGBuffer(frame,
+                    model,
+                    camera,
+                    asked,
+                    deformation,
+                    width,
+                    height,
+                    asked.upscales());
+        solidMotion = nullptr;
+        focusSeesPastGlass = false;
+        particlesSeePastGlass = false;
+    }
+
+    if (tracedSceneIncomplete)
+        tracedModel = nullptr;
+
+    traceLighting(frame,
+                  model,
+                  camera,
+                  asked,
+                  deformation,
+                  static_cast<float>(width) / static_cast<float>(height));
+    tracedThisFrame = false;
+    overlayTracedThisFrame = false;
+    tracedSceneIncomplete = awaitsPipelines();
+
+    if (!tracedSceneIncomplete)
+        tracingSwitch.setTracingReady();
+}
+
+bool Renderer::awaitsProbe(const GpuModel& model, const RenderOptions& asked) const
+{
+    return asked.reflectionProbe && probe.has_value() && !probe->isReady()
+           && probe->needsCapture(model.uploadId);
+}
+
+bool Renderer::preparePipelinesFor(const GpuModel& model, const RenderOptions& asked)
+{
+    auto scope = GPU::AsyncPipelines::Scope {GPU::Device::shared()};
+    auto spent = eacp::Time::Stopwatch {};
+    auto traces = asked.anyRayTracing();
+    auto localLighting =
+        awaitsProbe(model, asked) || pbrEnvironment(asked).local.hasSpecular();
+    auto sampleCount = sceneSampleCountFor(asked);
+    auto shadingRate = shadingRateFor(asked, sampleCount);
+
+    for (int i = 0; i < pipelines.size(); ++i)
+    {
+        auto key = pipelines[i].key;
+
+        if (key.features.unlit)
+            continue;
+
+        key.features.tracedLighting = traces;
+        key.features.localLighting = localLighting;
+        key.sampleCount = sampleCount;
+        key.shadingRate = shadingRate;
+
+        if (hasPipeline(key))
+            continue;
+
+        if (spent.elapsedMilliseconds() > pipelineMillisecondsPerFrame)
+            return false;
+
+        shaderFor(key);
+    }
+
+    return true;
+}
+
+bool Renderer::leavesForLater(const PipelineKey& key)
+{
+    if (!pipelineTime.has_value() || hasPipeline(key)
+        || pipelineTime->elapsedMilliseconds() <= pipelineMillisecondsPerFrame)
+        return false;
+
+    leftDrawsForLater = true;
+    return true;
+}
+
+bool Renderer::hasPipeline(const PipelineKey& key) const
+{
+    return std::ranges::any_of(
+        pipelines, [&](const PipelineEntry& entry) { return entry.key == key; });
 }
 
 PbrShader& Renderer::shaderFor(const PipelineKey& key)
@@ -906,6 +1137,10 @@ PbrEnvironment Renderer::pbrEnvironment(const RenderOptions& options) const
                       ? PbrEnvironment::from(*environmentLighting)
                       : PbrEnvironment::neutral();
     result.intensity = options.environmentIntensity;
+
+    if (options.reflectionProbe)
+        result.local = LocalLighting::from(reflectionProbe());
+
     return result;
 }
 
@@ -923,6 +1158,7 @@ Vector<ShadowCaster> Renderer::shadowCasters(const GpuModel& model,
 {
     static const auto fallbackMaterial = GpuMaterial {};
     auto casters = Vector<ShadowCaster> {};
+    casterPalettes.clear();
 
     if (!model.isValid())
         return casters;
@@ -935,6 +1171,7 @@ Vector<ShadowCaster> Renderer::shadowCasters(const GpuModel& model,
         const auto& mesh = model.meshes[instance.meshIndex];
         auto pose = poseOf(instance, deformation);
         auto palette = std::optional<GPU::BufferRange> {};
+        auto joints = Span<const Mat4> {};
 
         for (const auto& primitive: mesh.primitives)
         {
@@ -943,9 +1180,10 @@ Vector<ShadowCaster> Renderer::shadowCasters(const GpuModel& model,
 
             if (isSkinnedDraw(instance, primitive) && !palette.has_value())
             {
-                auto joints =
+                casterPalettes.add(makeOwned<Vector<Mat4>>(
                     mergedPalette(instance.restPalette,
-                                  deformation.skinPalette(instance.nodeIndex));
+                                  deformation.skinPalette(instance.nodeIndex))));
+                joints = Span<const Mat4> {*casterPalettes.back()};
                 palette = streamPalette(joints);
             }
 
@@ -953,9 +1191,13 @@ Vector<ShadowCaster> Renderer::shadowCasters(const GpuModel& model,
             caster.primitive = &primitive;
             caster.material = &materialFor(model, primitive, fallbackMaterial);
             caster.worldMatrix = pose.worldMatrix;
-            caster.jointPalette =
-                isSkinnedDraw(instance, primitive) ? palette : std::nullopt;
             caster.morphWeights = morphWeightsFor(instance, deformation);
+
+            if (isSkinnedDraw(instance, primitive))
+            {
+                caster.jointPalette = palette;
+                caster.joints = joints;
+            }
 
             if (!instance.isInstanced())
                 casters.add(caster);
@@ -1002,6 +1244,32 @@ void Renderer::render(GPU::Frame& frame,
                       const SceneCamera& camera,
                       const RenderOptions& options,
                       const ModelDeformation& deformation)
+{
+    if (!tracingSwitch.isWaiting(options))
+    {
+        if (tracingSwitch.show(options))
+            traced.resetHistory();
+
+        renderShown(frame, model, camera, options, options, deformation);
+        return;
+    }
+
+    auto shown = options;
+    tracingSwitch.getShown().applyTo(shown);
+    renderShown(frame, model, camera, shown, options, deformation);
+
+    auto prepared = preparePipelinesFor(model, options);
+    auto tracingReady = !options.anyRayTracing() || tracingSwitch.isTracingReady();
+    tracingSwitch.setReady(prepared && tracingReady && !awaitsProbe(model, options)
+                           && !awaitsPipelines());
+}
+
+void Renderer::renderShown(GPU::Frame& frame,
+                           const GpuModel& model,
+                           const SceneCamera& camera,
+                           const RenderOptions& options,
+                           const RenderOptions& asked,
+                           const ModelDeformation& deformation)
 {
     auto size = frame.pixelSize();
     auto output = Blocks::UpscaleSize {pixelExtent(size.x), pixelExtent(size.y)};
@@ -1069,6 +1337,28 @@ void Renderer::render(GPU::Frame& frame,
     renderCaustics(frame, model, options);
 
     auto aspect = static_cast<float>(width) / static_cast<float>(height);
+
+    if (probe.has_value())
+    {
+        auto needsCapture = probe->needsCapture(model.uploadId);
+        auto capturesAhead =
+            needsCapture && asked.reflectionProbe && !options.reflectionProbe;
+
+        if (!capturesAhead)
+            probe->releaseCaptureTargets();
+
+        if (capturesAhead || (needsCapture && options.reflectionProbe))
+            captureReflectionProbe(
+                frame,
+                model,
+                camera,
+                aspect,
+                Span<const ShadowCaster>(casters.data(), casters.size()),
+                capturesAhead ? asked : options,
+                deformation,
+                capturesAhead ? ProbeCapture::inSteps : ProbeCapture::atOnce);
+    }
+
     auto drawsGBuffer = drawsGBufferFor(options);
     auto particlesInScenePass = drawsParticlesInScenePass(options);
     auto particleView = Blocks::ParticleView::from(
@@ -1081,10 +1371,18 @@ void Renderer::render(GPU::Frame& frame,
     overlayTracedThisFrame = false;
     solidMotion = nullptr;
 
+    auto startsTracing = asked.anyRayTracing() && !options.anyRayTracing();
+
     if (drawsGBuffer)
     {
-        drawGBuffer(
-            frame, model, camera, options, deformation, width, height, upscales);
+        drawGBuffer(frame,
+                    model,
+                    camera,
+                    startsTracing ? asked : options,
+                    deformation,
+                    width,
+                    height,
+                    upscales);
     }
     else
     {
@@ -1097,6 +1395,13 @@ void Renderer::render(GPU::Frame& frame,
     if (drawsGBuffer && options.anyRayTracing())
         traceLighting(frame, model, camera, options, deformation, aspect);
 
+    if (startsTracing)
+    {
+        prepareTracing(
+            frame, model, camera, asked, deformation, width, height, drawsGBuffer);
+        tracesBehindGlass = false;
+    }
+
     auto drawPart = [&](const GPU::RenderPassDescriptor& descriptor,
                         ScenePart part,
                         const SceneColourPyramid* scene,
@@ -1104,7 +1409,8 @@ void Renderer::render(GPU::Frame& frame,
     {
         auto pass = frame.beginPass(target, descriptor);
 
-        if (part != ScenePart::afterCopy && solidMotion != nullptr)
+        if (part != ScenePart::afterCopy && solidMotion != nullptr
+            && target.sampleCount() == 1)
             depthPriming.draw(pass,
                               *solidMotion,
                               jitteredProjection(camera, aspect),
@@ -1132,17 +1438,39 @@ void Renderer::render(GPU::Frame& frame,
                            particleFieldsOf(options),
                            particleView,
                            particleLighting(model, options));
-
-        return layers;
     };
 
     auto scenePass = GPU::RenderPassDescriptor {};
     scenePass.clearColor = clear;
     scenePass.label = "Scene";
 
-    auto hasGlass = hasTransmissiveDraws(model, options.unlit);
+    auto drawsAfterCopy = DrawsAfterCopy {};
 
-    if (!hasGlass && !waterDrawnThisFrame)
+    if (waterDrawnThisFrame || hasTransmissiveDraws(model, options.unlit))
+    {
+        const auto fallbackMaterial = GpuMaterial {};
+        cullToCamera(culler,
+                     options,
+                     jitteredProjection(camera, aspect) * camera.view,
+                     camera,
+                     height);
+        auto lists = collectDrawLists(model,
+                                      camera.view,
+                                      fallbackMaterial,
+                                      deformation,
+                                      WantedDraws::transmissiveAndBlended,
+                                      options.unlit,
+                                      culler,
+                                      [&](const GpuMaterial& material)
+                                      { return windFor(material, options); });
+        drawsAfterCopy = findDrawsAfterCopy(lists,
+                                            model,
+                                            camera.projection(aspect) * camera.view,
+                                            options.unlit,
+                                            culler);
+    }
+
+    if (!drawsAfterCopy.readsCopy() && !waterDrawnThisFrame)
     {
         drawPart(scenePass, ScenePart::everything, nullptr, 0);
     }
@@ -1159,15 +1487,27 @@ void Renderer::render(GPU::Frame& frame,
         behindPass.depthAction = GPU::DepthAction::Resume;
         behindPass.label = "Scene behind glass";
 
-        auto layers = 1;
-
-        for (int layer = 0; layer < layers; ++layer)
+        for (int index = 0; index < drawsAfterCopy.layers.size(); ++index)
         {
-            auto copied = hasGlass && sceneColourPyramid.build(frame, target);
-            layers = drawPart(behindPass,
-                              ScenePart::afterCopy,
-                              copied ? &sceneColourPyramid : nullptr,
-                              layer);
+            const auto& layer = drawsAfterCopy.layers[index];
+            auto isLast = index == drawsAfterCopy.layers.size() - 1;
+            auto endsScene =
+                isLast && (drawsAfterCopy.drawsBlended || particlesInScenePass);
+
+            if (!layer.drawsGlass && !endsScene)
+            {
+                sceneDraws.culledDraws += layer.culledDraws;
+                sceneDraws.culledInstances += layer.culledInstances;
+                continue;
+            }
+
+            auto readsCopy =
+                layer.drawsGlass || (isLast && drawsAfterCopy.blendedReadsCopy);
+            auto copied = readsCopy && sceneColourPyramid.build(frame, target);
+            drawPart(behindPass,
+                     ScenePart::afterCopy,
+                     copied ? &sceneColourPyramid : nullptr,
+                     index);
         }
     }
 
@@ -1264,6 +1604,86 @@ void Renderer::render(GPU::Frame& frame,
     projectionJitter = {};
 }
 
+void Renderer::captureReflectionProbe(GPU::Frame& frame,
+                                      const GpuModel& model,
+                                      const SceneCamera& camera,
+                                      float aspect,
+                                      Span<const ShadowCaster> casters,
+                                      const RenderOptions& options,
+                                      const ModelDeformation& deformation,
+                                      ProbeCapture how)
+{
+    auto inSteps = how == ProbeCapture::inSteps;
+
+    if (inSteps && awaitsPipelines())
+        return;
+
+    auto captured = options;
+    captured.unlit = false;
+
+    auto drawsScene = !inSteps || probe->nextStepDrawsScene(model.uploadId);
+    auto cascadesFollowCamera =
+        drawsScene && !shadowMaps.lastFrame().cascades.empty();
+
+    if (cascadesFollowCamera)
+    {
+        // The faces measure view depth from the probe, not from this camera, so
+        // the first cascade has to hold the whole scene. The count stays, as
+        // changing it would make the maps anew.
+        auto wholeScene = options.shadows;
+        auto cascadeCount =
+            std::clamp(wholeScene.cascadeCount, 1, maxShadowCascades);
+        auto outside = cameraOutside(model.bounds, cascadeCount);
+        wholeScene.maxDistance = outside.farPlane;
+        wholeScene.splitBlend = 0.f;
+        shadowMaps.render(frame, model, casters, outside, 1.f, wholeScene);
+    }
+
+    auto jitter = std::exchange(projectionJitter, Vec2 {});
+    auto weight = std::exchange(resolveWeight, 0.f);
+
+    auto sampleCount = sceneSampleCountFor(options);
+    auto drawFace =
+        [&](GPU::RenderPass& pass, const SceneCamera& faceCamera, int faceSamples)
+    {
+        leftDrawsForLater = false;
+        drawScenePart(pass,
+                      model,
+                      faceCamera,
+                      GPU::pixelFormatFor(hdrFormat),
+                      faceSamples,
+                      captured,
+                      deformation,
+                      ScenePart::everything,
+                      nullptr,
+                      0);
+        return !leftDrawsForLater;
+    };
+
+    if (inSteps)
+    {
+        auto scope = GPU::AsyncPipelines::Scope {GPU::Device::shared()};
+        pipelineTime.emplace();
+        probe->captureStep(
+            frame, model.uploadId, sampleCount, options.clearColor, drawFace);
+        pipelineTime.reset();
+    }
+    else
+    {
+        probe->capture(
+            frame, model.uploadId, sampleCount, options.clearColor, drawFace);
+    }
+
+    projectionJitter = jitter;
+    resolveWeight = weight;
+
+    if (cascadesFollowCamera)
+    {
+        shadowMaps.forgetMaps();
+        shadowMaps.render(frame, model, casters, camera, aspect, options.shadows);
+    }
+}
+
 Mat4 Renderer::jitteredProjection(const SceneCamera& camera, float aspect) const
 {
     auto projection = camera.projection(aspect);
@@ -1306,7 +1726,7 @@ void Renderer::drawGBuffer(GPU::Frame& frame,
                                   camera.view,
                                   fallbackMaterial,
                                   deformation,
-                                  false,
+                                  WantedDraws::together,
                                   options.unlit,
                                   culler,
                                   [&](const GpuMaterial& material)
@@ -2074,11 +2494,15 @@ int Renderer::drawScenePart(GPU::RenderPass& pass,
 
     const auto fallbackMaterial = GpuMaterial {};
     cullToCamera(culler, options, viewProjection, camera, pass.targetHeight());
+    auto wanted = part == ScenePart::everything ? WantedDraws::together
+                  : part == ScenePart::beforeCopy
+                      ? WantedDraws::transmissiveApart
+                      : WantedDraws::transmissiveAndBlended;
     auto lists = collectDrawLists(model,
                                   viewMatrix,
                                   fallbackMaterial,
                                   deformation,
-                                  part != ScenePart::everything,
+                                  wanted,
                                   options.unlit,
                                   culler,
                                   [&](const GpuMaterial& material)
@@ -2095,11 +2519,11 @@ int Renderer::drawScenePart(GPU::RenderPass& pass,
     auto transmissionLayers = assignTransmissionLayers(
         lists.transmissive, camera.projection(aspect) * viewMatrix);
 
-    if (part == ScenePart::afterCopy)
+    if (part == ScenePart::afterCopy && scene != nullptr
+        && scene->buffer() != nullptr)
     {
-        sceneDraws.sceneColourCopied =
-            scene != nullptr && scene->buffer() != nullptr;
-        sceneDraws.transmissionLayers = transmissionLayers;
+        sceneDraws.sceneColourCopied = true;
+        ++sceneDraws.transmissionLayers;
     }
 
     auto caustics = options.waterSurface.enabled ? waterCaustics.getField()
@@ -2172,6 +2596,9 @@ int Renderer::drawScenePart(GPU::RenderPass& pass,
             key.features.tracedLighting =
                 readsTracedLighting(overTracedLayer) && !key.features.unlit;
             key.features.weather = hasWeather(options);
+
+            if (leavesForLater(key))
+                continue;
 
             auto& shader = shaderFor(key);
             shader.modelMatrix = item.pose.worldMatrix;

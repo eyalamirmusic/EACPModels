@@ -120,7 +120,8 @@ ImportResult importCockpit()
     return importBundledGltf("RallyCockpit.glb");
 }
 
-CockpitView::CockpitView(const std::optional<FilePath>& file)
+CockpitView::CockpitView(const std::optional<FilePath>& file,
+                         const BenchSettings& benchSettings)
 {
     setSampleCount(1);
     setHandlesMouseEvents(true);
@@ -137,16 +138,24 @@ CockpitView::CockpitView(const std::optional<FilePath>& file)
     options.rainOnGlass = cockpitRain();
     options.colourGrading = cockpitGrade();
     enableRayTracedLighting(options, quality, cockpitAoRadius);
-    setRayTracing(rayTracingIsAffordable(quality));
+    setRayTracing(
+        startsRayTraced(benchSettings, heavySceneStartsRayTraced(quality)));
+    resolution.applyBenchSettings(benchSettings);
+    readout.applyBenchSettings(benchSettings);
     setContinuous(true);
     settings.addToggle(
         "Ray tracing",
         [this] { return options.anyRayTracing(); },
         [this](bool on)
         {
-            setRayTracing(on);
+            chooseRayTracing(on);
             updateTitle();
         });
+    readout.adaptQuality(
+        quality,
+        benchSettings,
+        makeRayTracingSwitch(
+            renderer, options, [this](bool on) { setRayTracing(on); }));
 
     auto loaded = file ? loadScene(importModel(*file), file->fileName())
                        : loadScene(importCockpit(), "RallyCockpit.glb");
@@ -223,6 +232,12 @@ void CockpitView::setRayTracing(bool on)
     options.sampleShading = !on && !drawsOnSoftwareRasteriser();
 }
 
+void CockpitView::chooseRayTracing(bool on)
+{
+    setRayTracing(on);
+    readout.keepChosenRayTracing();
+}
+
 SceneCamera CockpitView::currentCamera() const
 {
     if (camera.isFollowing())
@@ -278,6 +293,7 @@ void CockpitView::useOnboardCamera()
 
 void CockpitView::update(Threads::FrameTime time)
 {
+    auto timing = readout.timeUpdate();
     auto seconds = static_cast<float>(time.delta);
     auto playing = !cockpit.hasAnimations() || cockpit.getPlayer().isPlaying();
 
@@ -295,6 +311,7 @@ void CockpitView::update(Threads::FrameTime time)
 
 void CockpitView::render(GPU::Frame& frame)
 {
+    auto timing = readout.timeRender();
     resolution.apply(options, frame.pixelSize());
     renderer.render(frame,
                     cockpit.getGpuModel(),
@@ -361,7 +378,7 @@ void CockpitView::keyDown(const Graphics::KeyEvent& event)
     else if (event.keyCode == R)
         reframe();
     else if (event.keyCode == T)
-        setRayTracing(!options.anyRayTracing());
+        chooseRayTracing(!options.anyRayTracing());
     else if (event.keyCode == S)
         options.shadows.enabled = !options.shadows.enabled;
     else if (event.keyCode == M)
@@ -378,6 +395,8 @@ void CockpitView::keyDown(const Graphics::KeyEvent& event)
         options.exposure = stepExposure(options.exposure, -0.5f);
     else if (event.keyCode == U)
         resolution.cycle();
+    else if (event.keyCode == Y)
+        readout.toggle();
     else
         return passKeyOn();
 

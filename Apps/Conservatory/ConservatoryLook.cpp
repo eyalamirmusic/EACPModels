@@ -132,6 +132,14 @@ ShadowSettings duskShadows(DeviceQuality quality)
     shadows.directionalMapSize = full ? 2048 : 1024;
     shadows.pointMapSize = full ? 1024 : 256;
     shadows.maxDistance = 45.f;
+
+    // The swaying lanterns and the wildlife touch every map every frame.
+    if (!full)
+    {
+        shadows.farCascadeInterval = 4;
+        shadows.pointFacesPerFrame = 3;
+    }
+
     return shadows;
 }
 } // namespace

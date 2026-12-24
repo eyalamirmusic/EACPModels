@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <span>
 
 using namespace nano;
 using namespace EACPModels;
@@ -159,6 +160,100 @@ bool hasDevice()
 {
     return Device::shared().isValid();
 }
+
+CubePrefilterSettings smallPrefilter(bool useGpuMipGeneration)
+{
+    return {.size = 16,
+            .levels = 5,
+            .sampleCount = 64,
+            .useGpuMipGeneration = useGpuMipGeneration};
+}
+
+// Clears level 0 of a source cube to one colour, then prefilters it.
+struct ConstantCubeView final : GPUView
+{
+    ConstantCubeView(CubePrefilter& prefilterToUse, int size, const Vec3& valueToUse)
+        : prefilter(prefilterToUse)
+        , source(Device::shared().makeTexture(CubePrefilter::sourceDescriptor(size),
+                                              nullptr))
+        , value(valueToUse)
+    {
+        setSampleCount(1);
+        setBounds({0.f, 0.f, 8.f, 8.f});
+    }
+
+    void render(Frame& frame) override
+    {
+        for (int face = 0; face < cubeFaceCount; ++face)
+        {
+            auto target = ColorTarget {&source};
+            target.clearColor = {value.x, value.y, value.z, 1.f};
+            target.slice = face;
+            auto pass = frame.beginMultiTargetPass(std::span {&target, 1});
+        }
+
+        recorded = prefilter.record(frame, source);
+        auto pass = frame.beginPass({Color::black()});
+    }
+
+    CubePrefilter& prefilter;
+    Texture source;
+    Vec3 value;
+    bool recorded = false;
+};
+
+void checkEveryTexelIs(const Texture& cube, const Vec3& value)
+{
+    for (int level = 0; level < cube.mipLevels(); ++level)
+        for (int face = 0; face < cubeFaceCount; ++face)
+        {
+            auto size = mipExtent(cube.width(), level);
+            auto rgba = readHalfLevel(cube, level, face);
+            auto mismatches = 0;
+
+            for (int y = 0; y < size; ++y)
+                for (int x = 0; x < size; ++x)
+                    if (!near(rgbAt(rgba, size, x, y), value, 0.01f))
+                        ++mismatches;
+
+            check(
+                mismatches == 0,
+                eacp::Strings::format(
+                    "level {} face {}: {} texels differ", level, face, mismatches));
+        }
+}
+
+void checkConstantCubePrefilters(CubePrefilter& prefilter,
+                                 int sourceSize,
+                                 const Vec3& value)
+{
+    auto view = ConstantCubeView {prefilter, sourceSize, value};
+    check(view.renderToImage(1.f).isValid());
+    check(view.recorded);
+    checkEveryTexelIs(view.source, value);
+    checkEveryTexelIs(prefilter.specularCube(), value);
+}
+
+struct RejectedSourceView final : GPUView
+{
+    RejectedSourceView(CubePrefilter& prefilterToUse, const Texture& sourceToUse)
+        : prefilter(prefilterToUse)
+        , source(sourceToUse)
+    {
+        setSampleCount(1);
+        setBounds({0.f, 0.f, 8.f, 8.f});
+    }
+
+    void render(Frame& frame) override
+    {
+        recorded = prefilter.record(frame, source);
+        auto pass = frame.beginPass({Color::black()});
+    }
+
+    CubePrefilter& prefilter;
+    const Texture& source;
+    bool recorded = true;
+};
 } // namespace
 
 auto tCubeFacesFollowConvention = test("EnvironmentDevice/equirectToCubeFaces") = []
@@ -275,6 +370,61 @@ auto tPrefilterKeepsConstant =
 
     auto irradiance = environment.irradiance().evaluate({0.3f, -0.8f, 0.5f});
     check(near(irradiance, value, 0.01f));
+};
+
+auto tCubePrefilterKeepsConstant =
+    test("EnvironmentDevice/cubePrefilterKeepsConstantSource") = []
+{
+    if (!hasDevice())
+        return;
+
+    for (auto useGpuMipGeneration: {true, false})
+    {
+        auto prefilter = CubePrefilter {smallPrefilter(useGpuMipGeneration)};
+        check(prefilter.isValid());
+        if (!prefilter.isValid())
+            return;
+
+        check(prefilter.specularCube().mipLevels() == 5);
+        check(prefilter.maxLevel() == 4.f);
+        checkConstantCubePrefilters(prefilter, 32, {0.5f, 1.25f, 2.f});
+    }
+};
+
+auto tCubePrefilterTakesAnotherSource =
+    test("EnvironmentDevice/cubePrefilterTakesAnotherSource") = []
+{
+    if (!hasDevice())
+        return;
+
+    for (auto useGpuMipGeneration: {true, false})
+    {
+        auto prefilter = CubePrefilter {smallPrefilter(useGpuMipGeneration)};
+        check(prefilter.isValid());
+        if (!prefilter.isValid())
+            return;
+
+        checkConstantCubePrefilters(prefilter, 32, {0.5f, 1.25f, 2.f});
+        checkConstantCubePrefilters(prefilter, 32, {3.f, 0.25f, 0.75f});
+        checkConstantCubePrefilters(prefilter, 64, {0.1f, 0.6f, 1.5f});
+        checkConstantCubePrefilters(prefilter, 1, {1.f, 0.2f, 0.4f});
+    }
+};
+
+auto tCubePrefilterRejectsFlatTexture =
+    test("EnvironmentDevice/cubePrefilterRejectsFlatTexture") = []
+{
+    if (!hasDevice())
+        return;
+
+    auto descriptor = CubePrefilter::sourceDescriptor(16);
+    descriptor.kind = TextureType::TwoD;
+    auto flat = Device::shared().makeTexture(descriptor, nullptr);
+    auto prefilter = CubePrefilter {smallPrefilter(true)};
+    auto view = RejectedSourceView {prefilter, flat};
+    check(flat.isValid());
+    check(view.renderToImage(1.f).isValid());
+    check(!view.recorded);
 };
 
 auto tPrefilterBlursWithRoughness =

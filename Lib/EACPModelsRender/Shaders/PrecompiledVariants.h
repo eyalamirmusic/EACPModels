@@ -69,6 +69,12 @@ inline PbrFeatures withTracedLighting(PbrFeatures features)
     return features;
 }
 
+inline PbrFeatures withLocalLighting(PbrFeatures features)
+{
+    features.localLighting = true;
+    return features;
+}
+
 inline PbrFeatures withInstances(PbrFeatures features)
 {
     features.instances = true;
@@ -179,6 +185,37 @@ inline eacp::Vector<PbrFeatures> racewayVariants()
                        .shadows = true,
                        .specularExtension = true,
                        .multiscatter = true}),
+    };
+}
+
+// The Rally Cockpit's draws beside the untextured ones listed below:
+// its road and verges, the instanced bark and leaves, and the car's paint, carbon,
+// rubber and cloth.
+inline eacp::Vector<PbrFeatures> rallyCockpitVariants()
+{
+    auto shadowed = [](PbrFeatures features)
+    {
+        features.specularEnvironment = true;
+        features.shadows = true;
+        return features;
+    };
+    auto surface = shadowed({.baseColourTexture = true,
+                             .metallicRoughnessTexture = true,
+                             .normalTexture = true,
+                             .occlusionTexture = true});
+    auto ground = surface;
+    ground.specularExtension = true;
+
+    return {
+        surface,
+        ground,
+        withInstances(surface),
+        withInstances(
+            shadowed({.baseColourTexture = true, .specularExtension = true})),
+        shadowed({.normalTexture = true}),
+        shadowed({.normalTexture = true, .clearcoat = true}),
+        shadowed({.normalTexture = true, .specularExtension = true, .sheen = true}),
+        shadowed({.clearcoat = true}),
     };
 }
 
@@ -311,11 +348,14 @@ inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
     };
 
     // The Vault draws each both ways: ray traced, as it starts, and without
-    // once its T key turns the tracing off.
+    // once its T key turns the tracing off. Being the closed room of the demos,
+    // it also draws both with a reflection probe.
     for (const auto& vault: vaultVariants())
     {
         variants.add(vault);
         variants.add(withTracedLighting(vault));
+        variants.add(withLocalLighting(vault));
+        variants.add(withLocalLighting(withTracedLighting(vault)));
     }
 
     for (const auto& conservatory: conservatoryVariants())
@@ -336,6 +376,21 @@ inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
         variants.add(withTracedLighting(raceway));
     }
 
+    // Untraced, it shades per sample (precompiledPerSamplePbrVariants).
+    for (const auto& rally: rallyCockpitVariants())
+        variants.add(withTracedLighting(rally));
+
+    return variants;
+}
+
+// PbrShader's sets at PbrShadingRate::PerSample, a shader of its own: the Rally
+// Cockpit's draws without ray tracing, its untextured pieces and glass included.
+inline eacp::Vector<PbrFeatures> precompiledPerSamplePbrVariants()
+{
+    auto variants = rallyCockpitVariants();
+    variants.add({.specularEnvironment = true, .shadows = true});
+    variants.add(
+        {.specularEnvironment = true, .shadows = true, .transmission = true});
     return variants;
 }
 

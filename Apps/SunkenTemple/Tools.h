@@ -1,5 +1,7 @@
 #pragma once
 
+#include <EACPModelsRender/Bench/FrameBench.h>
+
 #include <eacp/Core/Utils/FilePath.h>
 
 #include <string>
@@ -26,7 +28,8 @@ struct HeadlessSettings
     bool fromOrbit = false;
     // Drags the pointer across the lower part of the picture on the way.
     bool stir = false;
-    bool noRayTracing = false;
+    // The ray tracing and the render scale, which the window takes too.
+    EACPModels::Render::BenchSettings drawing;
     // The web's and phones' settings, wherever it runs.
     bool reduced = false;
 };

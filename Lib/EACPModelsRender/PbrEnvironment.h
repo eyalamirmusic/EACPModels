@@ -2,13 +2,47 @@
 
 #include "Environment/AtmosphereLighting.h"
 #include "Environment/EnvironmentLighting.h"
+#include "Environment/ReflectionProbe.h"
 
 #include <EACPModels/Common.h>
 #include <EACPModels/Lighting/SphericalHarmonics.h>
+#include <EACPModels/Maths/Bounds.h>
 #include <eacp/GPU/GPU.h>
 
 namespace EACPModels::Render
 {
+// Light captured in the room itself, read in place of the environment's.
+//
+// specularCube is prefiltered as PbrEnvironment's is, holds absolute radiance
+// and was captured at origin; its lookups are projected onto the walls of
+// roomBounds (LocalReflections.h), or not at all where those are empty or
+// leave origin out.
+struct LocalLighting
+{
+    const GPU::Texture* specularCube = nullptr;
+    float specularMaxLevel = 0.f;
+    Vec3 origin;
+    Bounds roomBounds;
+
+    bool hasSpecular() const
+    {
+        return specularCube != nullptr && specularCube->isValid();
+    }
+
+    // None for null, as Renderer::reflectionProbe is until its probe is ready.
+    static LocalLighting from(const ReflectionProbe* probe)
+    {
+        if (probe == nullptr)
+            return {};
+
+        const auto& settings = probe->getSettings();
+        return {.specularCube = &probe->specularCube(),
+                .specularMaxLevel = probe->maxLevel(),
+                .origin = settings.position,
+                .roomBounds = settings.roomBounds};
+    }
+};
+
 // The image-based lighting PbrShader reads for one draw.
 //
 // irradiance is EnvironmentLighting's IrradianceSH: the cosine convolution,
@@ -36,6 +70,10 @@ struct PbrEnvironment
     // Scales the prefiltered cube alone, to where a live sky has got to since
     // the cube was drawn (AtmosphereLighting::specularMatch).
     float specularMatch = 1.f;
+
+    // Replaces specularCube in PbrShader's lookups, unscaled by intensity; the
+    // BRDF table and the irradiance stay the environment's.
+    LocalLighting local;
 
     // What to scale the prefiltered cube by.
     float specularIntensity() const { return intensity * specularMatch; }

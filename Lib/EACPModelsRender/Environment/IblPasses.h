@@ -9,8 +9,8 @@
 #include <string_view>
 
 // The targets and passes image-based lighting is baked with, shared by
-// EnvironmentLighting (one map, baked once) and AtmosphereLighting (a sky
-// baked again and again).
+// EnvironmentLighting (one map, baked once), CubePrefilter (any cube) and
+// AtmosphereLighting (a sky baked again and again).
 namespace EACPModels::Render::IblPasses
 {
 namespace GPU = eacp::GPU;

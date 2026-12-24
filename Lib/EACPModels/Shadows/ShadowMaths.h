@@ -95,6 +95,10 @@ CascadeSliceSphere cascadeSliceSphere(const SceneCamera& camera,
 // its map can shade that slice without being drawn again.
 bool cascadeCovers(const ShadowCascade& cascade, const CascadeSliceSphere& slice);
 
+// Whether a cascade fitted earlier serves as well as one fitted now: it covers
+// the new one's slice, with texels no more than 5% wider.
+bool cascadeStillFits(const ShadowCascade& earlier, const ShadowCascade& fitted);
+
 // The light's view for a directional light travelling along `direction`,
 // rooted at the world origin so the cascades can snap to its texel grid.
 Mat4 directionalLightView(const Vec3& direction);

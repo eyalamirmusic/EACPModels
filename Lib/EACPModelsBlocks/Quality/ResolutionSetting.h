@@ -46,6 +46,14 @@ public:
     // The next choice down, and Auto after the last.
     void cycle();
 
+    // How much of the scale the budget allows Auto draws at, for quality that
+    // follows the frame rate; 1 is all of it. It never takes a scale below
+    // lowestSharedScale, the most an upscaler makes up for.
+    static constexpr auto lowestSharedScale = 1.f / 3.f;
+    void setAutoShare(float share);
+    float getAutoShare() const;
+    float autoScaleFor(const UpscaleSize& output, float share) const;
+
     float scaleFor(const UpscaleSize& output) const;
 
     // Draws fewer pixels than the last output held. With temporal upscaling
@@ -77,6 +85,7 @@ public:
 private:
     double pixelBudget;
     std::optional<float> fixedScale;
+    float autoShare = 1.f;
     UpscaleSize output;
     float drawnScale = maximumRenderScale;
 };

@@ -1,5 +1,6 @@
 #include "../Environment/AtmosphereBackgroundShaders.h"
 #include "../Environment/IblShaders.h"
+#include "../Environment/ProbeFaceShader.h"
 #include "../Environment/SkyShader.h"
 #include "../Transmission/SceneColourKernels.h"
 #include "../Water/WaterLensShader.h"
@@ -24,7 +25,8 @@ EACP_SHADER_SET()
     using namespace EACPModels::Render;
 
     visitWithOverrides<PbrShader>(overridesOf(precompiledPbrVariants()));
-    visit<PbrShader>(PbrShadingRate::PerSample);
+    visitWithOverrides(PbrShader(PbrShadingRate::PerSample).graph(),
+                       overridesOf(precompiledPerSamplePbrVariants()));
     visitWithOverrides<ShadowCasterShader>(
         overridesOf(precompiledShadowCasterVariants()));
     visitWithOverrides<GBufferShader>(overridesOf(precompiledGBufferVariants()));
@@ -35,7 +37,8 @@ EACP_SHADER_SET()
     visit<EquirectToCubeShader,
           CubeDownsampleShader,
           PrefilterShader,
-          BrdfLutShader>();
+          BrdfLutShader,
+          ProbeFaceShader>();
     visit<OverlayShader>();
     visit<ResolveExpandShader>();
     visit<SceneColourBaseKernel, SceneColourReduceKernel>();

@@ -110,7 +110,7 @@ bool AutoExposure::prepare()
     latest = -1;
     historyValid = false;
 
-    for (auto size = luminanceMeasureSize; size >= 1; size /= 2)
+    for (auto size = luminanceMeasureSize; size >= 1; size /= luminanceReduction)
     {
         auto level = makeTarget(size, luminanceLevelFormat);
 

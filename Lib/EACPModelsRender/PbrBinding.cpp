@@ -4,6 +4,8 @@
 #include "Shaders/PbrShader.h"
 #include "Transmission/SceneColour.h"
 
+#include <EACPModelsBlocks/Program/VectorPacking.h>
+
 #include <algorithm>
 #include <cstdint>
 
@@ -183,6 +185,8 @@ PbrFeatures pbrFeaturesFor(const GpuModel& model,
     if (features.unlit)
         return features;
 
+    features.localLighting = environment.local.hasSpecular();
+
     const auto& extensions = material.extensions;
     features.specularExtension = extensions.specular;
     features.clearcoat = extensions.hasClearcoat();
@@ -320,14 +324,63 @@ void bindMorphTargets(PbrShader& shader,
     shader.morphWeights = packed;
 }
 
+namespace
+{
+bool isStrictlyInside(const Bounds& bounds, const Vec3& point)
+{
+    const auto& low = bounds.minimum;
+    const auto& high = bounds.maximum;
+    return point.x > low.x && point.x < high.x && point.y > low.y && point.y < high.y
+           && point.z > low.z && point.z < high.z;
+}
+
+void bindLocalLighting(PbrShader& shader, const LocalLighting& local)
+{
+    constexpr auto fadeShareOfRoom = 0.1f;
+
+    auto size = local.roomBounds.size();
+    auto smallestSide = std::min({size.x, size.y, size.z});
+    auto isProjected = isStrictlyInside(local.roomBounds, local.origin);
+    auto room = isProjected ? local.roomBounds : Bounds {local.origin, local.origin};
+    auto fadePerUnit = isProjected ? 1.f / (smallestSide * fadeShareOfRoom) : 0.f;
+
+    shader.localLightingOrigin =
+        Blocks::withW(local.origin, isProjected ? 1.f : 0.f);
+    shader.localLightingMinimum = Blocks::withW(room.minimum, 0.f);
+    shader.localLightingMaximum = Blocks::withW(room.maximum, fadePerUnit);
+}
+
+const GPU::Texture& specularCubeFor(const GpuModel& model,
+                                    const PbrEnvironment& environment)
+{
+    if (environment.local.hasSpecular())
+        return *environment.local.specularCube;
+
+    return environment.hasSpecular() ? *environment.specularCube
+                                     : *model.fallbackWhiteCube;
+}
+
+float specularMaxLevelOf(const PbrEnvironment& environment)
+{
+    if (environment.local.hasSpecular())
+        return environment.local.specularMaxLevel;
+
+    return environment.hasSpecular() ? environment.specularMaxLevel : 0.f;
+}
+
+float specularScaleOf(const PbrEnvironment& environment)
+{
+    return environment.local.hasSpecular() ? 1.f : environment.specularIntensity();
+}
+} // namespace
+
 void bindEnvironment(PbrShader& shader,
                      const GpuModel& model,
                      const PbrEnvironment& environment)
 {
     const auto& sh = environment.irradiance;
     auto intensity = environment.intensity;
-    auto hasSpecular = environment.hasSpecular();
-    auto maxLevel = hasSpecular ? environment.specularMaxLevel : 0.f;
+    auto maxLevel = specularMaxLevelOf(environment);
     auto last = scaledCoefficient(sh, 8, intensity);
 
     auto low = Array<float, 16> {};
@@ -340,13 +393,13 @@ void bindEnvironment(PbrShader& shader,
     auto high = Array<float, 16> {};
     for (int i = 0; i < 4; ++i)
         setColumn(high.data(), i, scaledCoefficient(sh, 4 + i, intensity), 0.f);
-    high[3] = environment.specularIntensity();
+    high[3] = specularScaleOf(environment);
     shader.irradianceShB = high;
 
-    shader.specularEnvironment =
-        hasSpecular ? *environment.specularCube : *model.fallbackWhiteCube;
-    shader.brdfLut =
-        hasSpecular ? *environment.brdfLut : *model.fallbackWhiteTexture;
+    shader.specularEnvironment = specularCubeFor(model, environment);
+    shader.brdfLut = environment.hasSpecular() ? *environment.brdfLut
+                                               : *model.fallbackWhiteTexture;
+    bindLocalLighting(shader, environment.local);
 }
 
 GPU::Buffer makeLightBuffer(GPU::Device& device, const Vector<PunctualLight>& lights)

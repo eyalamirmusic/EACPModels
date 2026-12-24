@@ -202,6 +202,53 @@ auto tWindMoves = test("Wind/colourAndShadowMoveAlike") = []
                                 100.f * moved.darkened));
 };
 
+auto tWindInterval = test("Wind/shadowsStandStillBetweenMovesWhereAsked") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    constexpr auto interval = 3;
+    auto model = leafyCube();
+    auto view = ModelImageView {
+        GpuModel::upload(model), overheadCamera(), windyOptions(3.f)};
+    replaceLights(view.gpuModel, {makeSunLight({1.f, -1.2f, 0.3f})});
+    view.renderer.setEnvironment(EnvironmentLighting::neutral());
+    letSway(view.gpuModel, model, {"Leaf"});
+
+    auto imageAt = [&](float seconds)
+    {
+        view.options.timeSeconds = seconds;
+        return view.renderImage(shadowImageSize, shadowImageSize);
+    };
+    auto cascadesDrawn = [&]
+    { return view.renderer.shadowFrame().counts.mapsDrawn; };
+
+    imageAt(3.f);
+    imageAt(3.1f);
+    check(cascadesDrawn() > 0, "every frame unless asked");
+
+    view.options.shadows.windInterval = interval;
+
+    for (int frame = 0; frame < 2 * interval; ++frame)
+    {
+        auto seconds = 3.2f + 0.1f * static_cast<float>(frame);
+        auto image = imageAt(seconds);
+        auto moves = frame % interval == 0;
+        check((cascadesDrawn() > 0) == moves,
+              eacp::Strings::format("frame {} drew {}", frame, cascadesDrawn()));
+
+        if (moves)
+            checkSame(image,
+                      render(model, windyOptions(seconds), true),
+                      0,
+                      "the shadows caught up");
+    }
+
+    view.options.wind.enabled = false;
+    imageAt(4.f);
+    check(cascadesDrawn() > 0, "the wind fell");
+};
+
 auto tWindMotion = test("Wind/motionIsHowFarTheWindMovedThePoint") = []
 {
     if (!drawsLargeShaders())

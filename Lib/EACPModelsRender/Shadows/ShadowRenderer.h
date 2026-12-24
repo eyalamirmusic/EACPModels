@@ -153,6 +153,14 @@ private:
                       const PunctualLight& sun,
                       const GpuModel& model,
                       const ShadowSettings& settings) const;
+    bool keepsFit(int index,
+                  const ShadowCascade& fitted,
+                  const PunctualLight& sun,
+                  const GpuModel& model,
+                  const ShadowSettings& settings) const;
+
+    // ShadowSettings::windInterval.
+    void holdWind(Vector<ShadowCaster>& casters, const ShadowSettings& settings);
 
     // How many of the point light's faces may be drawn this frame.
     int pointFacesDue(const PunctualLight& point,
@@ -161,6 +169,22 @@ private:
     void writeRecords(const ShadowSettings& settings,
                       const SceneCamera& camera,
                       const Vector<PunctualLight>& lights);
+
+    // What a cascade was fitted to, apart from the camera.
+    struct CascadeOrigin
+    {
+        bool operator==(const CascadeOrigin&) const = default;
+
+        Vec3 sunDirection;
+        Bounds sceneBounds;
+    };
+
+    // The wind the shadows last moved in, and how many frames have shown it.
+    struct HeldWind
+    {
+        Blocks::WindValues wind;
+        int frames = 0;
+    };
 
     // The point light of the frame before.
     struct HeldPoint
@@ -178,10 +202,13 @@ private:
     Array<ShadowView, maxSpotShadows> spotViews;
     Array<ShadowView, cubeFaceCount> pointViews;
     Vector<ShadowCascade> heldCascades;
+    Array<CascadeOrigin, maxShadowCascades> cascadeOrigins;
     Vec3 heldSunDirection;
+    std::optional<HeldWind> heldWind;
     std::optional<HeldPoint> heldPoint;
     int nextPointFace = 0;
     std::uint64_t framesDrawn = 0;
+    bool wasFrameValid = false;
     OwningPointer<GPU::StreamingBuffers> culledTransforms;
     Vector<Blocks::InstanceTransform> packedTransforms;
     std::optional<GPU::Texture> standInArray;

@@ -20,6 +20,9 @@ struct ShadowCaster
     std::optional<GPU::BufferRange> jointPalette;
     Span<const float> morphWeights;
 
+    // What jointPalette holds; a skinned caster without it counts as moving.
+    Span<const Mat4> joints;
+
     // An instanced node's batch, drawn at worldMatrix by one instanced draw;
     // null for a single draw.
     const InstanceBatch* instances = nullptr;
@@ -69,6 +72,8 @@ public:
         const InstanceBatch* instances = nullptr;
         Mat4 worldMatrix;
         Vector<float> cutout;
+        Vector<Mat4> joints;
+        Vector<float> morphWeights;
         Blocks::WindValues wind;
     };
 

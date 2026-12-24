@@ -13,7 +13,8 @@ under a clear coat) runs between muddy shoulders, ditches and grassy verges
 into a dense forest of spruces, broadleaf trees and bushes built from
 alpha-masked cards, with grass tufts along the verges. Every tree, bush and
 tuft of one kind shares one mesh (linked duplicates), so the file holds each
-once.
+once, and the export hook makes them GPU instances (EXT_mesh_gpu_instancing),
+one node per kind and INSTANCE_CELL of ground.
 
 Textures are generated here with numpy (tiling noise, painted leaf cards) and
 written as JPEG and PNG files the exporter copies.
@@ -33,10 +34,16 @@ exporter turns it Y-up, so a Blender point (x, y, z) lands at glTF
 """
 
 import atexit
+import json
 import math
+import os
 import random
 import shutil
+import struct
+import sys
 import tempfile
+import traceback
+import types
 from pathlib import Path
 
 import bmesh
@@ -109,6 +116,13 @@ SUN_LUX = 2.5
 LUMENS_PER_WATT = 683.0
 
 JPEG_QUALITY = 88
+HOOK_MODULE = "eacp_rally_gltf_hooks"
+INSTANCING_EXTENSION = "EXT_mesh_gpu_instancing"
+# Linked duplicates from this many on become instanced nodes, one for each
+# square of the ground this wide (metres) that holds any.
+INSTANCED_FROM = 3
+INSTANCE_CELL = 100.0
+
 TEXTURE_DIRECTORY = Path(tempfile.mkdtemp(prefix="rally-textures-"))
 atexit.register(shutil.rmtree, TEXTURE_DIRECTORY, ignore_errors=True)
 
@@ -1596,6 +1610,145 @@ def configure_scene() -> None:
     scene.world = world
 
 
+# --- Export hooks -------------------------------------------------------------
+
+
+def read_glb(path: Path) -> tuple[dict, bytearray]:
+    data = path.read_bytes()
+    json_length = struct.unpack_from("<I", data, 12)[0]
+    document = json.loads(data[20:20 + json_length])
+    start = 20 + json_length
+    binary_length = struct.unpack_from("<I", data, start)[0]
+    return document, bytearray(data[start + 8:start + 8 + binary_length])
+
+
+def write_glb(path: Path, document: dict, binary: bytearray) -> None:
+    binary.extend(b"\0" * (-len(binary) % 4))
+    document["buffers"][0]["byteLength"] = len(binary)
+    text = json.dumps(document, separators=(",", ":")).encode("utf-8")
+    text += b" " * (-len(text) % 4)
+    length = 12 + 8 + len(text) + 8 + len(binary)
+    path.write_bytes(struct.pack("<III", 0x46546C67, 2, length)
+                     + struct.pack("<II", len(text), 0x4E4F534A) + text
+                     + struct.pack("<II", len(binary), 0x004E4942) + binary)
+
+
+def add_float_accessor(document: dict, binary: bytearray, rows) -> int:
+    values = np.asarray(rows, dtype="<f4")
+    binary.extend(b"\0" * (-len(binary) % 4))
+    views = document["bufferViews"]
+    views.append({"buffer": 0, "byteOffset": len(binary),
+                  "byteLength": values.nbytes})
+    binary.extend(values.tobytes())
+    accessors = document["accessors"]
+    accessors.append({"bufferView": len(views) - 1, "componentType": 5126,
+                      "count": len(values), "type": f"VEC{values.shape[1]}"})
+    return len(accessors) - 1
+
+
+def instanced_node(document: dict, binary: bytearray, mesh: int,
+                   members: list) -> dict:
+    """One node drawing mesh at every member's transform. It stands amid them,
+    so the renderer sorts its draws by where they are."""
+    places = np.array([node.get("translation", [0, 0, 0]) for node in members])
+    centre = np.rint(places.mean(axis=0))
+    turns = [node.get("rotation", [0, 0, 0, 1]) for node in members]
+    scales = [node.get("scale", [1, 1, 1]) for node in members]
+    attributes = {
+        name: add_float_accessor(document, binary, rows)
+        for name, rows in (("TRANSLATION", places - centre),
+                           ("ROTATION", turns), ("SCALE", scales))}
+    return {"name": document["meshes"][mesh]["name"] + "_Instances",
+            "mesh": mesh, "translation": centre.tolist(),
+            "extensions": {INSTANCING_EXTENSION: {"attributes": attributes}}}
+
+
+def instance_repeated_meshes(document: dict, binary: bytearray) -> None:
+    """Root nodes showing one mesh, that neither move nor carry anything else,
+    become an EXT_mesh_gpu_instancing node per INSTANCE_CELL."""
+    nodes, scene = document["nodes"], document["scenes"][0]
+    animated = {channel["target"].get("node")
+                for animation in document.get("animations", [])
+                for channel in animation["channels"]}
+    plain = {"mesh", "name", "translation", "rotation", "scale"}
+    sharing = {}
+    for index in scene["nodes"]:
+        node = nodes[index]
+        if "mesh" in node and index not in animated and set(node) <= plain:
+            sharing.setdefault(node["mesh"], []).append(index)
+
+    removed, added = set(), []
+    for mesh, members in sharing.items():
+        if len(members) < INSTANCED_FROM:
+            continue
+        cells = {}
+        for index in members:
+            x, _, z = nodes[index].get("translation", [0, 0, 0])
+            cell = (math.floor(x / INSTANCE_CELL), math.floor(z / INSTANCE_CELL))
+            cells.setdefault(cell, []).append(nodes[index])
+        added.extend(instanced_node(document, binary, mesh, cells[cell])
+                     for cell in sorted(cells))
+        removed.update(members)
+
+    kept = [index for index in range(len(nodes)) if index not in removed]
+    renumbered = {old: new for new, old in enumerate(kept)}
+    document["nodes"] = [nodes[index] for index in kept] + added
+    scene["nodes"] = [renumbered[i] for i in scene["nodes"] if i not in removed]
+    scene["nodes"].extend(range(len(kept), len(kept) + len(added)))
+    for node in document["nodes"]:
+        if "children" in node:
+            node["children"] = [renumbered[i] for i in node["children"]]
+    for animation in document.get("animations", []):
+        for channel in animation["channels"]:
+            if "node" in channel["target"]:
+                channel["target"]["node"] = renumbered[channel["target"]["node"]]
+    for key in ("extensionsUsed", "extensionsRequired"):
+        document.setdefault(key, []).append(INSTANCING_EXTENSION)
+
+
+class RallyExportHooks:
+    ran = False
+
+    def post_export_hook(self, export_settings):
+        try:
+            path = Path(export_settings["gltf_filepath"])
+            document, binary = read_glb(path)
+            instance_repeated_meshes(document, binary)
+            write_glb(path, document, binary)
+            RallyExportHooks.ran = True
+        except Exception:
+            # The exporter would only log it, leaving a .glb without instances.
+            traceback.print_exc()
+            sys.stdout.flush()
+            sys.stderr.flush()
+            os._exit(1)
+
+
+def exporting_in_this_run() -> bool:
+    return "--" in sys.argv and any(
+        argument.endswith(".glb") for argument in sys.argv[sys.argv.index("--"):])
+
+
+def check_hooks_ran() -> None:
+    if exporting_in_this_run() and not RallyExportHooks.ran:
+        print("RallyCockpit.py: the glTF exporter never ran its hook, so the .glb "
+              "has no instances", file=sys.stderr)
+        sys.stderr.flush()
+        os._exit(1)
+
+
+def register_export_hooks() -> None:
+    """The exporter calls the hooks of every enabled add-on's module: this
+    script's hooks join them as a module of their own."""
+    module = types.ModuleType(HOOK_MODULE)
+    module.glTF2ExportUserExtension = RallyExportHooks
+    sys.modules[HOOK_MODULE] = module
+    addons = bpy.context.preferences.addons
+    if HOOK_MODULE not in addons:
+        addons.new().module = HOOK_MODULE
+    atexit.register(check_hooks_ran)
+
+
 def main() -> None:
     m = Materials()
     build_road(m)
@@ -1610,6 +1763,7 @@ def main() -> None:
     build_sun()
     build_camera()
     configure_scene()
+    register_export_hooks()
 
 
 main()

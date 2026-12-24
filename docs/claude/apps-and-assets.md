@@ -45,4 +45,6 @@
 
 `Assets/src/SunkenTempleLight.py` runs `SunkenTemple.py` and
 `SunkenTemplePlants.py`, so a change to either makes both temple `.glb` files
-stale: export and stage both.
+stale: export and stage both. `ConservatoryLight.py` runs `Conservatory.py` the
+same way, and replaces a few of its lines by their text, so its export fails
+when one of those has changed.
