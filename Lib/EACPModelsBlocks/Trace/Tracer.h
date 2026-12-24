@@ -129,6 +129,7 @@ private:
     bool prepareKernels();
     void makeMeshStructures();
     void placeInstances();
+    void placeMostSharedMeshesFirst();
     void writeInstanceRecords();
     void writeInstanceRecord(int place);
     void syncInstanceRecords(GPU::Frame& frame);

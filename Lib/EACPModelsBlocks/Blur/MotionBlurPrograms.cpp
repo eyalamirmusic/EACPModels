@@ -16,9 +16,42 @@ Float3 longerOf(const Float3& candidate, const Float3& longest)
 }
 } // namespace
 
-MotionBlurTileProgram::MotionBlurTileProgram()
+MotionBlurRowProgram::MotionBlurRowProgram()
 {
     motionImage.sampling = {TextureFilter::Nearest, TextureAddressMode::Clamp};
+    compile();
+    setVertices(fullscreenCorners);
+}
+
+void MotionBlurRowProgram::define()
+{
+    auto corner = vertexInput(&FullscreenCornerVertex::position);
+    setPosition(float4(corner, 0.f, 1.f));
+
+    auto texel = image.xy();
+    auto side = streak.z();
+    auto first = floor(fragmentCoordinate().x()) * side + 0.5f;
+    auto row = fragmentCoordinate().y();
+
+    auto longest = var(float3(constant(0.f), 0.f, 0.f));
+    auto column = var(constant(0.f));
+
+    auto scanPixel = [&]
+    {
+        auto pixel = float2(first + column.get(), row);
+        auto motion = sampleLevel(motionImage, pixel * texel, 0.f).xy();
+        auto moved = motionBlurStreak(motion, image.zw(), streak.x(), streak.y());
+        longest = longerOf(float3(moved, GPU::length(moved)), longest.get());
+        column = column.get() + 1.f;
+    };
+    loop(column.get() < side, scanPixel);
+
+    setFragment(float4(longest.get(), 1.f));
+}
+
+MotionBlurTileProgram::MotionBlurTileProgram()
+{
+    rowImage.sampling = {TextureFilter::Nearest, TextureAddressMode::Clamp};
     compile();
     setVertices(fullscreenCorners);
 }
@@ -28,26 +61,18 @@ void MotionBlurTileProgram::define()
     auto corner = vertexInput(&FullscreenCornerVertex::position);
     setPosition(float4(corner, 0.f, 1.f));
 
-    auto texel = image.xy();
-    auto side = streak.z();
-    auto first = floor(fragmentCoordinate().xy()) * side;
+    auto across = fragmentCoordinate().x();
+    auto side = rows.z();
+    auto first = floor(fragmentCoordinate().y()) * side + 0.5f;
 
     auto longest = var(float3(constant(0.f), 0.f, 0.f));
     auto row = var(constant(0.f));
 
     auto scanRow = [&]
     {
-        auto column = var(constant(0.f));
-        auto scanPixel = [&]
-        {
-            auto pixel = first + float2(column.get(), row.get()) + 0.5f;
-            auto motion = sampleLevel(motionImage, pixel * texel, 0.f).xy();
-            auto moved =
-                motionBlurStreak(motion, image.zw(), streak.x(), streak.y());
-            longest = longerOf(float3(moved, GPU::length(moved)), longest.get());
-            column = column.get() + 1.f;
-        };
-        loop(column.get() < side, scanPixel);
+        auto pixel = float2(across, first + row.get());
+        auto candidate = sampleLevel(rowImage, pixel * rows.xy(), 0.f).xyz();
+        longest = longerOf(candidate, longest.get());
         row = row.get() + 1.f;
     };
     loop(row.get() < side, scanRow);

@@ -28,6 +28,7 @@
 #include <EACPModelsBlocks/GBuffer/GBufferTargets.h>
 #include <EACPModelsBlocks/Grading/ColourGrading.h>
 #include <EACPModelsBlocks/Lens/LensSettings.h>
+#include <EACPModelsBlocks/Marks/SurfaceMarks.h>
 #include <EACPModelsBlocks/Particles/ParticleSystem.h>
 #include <EACPModelsBlocks/Particles/Particles.h>
 #include <EACPModelsBlocks/Shading/Haze.h>
@@ -51,6 +52,7 @@ namespace EACPModels::Render
 {
 namespace Graphics = eacp::Graphics;
 
+class PosedTraceInstances;
 struct TonemapShader;
 struct ResolveExpandShader;
 struct GBufferShader;
@@ -66,6 +68,12 @@ struct RenderOptions
     // (ShadowSettings::cullCasters). What has shrunk to nothing (isVanished)
     // is left out of all of these passes and counted, culling or not.
     bool frustumCulling = true;
+
+    // With frustumCulling, draws each primitive and instance at the coarsest
+    // of the levels of detail its GpuModel was uploaded with
+    // (UploadSettings::coarserDetailShares) that strays from the finest by no
+    // more than this many of the scene's pixels; 0 draws the finest.
+    float detailPixelError = 1.f;
 
     // Linear HDR radiance behind the model when the sky is hidden.
     Graphics::Color clearColor {0.040f, 0.042f, 0.046f, 1.0f};
@@ -299,6 +307,12 @@ struct RenderOptions
     {
         return particleSystem != nullptr || !effects.empty();
     }
+
+    // Marks laid on the scene's solid surfaces (Blocks::SurfaceMarks), the
+    // caller's, drawn right after them and before the sky, glass and what is
+    // blended: they darken whatever is lit there. The caller sets their time.
+    // Null for none.
+    Blocks::SurfaceMarks* surfaceMarks = nullptr;
 
     // Rain on every lit surface but glass (Blocks::Wetness): dark, shining
     // stone and puddles, dry under wetness.shelter. Ray-traced reflections
@@ -751,7 +765,9 @@ private:
 
     Blocks::TracedLighting traced;
     const GpuModel* tracedModel = nullptr;
-    Vector<Blocks::TraceInstance> tracedInstances;
+    // Its GpuModel::uploadId: another model may take the same place.
+    std::uint64_t tracedUpload = 0;
+    OwningPointer<PosedTraceInstances> tracedInstances;
     // Whether this frame's draws read traced; the light channels it holds.
     bool tracedThisFrame = false;
     Vec4 tracedFrameView;

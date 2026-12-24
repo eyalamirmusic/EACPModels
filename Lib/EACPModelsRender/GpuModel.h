@@ -3,6 +3,7 @@
 #include "MaterialMaps.h"
 #include "Tracing/TraceGeometry.h"
 
+#include <EACPModels/LevelOfDetail/MeshSimplification.h>
 #include <EACPModels/Maths/UvTransform.h>
 #include <EACPModels/Model/Model.h>
 #include <EACPModels/Scene/PunctualLights.h>
@@ -38,6 +39,20 @@ struct GpuMorphDelta
     Vec4 tangent;
 };
 
+// A coarser way to draw a primitive's vertices (makeCoarserIndices).
+struct GpuDetailLevel
+{
+    GPU::Buffer indexBuffer;
+    int indexCount = 0;
+    GPU::IndexFormat indexFormat = GPU::IndexFormat::UInt32;
+
+    // The furthest it strays from the finest surface, in the mesh's units.
+    float error = 0.f;
+};
+
+// A primitive's levels of detail, its finest included.
+inline constexpr int mostDetailLevels = 4;
+
 struct GpuPrimitive
 {
     std::optional<GPU::Buffer> vertexBuffer;
@@ -53,7 +68,15 @@ struct GpuPrimitive
     int jointCount = 0;
     int morphTargetCount = 0;
 
+    // Levels 1 and on, each coarser than the last; level 0 is indexBuffer.
+    // Empty unless upload() was asked for them.
+    Vector<GpuDetailLevel> coarserLevels;
+
     bool hasMorphTargets() const;
+
+    // The coarsest level that strays by no more than error, in the mesh's
+    // units.
+    int levelWithin(float error) const;
 };
 
 struct GpuMesh
@@ -223,6 +246,16 @@ struct DrawInstance
     int instanceCount() const;
 };
 
+struct UploadSettings
+{
+    // Triangle shares (0 to 1, finest first, at most mostDetailLevels - 1) to
+    // simplify every rigid primitive to, drawn where the camera or a shadow
+    // map cannot tell it from the finest (RenderOptions::detailPixelError,
+    // ShadowSettings::detailTexelError). None draws the model as it is.
+    Vector<float> coarserDetailShares;
+    SimplificationSettings simplification;
+};
+
 struct GpuModel
 {
     Vector<GpuMesh> meshes;
@@ -259,7 +292,7 @@ struct GpuModel
     // CPU (makeTraceGeometry).
     TraceGeometry traceGeometry;
 
-    static GpuModel upload(const Model& model);
+    static GpuModel upload(const Model& model, const UploadSettings& settings = {});
     bool isValid() const;
 };
 
@@ -291,11 +324,13 @@ void setInstanceTransforms(GPU::ShaderProgram& program,
                            const InstanceBatch* batch);
 
 // Draws a primitive bound with its program's instances (see
-// setInstanceTransforms): instanced for a batch, a plain draw otherwise.
+// setInstanceTransforms): instanced for a batch, a plain draw otherwise. level
+// is the primitive's level of detail.
 void drawPrimitive(GPU::RenderPass& pass,
                    GPU::ShaderProgram& program,
                    const GpuPrimitive& primitive,
-                   const InstanceBatch* batch);
+                   const InstanceBatch* batch,
+                   int level = 0);
 
 // The same with count InstanceTransforms of the caller's in place of a
 // batch's, for a program setInstanceTransforms gave that batch.
@@ -303,5 +338,6 @@ void drawPrimitive(GPU::RenderPass& pass,
                    GPU::ShaderProgram& program,
                    const GpuPrimitive& primitive,
                    const GPU::BufferRange& transforms,
-                   int count);
+                   int count,
+                   int level = 0);
 } // namespace EACPModels::Render

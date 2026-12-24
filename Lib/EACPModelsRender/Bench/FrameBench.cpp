@@ -1,6 +1,7 @@
 #include "FrameBench.h"
 
-#include <eacp/Core/App/App.h>
+#include "../Capture/Still.h"
+
 #include <eacp/Core/Utils/Console.h>
 #include <eacp/Core/Utils/Format.h>
 #include <eacp/Core/Utils/Strings.h>
@@ -11,6 +12,7 @@ namespace EACPModels::Render
 {
 namespace Console = eacp::Console;
 namespace Strings = eacp::Strings;
+namespace Threads = eacp::Threads;
 
 namespace
 {
@@ -20,6 +22,9 @@ constexpr auto startupFramesReported = 5;
 void addBenchOptions(eacp::Args::Parser& cli, BenchSettings& settings)
 {
     cli.option("--warmup", settings.warmupFrames, "frames drawn before timing");
+    cli.flag("--bench-offscreen",
+             settings.offscreen,
+             "time --frames without a window, at any size in pixels");
     cli.option("--render-scale",
                settings.renderScale,
                "a fixed render scale, 0.25 to 1, upscaled to the window");
@@ -139,6 +144,56 @@ void applyBenchSettings(RenderOptions& options, const BenchSettings& settings)
 
     if (settings.lightCutoff.has_value())
         options.lightCutoff = *settings.lightCutoff;
+}
+
+int renderBench(GPU::GPUView& view,
+                const BenchSettings& settings,
+                const std::function<bool()>& hasReported,
+                int width,
+                int height)
+{
+    if (!GPU::Device::shared().isValid())
+    {
+        Console::print("bench: no GPU device");
+        return 1;
+    }
+
+    constexpr auto startupFrames = 10;
+    constexpr auto runsBeforeGivingUp = 4;
+    constexpr auto frameDelta = 1.0 / 60.0;
+    auto framesPerRun = startupFrames + settings.warmupFrames + settings.frames;
+    auto mostFrames = runsBeforeGivingUp * framesPerRun;
+    auto time = Threads::FrameTime {};
+    prepareOffscreen(view, width, height);
+
+    for (int frame = 0; frame < mostFrames && !hasReported(); ++frame)
+    {
+        time.time += frameDelta;
+        time.delta = frameDelta;
+        view.update(time);
+        view.renderToImage(1.f);
+    }
+
+    if (hasReported())
+        return 0;
+
+    Console::print(Strings::format("bench: no result after {} frames, the drawn "
+                                   "size or the upscaler kept changing",
+                                   mostFrames));
+    return 1;
+}
+
+int reportUnreadyBenchView()
+{
+    Console::print("bench: the view failed to load its scene, nothing to time");
+    return 1;
+}
+
+int reportMissingBenchFrames()
+{
+    Console::print("bench: --bench-offscreen needs --frames, the number of frames "
+                   "to time, as --frames 600");
+    return 2;
 }
 
 std::optional<float> fixedRenderScaleOf(const BenchSettings& settings)
@@ -408,6 +463,6 @@ void FrameBench::reportAndQuit()
     if (lastDraws.draws > 0)
         print("last frame: " + describeSceneDraws(lastDraws));
 
-    eacp::Apps::quit(0);
+    settings.whenReported();
 }
 } // namespace EACPModels::Render

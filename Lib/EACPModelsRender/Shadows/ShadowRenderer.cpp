@@ -381,13 +381,13 @@ void ShadowRenderer::drawCasters(GPU::RenderPass& pass,
 
         if (drawn.transforms.empty())
         {
-            drawPrimitive(pass, shader, primitive, caster.instances);
+            drawPrimitive(pass, shader, primitive, caster.instances, drawn.level);
             continue;
         }
 
         transforms.bytes = static_cast<std::int64_t>(drawn.transforms.size())
                            * sizeof(Blocks::InstanceTransform);
-        drawPrimitive(pass, shader, primitive, transforms, drawn.count);
+        drawPrimitive(pass, shader, primitive, transforms, drawn.count, drawn.level);
         transforms.offset += transforms.bytes;
     }
 }
@@ -399,6 +399,8 @@ ShadowViewVolume ShadowRenderer::cascadeVolume(const ShadowCascade& cascade,
     return {.viewProjection = cascade.viewProjection,
             .smallestRadius = 0.5f * std::max(settings.minCasterTexels, 0.f)
                               * cascade.texelWorldSize,
+            .detailError =
+                std::max(settings.detailTexelError, 0.f) * cascade.texelWorldSize,
             .cullCasters = settings.cullCasters,
             .mapGeneration = cascadeMaps.getGeneration(),
             .modelUpload = model.uploadId};

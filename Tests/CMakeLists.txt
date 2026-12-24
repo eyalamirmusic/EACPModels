@@ -57,6 +57,7 @@ nano_add_executable(EACPModelsTests
             MeshExtractionTests.cpp
             MeshProcessingTests.cpp
             ModelFormatTests.cpp
+            ModelMergingTests.cpp
             ObjImporterTests.cpp
             OwnAssets.cpp
             PoseEvaluationTests.cpp
@@ -256,6 +257,7 @@ if (TARGET eacp-models-blocks)
                 RippleRenderTests.cpp
                 ScaledTargetTests.cpp
                 ShelterTests.cpp
+                SurfaceMarkTests.cpp
                 TemporalTests.cpp
                 TraceTests.cpp
                 WaterTests.cpp

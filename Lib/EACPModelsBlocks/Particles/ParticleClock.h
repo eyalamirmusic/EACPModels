@@ -2,6 +2,8 @@
 
 #include "ParticleSettings.h"
 
+#include <functional>
+
 namespace EACPModels::Blocks
 {
 // When an emitter's particles are born. Time goes in whole steps of a fixed
@@ -31,6 +33,15 @@ public:
     const Vector<Step>&
         advance(const ParticleSettings& settings, float seconds, float intensity);
 
+    // The same with births of the caller's: it is asked, for every step in
+    // order and by the time the step ends at, how many are born in it.
+    using CountBirths = std::function<int(double stepEnd)>;
+    const Vector<Step>& advance(float longestLifetime,
+                                float seconds,
+                                const CountBirths& countBirths);
+
+    std::uint32_t getNumBorn() const { return born; }
+
     // The time since the last step ended.
     float getRemainder() const;
 
@@ -38,7 +49,7 @@ public:
     int getNumAlive() const { return static_cast<int>(born - firstAlive); }
 
 private:
-    Step takeStep(float perStep, int stepsAlive);
+    Step takeStep(std::uint32_t numBorn, int stepsAlive);
 
     double time = 0.0;
     double emitted = 0.0;

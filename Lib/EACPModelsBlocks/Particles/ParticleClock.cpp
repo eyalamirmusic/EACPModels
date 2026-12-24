@@ -22,15 +22,13 @@ void ParticleClock::restart()
     steps.clear();
 }
 
-ParticleClock::Step ParticleClock::takeStep(float perStep, int stepsAlive)
+ParticleClock::Step ParticleClock::takeStep(std::uint32_t numBorn, int stepsAlive)
 {
     auto step = Step {};
     step.index = static_cast<std::uint32_t>(stepsTaken);
     step.firstBorn = born;
-
-    emitted += perStep;
-    born = static_cast<std::uint32_t>(static_cast<std::uint64_t>(emitted));
-    step.numBorn = born - step.firstBorn;
+    step.numBorn = numBorn;
+    born += numBorn;
 
     if (bornByStep.size() != stepsAlive)
     {
@@ -53,20 +51,37 @@ ParticleClock::Step ParticleClock::takeStep(float perStep, int stepsAlive)
 const Vector<ParticleClock::Step>& ParticleClock::advance(
     const ParticleSettings& settings, float seconds, float intensity)
 {
+    auto perStep =
+        particleRateWithin(settings) * std::clamp(intensity, 0.f, 1.f) * stepSeconds;
+
+    return advance(settings.lifetime,
+                   seconds,
+                   [&](double)
+                   {
+                       emitted += perStep;
+                       auto whole = static_cast<std::uint64_t>(emitted);
+                       return static_cast<int>(static_cast<std::uint32_t>(whole)
+                                               - born);
+                   });
+}
+
+const Vector<ParticleClock::Step>& ParticleClock::advance(
+    float longestLifetime, float seconds, const CountBirths& countBirths)
+{
     steps.clear();
     time += std::max(seconds, 0.f);
 
     auto due = static_cast<std::int64_t>(time * stepsPerSecond + stepTolerance)
                - stepsTaken;
-    auto perStep =
-        particleRateWithin(settings) * std::clamp(intensity, 0.f, 1.f) * stepSeconds;
-    auto stepsAlive = static_cast<int>(std::ceil(std::max(settings.lifetime, 0.f)
-                                                 * stepsPerSecond))
-                      + 1;
+    auto stepsAlive =
+        static_cast<int>(std::ceil(std::max(longestLifetime, 0.f) * stepsPerSecond))
+        + 1;
 
     for (auto left = due; left > 0; --left)
     {
-        auto step = takeStep(perStep, stepsAlive);
+        auto stepEnd = static_cast<double>(stepsTaken + 1) / stepsPerSecond;
+        auto numBorn = std::max(countBirths(stepEnd), 0);
+        auto step = takeStep(static_cast<std::uint32_t>(numBorn), stepsAlive);
 
         if (left <= stepsAlive)
             steps.add(step);

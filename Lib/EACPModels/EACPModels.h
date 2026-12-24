@@ -51,6 +51,7 @@
 #include "Scene/CameraPath.h"
 #include "Scene/CollisionVolumes.h"
 #include "Scene/Markers.h"
+#include "Scene/ModelMerging.h"
 #include "Scene/PunctualLights.h"
 #include "Scene/SceneBuilding.h"
 #include "Scene/SceneCamera.h"

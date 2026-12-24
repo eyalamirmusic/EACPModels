@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../Program/ComposedProgram.h"
+#include "../Shadows/CascadedShadowReceiver.h"
 #include "../Shelter/ShelterSampling.h"
 #include "ParticleRandom.h"
 
@@ -31,6 +32,9 @@ struct ParticleProgram final : ComposedProgram
     GPU::Uniform<GPU::UInt> capacity;
     GPU::Uniform<GPU::UInt> seed;
     GPU::Uniform<GPU::UInt> shape;
+    // 1 where the records hold what the caller supplied at birth.
+    GPU::Uniform<GPU::UInt> hasSupplied;
+    GPU::Uniform<GPU::UInt> recordStride;
 
     GPU::Uniform<GPU::Float4x4> viewProjection;
     // xyz: the eye; w: the time since the last step.
@@ -63,6 +67,8 @@ struct ParticleProgram final : ComposedProgram
     // x: the soft distance, y: additive, z: the forward scattering, w: the
     // height scale.
     GPU::Uniform<GPU::Float4> blending;
+    // x: the raggedness, y: the stretch in seconds, z: the shadowing.
+    GPU::Uniform<GPU::Float4> wisp;
 
     GPU::Uniform<GPU::Texture2D> noise;
     GPU::Uniform<GPU::Texture2D> viewDepth;
@@ -76,6 +82,8 @@ struct ParticleProgram final : ComposedProgram
     // What hides a particle that is under it; crowns stand on it already.
     ShelterUniforms shelter;
     GPU::Uniform<GPU::InputBuffer> shelterHeights;
+
+    CascadedShadowReceiverUniforms sunShadow;
 
     // xyz: the place; w: the range.
     Array<GPU::Uniform<GPU::Float4>, maxParticleSystemLights> lightPlaces;
@@ -106,12 +114,21 @@ private:
     GPU::Bool isShape(ParticleShape wanted);
     GPU::Float3 lightAt(const GPU::Float3& place,
                         const GPU::Float3& toEye,
-                        const GPU::Float3& normal);
+                        const GPU::Float3& normal,
+                        const GPU::Float& sunShare);
+    // The share of the sun that reaches the part of a particle at `offset`
+    // from its centre. Vertex stage only.
+    GPU::Float sunShareAt(const GPU::Float3& centre,
+                          const GPU::Float3& offset,
+                          const GPU::Float& size,
+                          const GPU::Bool& isDrawn);
     GPU::Float blinkOf(const GPU::UInt& serial, const GPU::Float& seconds);
     GPU::Float sceneDepthAt(const GPU::Float2& pixel);
     // x: the opacity, y: what the colour is multiplied by.
     GPU::Float2 profileOf(const Look& look);
+    GPU::Float2 turnedCorner(const Look& look);
     GPU::Float2 puffProfile(const Look& look);
+    GPU::Float2 raggedPuffProfile(const Look& look);
     GPU::Float2 crownProfile(const Look& look);
     GPU::Float2 leafProfile(const Look& look);
 };

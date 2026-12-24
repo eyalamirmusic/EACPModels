@@ -139,6 +139,8 @@ struct Shot
 {
     Vector<StageVertex> geometry = courtyard();
     Vector<ParticleSettings> emitters;
+    // For the emitters with suppliedBirths.
+    Vector<ParticleBirth> births;
     float intensity = 1.f;
     float seconds = 6.f;
 
@@ -154,6 +156,8 @@ struct Shot
     // Hides or shows by a constant view depth rather than the scene's.
     std::optional<float> viewDepth;
     bool hasDepthTest = true;
+    // Hands the particles the sun's cascades, with the geometry in them.
+    bool hasSunShadow = false;
 };
 
 struct StageView final : GPU::GPUView
@@ -165,11 +169,34 @@ struct StageView final : GPU::GPUView
         setBounds({0.f, 0.f, static_cast<float>(width), static_cast<float>(height)});
 
         for (const auto& settings: shot.emitters)
-            particles.add(settings).setIntensity(shot.intensity);
+        {
+            auto& emitter = particles.add(settings);
+            emitter.setIntensity(shot.intensity);
+            emitter.prewarm(shot.seconds);
+            emitter.bear(shot.births);
+        }
 
-        particles.prewarm(shot.seconds);
         stage.setVertices(shot.geometry);
         depthStage.setVertices(shot.geometry);
+        casters.setVertices(shot.geometry);
+    }
+
+    void drawSunShadow(GPU::Frame& frame, float aspect)
+    {
+        auto camera = SceneCamera {};
+        camera.view = Mat4::lookAt(shot.eye, shot.target, {0.f, 1.f, 0.f});
+        camera.eye = shot.eye;
+        camera.verticalFov = fieldOfView;
+        camera.nearPlane = nearPlane;
+        camera.farPlane = farPlane;
+        sunShadow.fitAround(camera, aspect, normalize(shot.sunTravel) * -1.f);
+        casters.prepare(sunShadow.makeCasterPipeline());
+
+        for (int cascade = 0; cascade < sunShadow.getNumCascades(); ++cascade)
+        {
+            auto pass = sunShadow.beginCasterPass(frame, cascade);
+            drawStage(pass, casters, sunShadow.getCascade(cascade).viewProjection);
+        }
     }
 
     static GPU::Texture makeTarget(int width, int height)
@@ -258,6 +285,12 @@ struct StageView final : GPU::GPUView
             check(particles.simulate(pass, frameSeconds));
         }
 
+        if (shot.hasSunShadow)
+        {
+            drawSunShadow(frame, aspect);
+            view.sunShadow = &sunShadow;
+        }
+
         {
             auto descriptor = GPU::RenderPassDescriptor {};
             descriptor.depthAction = GPU::DepthAction::Keep;
@@ -307,6 +340,8 @@ struct StageView final : GPU::GPUView
     ParticleSystem particles;
     StageProgram stage;
     StageProgram depthStage;
+    StageProgram casters;
+    CascadedShadowMap sunShadow;
     Bloom bloom;
     BloomCompositeProgram present;
     std::optional<GPU::Texture> hdr;
@@ -592,6 +627,245 @@ auto tBirths = test("ParticleSystemRender/theKernelBearsThemWhereTheCpuSays") = 
     check(worst < 1e-3f, eacp::Strings::format("{} apart", worst));
 };
 
+// A source crossing the scene at 70 a second, throwing particles that fall.
+Vector<ParticleBirth> birthsAlongAPath(int count)
+{
+    auto births = Vector<ParticleBirth> {};
+
+    for (int i = 0; i < count; ++i)
+    {
+        auto seconds = (i + 0.5) / count;
+        auto along = static_cast<float>(70.0 * seconds);
+        births.add({.seconds = seconds,
+                    .position = {along, 1.f, 0.f},
+                    .velocity = {20.f, 0.f, 0.f},
+                    .lifetime = 2.f,
+                    .seed = static_cast<std::uint32_t>(i)});
+    }
+
+    return births;
+}
+
+Vector<Particle> flySupplied(const ParticleSettings& settings,
+                             const Vector<ParticleBirth>& births,
+                             int frames,
+                             float frameSeconds)
+{
+    struct SuppliedParticle
+    {
+        Particle particle;
+        Vec4 look;
+        Vec4 plane;
+    };
+
+    auto system = ParticleSystem {};
+    auto& emitter = system.add(settings);
+    emitter.bear(births);
+    auto commands = Device::shared().makeCommandBuffer();
+
+    for (int i = 0; i < frames; ++i)
+    {
+        auto pass = commands.beginCompute();
+        check(system.simulate(pass, frameSeconds));
+    }
+
+    commands.commit();
+
+    auto all = Vector<SuppliedParticle> {};
+    all.resize(settings.capacity);
+    commands.read(*emitter.getRecords(),
+                  all.data(),
+                  static_cast<std::int64_t>(all.size() * sizeof(SuppliedParticle)));
+
+    auto alive = Vector<Particle> {};
+
+    for (int i = 0; i < emitter.getNumAlive(); ++i)
+        alive.add(all[i].particle);
+
+    return alive;
+}
+
+auto tSupplied =
+    test("ParticleSystemRender/suppliedBirthsKeepTheirPlaceAndSpeed") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto settings = ParticleSettings {};
+    settings.capacity = 256;
+    settings.lifetime = 2.f;
+    settings.suppliedBirths = true;
+    auto births = birthsAlongAPath(200);
+
+    for (auto [frames, frameSeconds]: {std::pair {1, 1.f},
+                                       std::pair {30, 1.f / 30.f},
+                                       std::pair {144, 1.f / 144.f}})
+    {
+        auto particles = flySupplied(settings, births, frames, frameSeconds);
+        check(particles.size() == births.size());
+        auto worst = 0.f;
+
+        for (int i = 0; i < std::min(particles.size(), births.size()); ++i)
+        {
+            auto age = static_cast<float>(1.0 - births[i].seconds);
+            auto due = births[i].position + births[i].velocity * age;
+            worst = std::max(worst, length(particles[i].position - due));
+            worst = std::max(worst, std::abs(particles[i].age - age));
+        }
+
+        check(worst < 1e-2f, eacp::Strings::format("{} apart", worst));
+    }
+};
+
+auto tSuppliedGround =
+    test("ParticleSystemRender/suppliedParticlesLandAndBounce") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto settings = ParticleSettings {};
+    settings.capacity = 256;
+    settings.lifetime = 2.f;
+    settings.gravity = {0.f, -9.8f, 0.f};
+    settings.suppliedBirths = true;
+    auto slope = ParticleGround {{0.f, 0.f, 0.f}, normalize(Vec3 {-0.1f, 1.f, 0.f})};
+    auto births = Vector<ParticleBirth> {};
+
+    for (int i = 0; i < 20; ++i)
+        births.add(
+            {.position = {static_cast<float>(i), slope.heightAt({i * 1.f}) + 1.f},
+             .lifetime = 2.f,
+             .ground = slope});
+
+    auto riseAfter = [&](float bounce, float seconds)
+    {
+        settings.bounce = bounce;
+        auto lowest = 100.f;
+        auto highest = -100.f;
+
+        for (const auto& particle: flySupplied(settings, births, 1, seconds))
+        {
+            auto above = particle.position.y - slope.heightAt(particle.position);
+            lowest = std::min(lowest, above);
+            highest = std::max(highest, above);
+        }
+
+        return std::pair {lowest, highest};
+    };
+
+    auto resting = riseAfter(0.f, 0.7f);
+    check(std::abs(resting.first) < 1e-3f && std::abs(resting.second) < 1e-3f);
+
+    auto bounced = riseAfter(0.6f, 0.7f);
+    check(bounced.first > 0.1f && bounced.second < 0.5f);
+};
+
+struct Spot
+{
+    float peak = 0.f;
+    float radius = 0.f;
+};
+
+// The brightest value between two columns, and the radius of the disc that is
+// more than half as bright.
+Spot spotBetween(const Vector<float>& values, int width, int first, int end)
+{
+    auto height = values.size() / width;
+    auto spot = Spot {};
+
+    for (int y = 0; y < height; ++y)
+        for (int x = first; x < end; ++x)
+            spot.peak = std::max(spot.peak, values[y * width + x]);
+
+    auto covered = 0;
+
+    for (int y = 0; y < height; ++y)
+        for (int x = first; x < end; ++x)
+            covered += values[y * width + x] > spot.peak * 0.5f ? 1 : 0;
+
+    spot.radius = std::sqrt(static_cast<float>(covered) / eacp::Maths::pi);
+    return spot;
+}
+
+auto tSuppliedLook =
+    test("ParticleSystemRender/suppliedBirthsAreDrawnAtTheirSizeAndLight") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    constexpr auto width = 320;
+    constexpr auto height = 180;
+    constexpr auto distance = 5.f;
+    constexpr auto radius = 0.3f;
+
+    auto settings = ParticleSettings {};
+    settings.capacity = 8;
+    settings.suppliedBirths = true;
+    settings.sizeAtBirth = radius;
+    settings.sizeAtDeath = radius;
+    settings.sizeVariation = 0.f;
+    settings.emission = 1.f;
+    settings.lighting = 0.f;
+    settings.additive = 1.f;
+
+    auto shot = Shot {};
+    shot.emitters = {settings};
+    shot.seconds = 0.f;
+    shot.sky = {};
+    shot.ambient = {};
+    shot.eye = {0.f, 1.6f, 5.5f};
+    shot.target = {0.f, 1.6f, -4.f};
+
+    // Each differs from the other, and from itself with two fields swapped.
+    auto depth = shot.eye.z - distance;
+    auto wide = ParticleBirth {.position = {-1.f, 1.6f, depth},
+                               .lifetime = 2.f,
+                               .size = 2.f,
+                               .opacity = 0.5f,
+                               .brightness = 0.75f,
+                               .seed = 3};
+    auto bright = ParticleBirth {.position = {1.f, 1.6f, depth},
+                                 .lifetime = 2.f,
+                                 .size = 1.f,
+                                 .opacity = 0.8f,
+                                 .brightness = 3.f,
+                                 .seed = 9};
+
+    shot.births = {wide, bright};
+
+    auto view = StageView {shot, width, height};
+    view.frameSeconds = 1.f;
+    view.photograph();
+
+    auto halves = Vector<std::uint16_t> {};
+    halves.resize(width * height * 4);
+    view.hdr->read(halves.data());
+    auto values = Vector<float> {};
+
+    for (int i = 0; i < halves.size(); i += 4)
+        values.add(GPU::halfToFloat(halves[i]));
+
+    auto pixelsPerUnit = height * 0.5f / (distance * std::tan(fieldOfView * 0.5f));
+
+    auto checkSpot = [&](const Spot& spot, const ParticleBirth& birth)
+    {
+        // A soft disc is half as bright halfway out.
+        auto dueRadius = birth.size * radius * 0.5f * pixelsPerUnit;
+        auto duePeak = birth.opacity * birth.brightness;
+        auto measured =
+            eacp::Strings::format("peak {:.3f} for {:.3f}, radius {:.2f} for {:.2f}",
+                                  spot.peak,
+                                  duePeak,
+                                  spot.radius,
+                                  dueRadius);
+        check(std::abs(spot.peak - duePeak) < duePeak * 0.05f, measured);
+        check(std::abs(spot.radius - dueRadius) < dueRadius * 0.08f, measured);
+    };
+
+    checkSpot(spotBetween(values, width, 0, width / 2), wide);
+    checkSpot(spotBetween(values, width, width / 2, width), bright);
+};
+
 auto tBounds = test("ParticleSystemRender/particlesStayFiniteAndNearTheirAreas") = []
 {
     if (!Device::shared().isValid())
@@ -697,6 +971,103 @@ auto tSoft = test("ParticleSystemRender/puffsFadeIntoGeometry") = []
     auto nearer = far(5.f);
     check(open > halfway && halfway > nearer,
           eacp::Strings::format("{:.4f}, {:.4f}, {:.4f}", open, halfway, nearer));
+};
+
+auto tShadow =
+    test("ParticleSystemRender/shadowKeepsTheSunOffThoseThatAskForIt") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto shot = mistShot();
+    shot.sunTravel = {0.f, -1.f, 0.1f};
+    shot.sunRadiance = {4.f, 4.f, 4.f};
+    shot.ambient = {0.02f, 0.02f, 0.02f};
+    auto inTheSun = photograph(shot);
+
+    shot.emitters[0].shadowing = 1.f;
+    check(differenceBetween(inTheSun, photograph(shot)) == 0.f, "with no map");
+
+    // Over the pool and out of the picture.
+    addBox(shot.geometry, {-14.f, 14.f, -20.f}, {14.f, 14.2f, 8.f}, {});
+    shot.hasSunShadow = true;
+    auto shaded = photograph(shot);
+    shot.emitters[0].shadowing = 0.f;
+    check(differenceBetween(inTheSun, photograph(shot)) == 0.f, "not asked for");
+    auto empty = shot;
+    empty.emitters.clear();
+    auto still = photograph(empty);
+    auto lit = differenceBetween(still, inTheSun);
+    auto dim = differenceBetween(still, shaded);
+    check(dim < lit * 0.6f, eacp::Strings::format("{:.4f} of {:.4f}", dim, lit));
+
+    // The same map with nothing over the pool.
+    shot.geometry = courtyard();
+    shot.emitters[0].shadowing = 1.f;
+    check(differenceBetween(inTheSun, photograph(shot)) < lit * 0.1f, "no roof");
+};
+
+// The width of what a particle flying to the right covers over its height.
+float widthOverHeight(const ParticleSettings& settings)
+{
+    auto shot = Shot {};
+    shot.geometry = {{}, {}, {}};
+    shot.sky = {};
+    shot.emitters = {settings};
+    shot.seconds = 1.5f;
+    auto image = photograph(shot);
+    auto low = Vec2 {1e9f, 1e9f};
+    auto high = Vec2 {-1e9f, -1e9f};
+
+    for (int y = 0; y < image.height(); ++y)
+        for (int x = 0; x < image.width(); ++x)
+            if (image.at(x, y).r > 0.4f)
+            {
+                auto place = Vec2 {static_cast<float>(x), static_cast<float>(y)};
+                low = {std::min(low.x, place.x), std::min(low.y, place.y)};
+                high = {std::max(high.x, place.x), std::max(high.y, place.y)};
+            }
+
+    return (high.x - low.x + 1.f) / (high.y - low.y + 1.f);
+}
+
+auto tStretch = test("ParticleSystemRender/stretchDrawsThemOutAlongTheirWay") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto settings = ParticleSettings {};
+    settings.areas = {ParticleArea {{-1.f, 1.5f, 0.f}, {}}};
+    settings.rate = 1.f;
+    settings.lifetime = 10.f;
+    settings.velocity = {1.f, 0.f, 0.f};
+    settings.sizeAtBirth = 0.4f;
+    settings.sizeAtDeath = 0.4f;
+    settings.fadeIn = 0.f;
+    settings.emission = 2.f;
+
+    auto round = widthOverHeight(settings);
+    settings.stretchSeconds = 0.4f;
+    auto drawnOut = widthOverHeight(settings);
+    check(round > 0.8f && round < 1.25f, eacp::Strings::format("{:.2f}", round));
+    check(drawnOut > round * 1.6f, eacp::Strings::format("{:.2f}", drawnOut));
+};
+
+auto tRagged = test("ParticleSystemRender/raggedPuffsAreNotSoftDiscs") = []
+{
+    if (!Device::shared().isValid())
+        return;
+
+    auto shot = mistShot();
+    auto empty = shot;
+    empty.emitters.clear();
+    auto still = photograph(empty);
+    auto soft = photograph(shot);
+    shot.emitters[0].raggedness = 1.f;
+    auto ragged = photograph(shot);
+    check(differenceBetween(ragged, photograph(shot)) == 0.f, "the same again");
+    check(differenceBetween(still, ragged) > 0.01f, "still there");
+    check(differenceBetween(soft, ragged) > 0.01f, "of another shape");
 };
 
 auto tPictures = test("ParticleSystemRender/savesAPictureOfEachPreset") = []

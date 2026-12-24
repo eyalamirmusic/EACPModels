@@ -168,6 +168,28 @@ void Tracer::makeMeshStructures()
     }
 }
 
+// eacp looks each instance's structure up among those the top level refers to,
+// from the first one placed, every time it is refitted: a crowd placed after
+// hundreds of single meshes takes milliseconds of every frame.
+void Tracer::placeMostSharedMeshesFirst()
+{
+    auto uses = Vector<int> {};
+    uses.resize(meshes.size(), 0);
+
+    for (auto index: placed)
+        ++uses[instances[index].mesh];
+
+    std::ranges::stable_sort(placed,
+                             [&](int a, int b)
+                             {
+                                 auto meshA = instances[a].mesh;
+                                 auto meshB = instances[b].mesh;
+                                 return uses[meshA] != uses[meshB]
+                                            ? uses[meshA] > uses[meshB]
+                                            : meshA < meshB;
+                             });
+}
+
 // The instances whose mesh has triangles, each placed with its place among
 // them as its id; with none, one instance of a single collapsed triangle that
 // no ray's mask sees, so there is still a scene to bind and every ray misses.
@@ -183,6 +205,8 @@ void Tracer::placeInstances()
         if (mesh >= 0 && mesh < meshes.size() && meshes[mesh].structure)
             placed.add(i);
     }
+
+    placeMostSharedMeshesFirst();
 
     for (int i = 0; i < placed.size(); ++i)
     {

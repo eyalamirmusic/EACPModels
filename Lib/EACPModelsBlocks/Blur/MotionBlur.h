@@ -13,8 +13,9 @@
 //   if (blur.render(frame, hdrScene, *gBuffer.getMotion(), settings))
 //       scene = blur.getResult();
 //
-// Two passes: the longest streak in each tile of the image, then a gather
-// along the longest streak around each pixel (MotionBlurPrograms.h).
+// Three passes: the longest streak in each tile of the image, by rows and then
+// by tiles, and a gather along the longest streak around each pixel
+// (MotionBlurPrograms.h).
 namespace EACPModels::Blocks
 {
 class MotionBlur final
@@ -42,8 +43,10 @@ public:
 private:
     bool prepare(int width, int height, int tileSize);
 
+    OwningPointer<MotionBlurRowProgram> rowProgram;
     OwningPointer<MotionBlurTileProgram> tileProgram;
     OwningPointer<MotionBlurProgram> gatherProgram;
+    std::optional<GPU::Texture> rowTarget;
     std::optional<GPU::Texture> tileTarget;
     std::optional<GPU::Texture> target;
     bool hasResult = false;

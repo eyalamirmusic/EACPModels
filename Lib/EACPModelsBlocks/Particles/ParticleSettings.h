@@ -75,6 +75,13 @@ struct ParticleSettings
 
     // Particles come to rest at this height rather than fall through it.
     std::optional<float> floor;
+    // The share of their falling speed they keep when they land, going up.
+    float bounce = 0.f;
+
+    // Fixed once an emitter is made with it: particles are born only as
+    // ParticleEmitter::bear is told, and the areas, the rate, the velocity and
+    // its spread, the outward speed and the lifetime's spread have no say.
+    bool suppliedBirths = false;
 
     ParticleShape shape = ParticleShape::SoftDisc;
     // The radius (a streak's half width) at birth and at death, and how much
@@ -88,6 +95,13 @@ struct ParticleSettings
     float heightScale = 1.f;
     // Radians per second, for puffs and leaves.
     float spin = 0.f;
+    // How far noise eats into a puff's outline, from 0, a soft round one, to
+    // 1, a shred unlike any other: for smoke whose puffs should not be told
+    // apart.
+    float raggedness = 0.f;
+    // Draws a disc, a glow or a puff out along its velocity, by the way it
+    // goes in this time and at most to four times its size.
+    float stretchSeconds = 0.f;
 
     // The colour and, in w, the opacity.
     Vec4 colourAtBirth {1.f, 1.f, 1.f, 1.f};
@@ -106,6 +120,10 @@ struct ParticleSettings
     // Toward 1 the particle is bright against the light (mist and drops do
     // that), at 0 the same from everywhere.
     float forwardScattering = 0.f;
+    // The share of the sun's light ParticleSystemView::sunShadow keeps off it,
+    // looked up at a particle's four corners. Less than 1 suits smoke, which
+    // passes on light from its sunny parts.
+    float shadowing = 0.f;
     // 1 adds its colour to what is behind it, 0 covers it by its opacity.
     float additive = 0.f;
 

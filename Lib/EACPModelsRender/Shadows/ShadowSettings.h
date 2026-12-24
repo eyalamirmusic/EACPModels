@@ -41,6 +41,12 @@ struct ShadowSettings
     // sphere is narrower than this many of the cascade's texels; 0 keeps all.
     float minCasterTexels = 1.f;
 
+    // With cullCasters, the cascades draw each caster at the coarsest of its
+    // model's levels of detail (UploadSettings::coarserDetailShares) that
+    // strays from the finest by no more than this many of the cascade's
+    // texels; 0 draws the finest.
+    float detailTexelError = 1.f;
+
     // Keeps a map from the frame before when its light, every caster in its
     // volume and these settings are as they were. A skinned or morphed caster
     // has its maps drawn every frame, and so has one swaying in the wind.

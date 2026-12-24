@@ -47,7 +47,28 @@ void keepAll(ShadowView::Caster& drawn)
 {
     drawn.transforms.clear();
     drawn.culled = 0;
+    drawn.level = 0;
     drawn.count = drawn.instances != nullptr ? drawn.instances->count() : 1;
+}
+
+// A cascade's texels are as large wherever a caster stands, so its instances
+// share the level the largest of them needs.
+int levelIn(const ShadowViewVolume& volume, const ShadowView::Caster& drawn)
+{
+    if (volume.detailError <= 0.f || drawn.primitive->coarserLevels.empty())
+        return 0;
+
+    auto scale = Blocks::largestAxisScale(drawn.worldMatrix);
+
+    if (drawn.instances != nullptr)
+    {
+        const auto& scales =
+            drawn.instances->placements.instancesOf(0).boundingScales;
+        scale *= *std::max_element(scales.begin(), scales.end());
+    }
+
+    return scale > 0.f ? drawn.primitive->levelWithin(volume.detailError / scale)
+                       : 0;
 }
 
 void cullSingle(const ShadowViewVolume& volume,
@@ -162,6 +183,7 @@ void cullInto(const ShadowViewVolume& volume,
     if (!volume.cullCasters || !staysInsideBounds(primitive, deformed))
         return;
 
+    drawn.level = levelIn(volume, drawn);
     auto sphere = Blocks::boundingSphereOf(primitive.bounds);
     auto longestShift = Blocks::longestWindShift(drawn.wind);
 

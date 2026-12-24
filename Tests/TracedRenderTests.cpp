@@ -14,6 +14,7 @@
 #include <cmath>
 #include <string>
 #include <string_view>
+#include <utility>
 
 // The renderer's ray-traced lighting, light shafts and depth of field on the
 // ground-and-cube scene: each effect against the same frame without it, at
@@ -124,6 +125,15 @@ Model groundAndCubeApart(const Material& ground)
     model.materials[0] = ground;
     model.materials.add(cube);
     model.meshes[1].primitives[0].materialIndex = 1;
+    return model;
+}
+
+// With the cube first, a renderer that goes on tracing this model after another
+// took its place still has the cube, whatever it reads past the other's end.
+Model cubeBeforeGround()
+{
+    auto model = makeGroundAndCube();
+    std::swap(model.nodes[0], model.nodes[1]);
     return model;
 }
 
@@ -341,6 +351,45 @@ auto tTracedOcclusion = test("TracedRender/ambientOcclusionDarkensUnderTheCube")
     auto change = brightnessChange(off.image, on.image, 0.02f);
     check(change.largestBrightening < 0.03f, "occlusion only takes light away");
     checkGolden(on.image, "TracedAmbientOcclusion");
+};
+
+auto tTracedSwap = test("TracedRender/aModelReplacedInPlaceIsTracedAfresh") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    auto options = shadowOptions(false);
+    options.environmentIntensity = 0.5f;
+    options.rtAoRadius = 1.5f;
+    options.rtAo = true;
+    auto camera = overheadCamera();
+
+    auto view =
+        ModelImageView {GpuModel::upload(cubeBeforeGround()), camera, options};
+    view.renderer.setEnvironment(EnvironmentLighting::neutral());
+
+    auto underTheCube = [&]
+    {
+        replaceLights(view.gpuModel, {});
+        auto image = Image {};
+
+        for (int frame = 0; frame < settleFrames; ++frame)
+            image = view.renderImage(shadowImageSize, shadowImageSize);
+
+        check(view.renderer.tracedLighting().result() != nullptr, "traced");
+        return image.isValid() ? brightnessAt(image, camera, {0.f, 0.f, 0.4f}) : 0.f;
+    };
+
+    auto covered = underTheCube();
+    view.gpuModel = GpuModel::upload(makeGroundAndCube(false));
+    auto swapped = underTheCube();
+
+    auto afresh = renderFrames(makeGroundAndCube(false), {}, options);
+    auto open = brightnessAt(afresh.image, camera, {0.f, 0.f, 0.4f});
+    auto measured = eacp::Strings::format(
+        "covered {:.3f}, swapped {:.3f}, afresh {:.3f}", covered, swapped, open);
+    check(open - covered > 0.05f, "the cube darkens the ground: " + measured);
+    check(std::abs(swapped - open) < 0.01f, "the cube is gone: " + measured);
 };
 
 auto tTracedShadow = test("TracedRender/rectLightCastsASoftTracedShadow") = []

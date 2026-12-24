@@ -4,6 +4,7 @@
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
+#include <EACPModelsRender/Tracing/TracedScene.h>
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Utils/Format.h>
@@ -72,6 +73,14 @@ Model cubeField()
     }
 
     return model;
+}
+
+Mesh ballMesh()
+{
+    auto mesh = Mesh {};
+    mesh.primitives.add(makeUvSphere({.radius = 0.5f}));
+    mesh.bounds = mesh.primitives[0].bounds;
+    return mesh;
 }
 
 // Low enough to look past most of the field, turned a step at a time.
@@ -306,6 +315,146 @@ auto tCullingOutside = test("Culling/aCasterOutOfViewStillCastsIntoIt") = []
     auto whole = viewOf(model, shadowOptions(true), lights, camera);
     neverCull(whole.gpuModel);
     checkSame(shadowed, whole.renderImage(imageSize, imageSize), 0, "whole");
+};
+
+// The cubes become balls, which have triangles to spare.
+auto tCoarserLevels = test("Culling/distantDetailDrawsCoarserUnseen") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    auto model = cubeField();
+    auto material = model.meshes[1].primitives[0].materialIndex;
+    model.meshes[1] = ballMesh();
+    model.meshes[1].primitives[0].materialIndex = material;
+
+    auto upload = UploadSettings {};
+    upload.coarserDetailShares = {0.5f, 0.2f, 0.05f};
+
+    auto options = shadowOptions(true);
+    options.detailPixelError = 0.5f;
+    options.shadows.detailTexelError = 0.5f;
+    auto coarser = viewOf(model, options, everyShadowKind());
+    coarser.gpuModel = GpuModel::upload(model, upload);
+    replaceLights(coarser.gpuModel, everyShadowKind());
+    auto finest = viewOf(model, options, everyShadowKind());
+
+    const auto& primitive = coarser.gpuModel.meshes[1].primitives[0];
+    check(primitive.coarserLevels.size() == 3);
+    check(primitive.levelWithin(0.f) == 0 && primitive.levelWithin(1.f) == 3);
+    check(finest.gpuModel.meshes[1].primitives[0].coarserLevels.empty());
+
+    for (auto* view: {&coarser, &finest})
+        view->camera = turningCamera(1);
+
+    auto fine = finest.renderImage(imageSize, imageSize);
+    auto near = coarser.renderImage(imageSize, imageSize);
+    check(near.isValid() && fine.isValid());
+
+    if (!near.isValid() || !fine.isValid())
+        return;
+
+    // Without antialiasing, half a pixel flips a few pixels of the outlines.
+    auto changedShare = [&](const Image& image)
+    { return GoldenImages::compareImages(image, fine, 24).overThresholdFraction; };
+    auto unseen = changedShare(near);
+    check(unseen < 0.015f,
+          eacp::Strings::format("{} of the pixels changed", unseen));
+
+    auto drawn = coarser.renderer.lastSceneDraws();
+    auto expected = finest.renderer.lastSceneDraws();
+    check(drawn.instances == expected.instances
+              && drawn.culledInstances == expected.culledInstances,
+          "every level's instances are drawn once");
+
+    coarser.options.detailPixelError = 400.f;
+    check(changedShare(coarser.renderImage(imageSize, imageSize)) > 3.f * unseen,
+          "and the coarsest shows");
+
+    coarser.options.detailPixelError = 0.f;
+    coarser.options.shadows.detailTexelError = 0.f;
+    checkSame(coarser.renderImage(imageSize, imageSize), fine, 0, "the finest");
+};
+
+auto tDetailView = test("Culling/detailFollowsDistanceAndLens") = []
+{
+    if (!eacp::GPU::Device::shared().isValid())
+        return;
+
+    auto model = Model {};
+    model.meshes.add(ballMesh());
+    auto uploaded = GpuModel::upload(model, {.coarserDetailShares = {0.5f, 0.1f}});
+    const auto& primitive = uploaded.meshes[0].primitives[0];
+
+    auto camera = SceneCamera {};
+    auto levelAt = [&](float distance, float pixels)
+    {
+        return DetailView::from(camera, 1080, pixels)
+            .levelFor(primitive, {{0.f, 0.f, -distance}, 0.5f}, 1.f);
+    };
+
+    check(levelAt(0.4f, 1.f) == 0, "from inside its bounds");
+    check(levelAt(5000.f, 1.f) == 2);
+    check(levelAt(5000.f, 0.f) == 0, "no error is allowed");
+
+    auto previous = 0;
+
+    for (auto distance = 1.f; distance < 5000.f; distance *= 1.5f)
+    {
+        auto level = levelAt(distance, 1.f);
+        check(level >= previous);
+        previous = level;
+    }
+
+    auto reach = [&]
+    {
+        auto distance = 1.f;
+
+        while (levelAt(distance, 1.f) == 0 && distance < 5000.f)
+            distance *= 1.1f;
+
+        return distance;
+    };
+
+    auto wide = reach();
+    camera.verticalFov *= 0.25f;
+    check(reach() > 2.f * wide, "a long lens keeps detail further out");
+};
+
+auto tPosedTraces = test("Culling/onlyMovedNodesAreTracedAgain") = []
+{
+    if (!eacp::GPU::Device::shared().isValid())
+        return;
+
+    auto model = cubeField();
+    auto uploaded = GpuModel::upload(model);
+    auto worlds = worldMatrices(model);
+    auto deformation = ModelDeformation {};
+    deformation.nodeWorldMatrices = worlds;
+
+    auto posed = PosedTraceInstances {};
+    posed.reset(uploaded);
+    check(!posed.pose(uploaded, deformation), "nothing moved");
+
+    auto rest = posed.get();
+    auto lift = Mat4::translation({0.f, 2.f, 0.f});
+    worlds[cubeNode] = lift * worlds[cubeNode];
+    deformation.nodeWorldMatrices = worlds;
+    check(posed.pose(uploaded, deformation), "the cubes moved");
+    check(!posed.pose(uploaded, deformation), "and then stayed");
+
+    auto lifted = 0;
+
+    for (int i = 0; i < rest.size(); ++i)
+    {
+        auto height = [i](const Vector<Blocks::TraceInstance>& instances)
+        { return instances[i].transform.column(3).y; };
+        auto rise = height(posed.get()) - height(rest);
+        check(std::abs(rise) < 1e-4f || std::abs(rise - 2.f) < 1e-4f);
+        lifted += rise > 1.f ? 1 : 0;
+    }
+
+    check(rest.size() > perSide * perSide && lifted == perSide * perSide);
 };
 
 auto tHeldStill = test("Culling/shadowMapsDrawnInTurnAreThoseDrawnAtOnce") = []

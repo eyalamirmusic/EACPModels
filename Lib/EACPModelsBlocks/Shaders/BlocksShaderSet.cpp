@@ -5,6 +5,7 @@
 #include "../Focus/DepthOfFieldPrograms.h"
 #include "../GBuffer/DepthPrimingProgram.h"
 #include "../Lens/LensStreakProgram.h"
+#include "../Marks/SurfaceMarkProgram.h"
 #include "../Particles/ParticleKernel.h"
 #include "../Particles/ParticleProgram.h"
 #include "../Particles/ParticlePrograms.h"
@@ -70,7 +71,7 @@ EACP_SHADER_SET()
           TracedLightingComposeKernel>();
     visit<LightShaftMarchProgram, LightShaftCompositeProgram>();
     visit<DepthOfFieldProgram>();
-    visit<MotionBlurTileProgram, MotionBlurProgram>();
+    visit<MotionBlurRowProgram, MotionBlurTileProgram, MotionBlurProgram>();
     visit<EmissiveParticleProgram, LitParticleProgram>();
     visit<UpscaleProgram>();
     visit<RipplePotentialKernel, RippleDisturbKernel, RippleStepKernel>();
@@ -78,4 +79,5 @@ EACP_SHADER_SET()
     visit<ParticleKernel, ParticleProgram>();
     visit<WaterfallSheetProgram, WaterfallFoamProgram>();
     visit<FlameProgram, LightningBoltProgram>();
+    visit<SurfaceMarkProgram>();
 }

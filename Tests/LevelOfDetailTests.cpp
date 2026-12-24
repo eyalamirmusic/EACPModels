@@ -287,6 +287,34 @@ auto tSimplifyPrimitive = test("LevelOfDetail/simplifiesKeepingBounds") = []
     check(unchanged.indices.size() == sphere.indices.size());
 };
 
+auto tCoarserIndices = test("LevelOfDetail/coarserIndicesShareTheVertices") = []
+{
+    auto sphere = makeSphereWithMorphTarget();
+    auto shares = Vector<float> {0.5f, 0.49f, 0.1f};
+    auto levels = makeCoarserIndices(sphere, shares);
+    check(levels.size() == 2, "a level hardly coarser than the last is left out");
+
+    auto previousCount = sphere.indices.size();
+    auto previousError = 0.f;
+
+    for (const auto& level: levels)
+    {
+        check(level.indices.size() < previousCount && level.indices.size() >= 3);
+        check(level.error >= previousError && level.error > 0.f);
+        previousCount = level.indices.size();
+        previousError = level.error;
+
+        for (auto index: level.indices)
+            check(index < static_cast<std::uint32_t>(sphere.vertices.size()));
+    }
+
+    check(previousError < 0.1f * length(sphere.bounds.size()));
+
+    auto points = sphere;
+    points.topology = Topology::Points;
+    check(makeCoarserIndices(points, shares).empty());
+};
+
 auto tGenerateLevels = test("LevelOfDetail/generatesLevelsAtRuntime") = []
 {
     auto model = makeSphereModel();

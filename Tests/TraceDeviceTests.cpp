@@ -1244,6 +1244,62 @@ auto tTracedBytes = test("TraceDevice/tracedLightingAllocatesWhatItEstimates") =
     allocatesTheEstimate(mobile);
 };
 
+auto tRaysAfterCut = test("TraceDevice/aCutsFirstFrameGathersItsOwnHistory") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    namespace Overlay = TracedOverlayScene;
+
+    auto settings = Overlay::reflectionsOnly();
+    settings.reflections = false;
+    settings.occlusion = true;
+    settings.tier.occlusionRaysPerPixel = 2;
+
+    auto traced = TracedLighting {};
+    auto materials = Overlay::wallMaterials();
+    check(traced.setScene(Overlay::wallBehindTheViewer(), materials));
+    auto gBuffers = Overlay::GBuffers {};
+
+    auto longestHistoryAfterAFrame = [&]
+    {
+        auto view = Overlay::FrameView {};
+        view.setBounds({0.f, 0.f, 4.f, 4.f});
+        view.draw = [&](eacp::GPU::Frame& frame)
+        {
+            traced.render(frame,
+                          gBuffers.frontSurface,
+                          gBuffers.frontMotion,
+                          Overlay::camera(),
+                          settings);
+        };
+        view.renderToImage(1.f);
+
+        const auto* signal = traced.occlusionDenoiser().resultBuffer();
+
+        if (signal == nullptr)
+            return 0.f;
+
+        auto longest = 0.f;
+
+        for (const auto& record:
+             Overlay::recordsOf(*signal, traced.gridSize().pixels()))
+            longest = std::max(longest, record.w);
+
+        return longest;
+    };
+
+    check(longestHistoryAfterAFrame() == 1.f, "one frame's rays unless asked");
+
+    settings.tier.visibilityRaysAfterCut = 16;
+    traced.resetHistory();
+    check(longestHistoryAfterAFrame() == 8.f, "sixteen rays, two a round");
+    check(longestHistoryAfterAFrame() == 9.f, "and one round a frame from there");
+
+    traced.resetHistory();
+    check(longestHistoryAfterAFrame() == 8.f, "again after a cut");
+};
+
 auto tUpsample = test("TraceDevice/upsamplingKeepsToEachSurface") = []
 {
     if (!drawsLargeShaders())

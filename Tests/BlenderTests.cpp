@@ -11,6 +11,7 @@
 #include <eacp/Core/Utils/TemporaryFile.h>
 #include <eacp/Core/Utils/Time.h>
 
+#include <memory>
 #include <optional>
 #include <string>
 
@@ -231,13 +232,17 @@ auto tBlendAsync = test("BlendImport/asyncImportResolvesOnTheMainThread") = []
     auto folder = TemporaryFile {};
     auto blend = disguisedBlend(folder, "scene.blend", "CheckerCube.glb");
 
-    auto result = std::optional<ImportResult> {};
+    auto result = std::make_shared<std::optional<ImportResult>>();
     importBlendAsync(blend, withFakeBlender())
-        .then([&](const ImportResult& imported) { result = imported; });
+        .then([result](const ImportResult& imported) { *result = imported; });
 
-    check(eacp::Threads::runEventLoopUntil([&] { return result.has_value(); },
-                                           MS {10000}));
-    check(result->model.has_value(), result->error);
+    auto finished = eacp::Threads::runEventLoopUntil(
+        [&] { return result->has_value(); }, MS {60000});
+    check(finished, "the import resolves in time");
+    if (!finished)
+        return;
+
+    check((*result)->model.has_value(), (*result)->error);
 };
 
 auto tLiveBlend = test("LiveModel/blendIsExportedThroughBlenderOnEverySave") = []
@@ -261,14 +266,22 @@ auto tLiveBlend = test("LiveModel/blendIsExportedThroughBlenderOnEverySave") = [
 
     live.open(blend);
     check(live.isConverting(), "Blender runs off the main thread");
-    check(eacp::Threads::runEventLoopUntil([&] { return reloads.size() == 1; },
-                                           MS {10000}));
+    auto opened = eacp::Threads::runEventLoopUntil(
+        [&] { return reloads.size() == 1; }, MS {60000});
+    check(opened, "the .blend is shown in time");
+    if (!opened)
+        return;
+
     check(!reloads[0]);
 
     Files::copyFile(ownAsset("MultiMaterial.glb"), blend);
 
-    check(eacp::Threads::runEventLoopUntil([&] { return reloads.size() == 2; },
-                                           MS {10000}));
+    auto reloaded = eacp::Threads::runEventLoopUntil(
+        [&] { return reloads.size() == 2; }, MS {60000});
+    check(reloaded, "the saved .blend is shown in time");
+    if (!reloaded)
+        return;
+
     check(reloads[1], "saving the .blend again reloads it in place");
     check(materials[1]
           == importGltf(ownAsset("MultiMaterial.glb")).model->materials.size());

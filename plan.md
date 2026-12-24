@@ -1,3 +1,64 @@
+# Flagship demo: "Raceway", a looping GT race replay
+
+## Raceway: current state (2026-12-23)
+- **Everything is on the branch `raceway`, in a pull request against `main`**, on top of f2691a2. About 100 files: `Apps/Raceway`, the `Raceway*` generators and `.glb` files, library features with tests, README, `Assets/LICENSE.md`, CLAUDE.md.
+- The request: a demo in the style of Gran Turismo 7, a continuous rendered race, as detailed as possible (cars, stadium, road interaction). No gameplay, no audio. All cars, teams, sponsors and the circuit are fictional.
+- The demo is complete. **One tree (c7bba00c) built and passed all 902 tests on studio, linux and win** (338 + 257 + 307). Changed since: the D3D12 variants and the Blender test fix, tested on win (the test fix on linux too), and docs.
+- All four Raceway `.glb` files were checked fresh against their scripts. The apps' files have no registered ctest check, so it has to be run by hand with `blender_add_asset_freshness_test`.
+- Light assets for phones and the web (`RACEWAY_LIGHT_ASSET`, on by default there) are exported and staged: 15.0 MB instead of 39.1, 142 MiB of textures decoded to RGBA8 instead of 1251. Cars 3.78 MB, about 61k triangles each; circuit 11.26 MB, 2.49M drawn. The freshness check passes for all four Raceway files. The web page was 39.9 MB (17.7 gzipped).
+- No agents or jobs are running.
+
+## Raceway: next, in order
+Done: the 8 missing D3D12 variants (no shader compiles from source now, over a lap at each quality), the build and tests on all three systems, the light cars seen in the app (banner at 2.2 s is whole), and the full-lap video (`~/Movies/Raceway-lap-2026-12-23.mp4`, 1440p, Ultra).
+
+1. **Whole lap in a window at High and Ultra on studio**: both runs stalled behind another app's window. It needs an unlocked screen and a quiet machine.
+2. **Never tried:** keys and mouse by hand, the web page in a browser, iOS and Android.
+3. Optional: the first frame on Windows still takes 3 to 4.4 s, about 2.5 s of it before the first shader loads, probably model import and upload. Not timed in detail.
+4. CI on the pull request, then review and merge.
+
+## Raceway: open decisions and known faults
+- Fixed: the old `BlendImport` test crash on a loaded Windows box (`Tests/BlenderTests.cpp`). A slowed stand-in Blender on linux now fails cleanly; 5 normal runs on win passed, but the slowed case was not repeated there.
+- CLAUDE.md's reference detail moved to `docs/claude/`.
+- Weak spots in the picture: the start of the hairpin shot is grey until about 2.5 s; the bumper shot is mostly sky and tarmac; thin pole shadows cut gaps in the smoke; smoke casts no shadow; people look like mannequins nearer than about 12 m and do not move; grass bits and marbles are barely visible; no heat haze.
+- Speckled shadow edge on car 8 at 38.5 s, in the full and light versions; cause not looked into.
+- The first frame of a `--sequence` has no motion blur, so a looped video shows a small jump there.
+- About 1 still in 5 to 8 at the same `--at` differs by at most 1/255; it did before the smoke work too.
+- GCC 16 gives one `-Wstringop-overflow` in `Tests/TextureTests.cpp`, unrelated to this work.
+- Vulkan validation was never run: linux lacks `vulkan-validation-layers`.
+
+## Raceway: what was built
+- **Race** (`Race`, `RaceTrack`): a pure function of time over a 42.19 s lap of 1729.5 m, seamless. 12 cars in groups 0-4, 5-8, 9-11. Car 1 locks up at 1.9 s and passes into the hairpin at 4.3 s; car 0 passes back at 38.7 s. The cars follow `racingLine` from the layout, where the rubber is painted. Shown wheel spin is limited to 0.42 rad a frame, because true spin broke the motion blur.
+- **Cameras** (`RaceCameras`), start in seconds: into hairpin 0.9, crane 5.4, chase 9.6, helicopter 13.4, kerb 17.6, wheel arch 20.6, esses 24.2, bumper 27.9, back straight 31.6, banked corner 35.3, side by side 37.6, finish line 41.1 (through the lap end to 0.9). Times are fixed numbers: a new track or car size means checking them again.
+- **Effects:** `RaceEffects` (smoke, sparks, dust, exhaust pops), `RaceMarks` (skid marks for the whole lap, built at start), `RaceLights` (headlights and brake glow for the nearest 4 cars, without shadows).
+- **Look** (`RaceLook`): Performance (no ray tracing), High, Ultra. Weak devices use the library's pixel budget and the `Mobile` trace profile.
+- **Assets:** `RacewayCars.py` (design A, shared parts) with `RacewayCarB.py` and `RacewayCarC.py`: 12 cars, about 117-119k triangles each, limit 120k, 12.4 MB. `RacewayCircuit.py` with `RacewayStadium.py`: 26.7 MB, about 9.06M triangles drawn, almost 14,000 figures. Any edit to a script makes its `.glb` stale, and the light files run the full scripts, so they go stale too.
+- **Asset contract:** the app finds cars by the nodes `Car_NN`, `Body_NN`, `Wheel{FL,FR,RL,RR}_NN` and `Hub.._NN`, the `racewayCar` extras, and the per-car materials `BrakeLamp_NN`, `BrakeDisc_NN`, `HeadLamp_NN`. The track is the `racewayLayout` extras on node `Track`; the road matches it within 1 cm. Cars face glTF +Z, origin on the ground midway between the axles.
+
+## Raceway: library features added
+- `appendModel` (`Scene/ModelMerging.h`): two files drawn as one model, as `Renderer::render` takes a single `GpuModel`.
+- Particles: `suppliedBirths` with `ParticleEmitter::bear`, `bounce`, `raggedness`, `stretchSeconds`, `shadowing`.
+- `Blocks::SurfaceMarks` and `RenderOptions::surfaceMarks`.
+- Per-instance levels of detail: `makeCoarserIndices`, `UploadSettings::coarserDetailShares`, `RenderOptions::detailPixelError`, `ShadowSettings::detailTexelError`.
+- Motion blur's tile search in two passes (`MotionBlurRowProgram`); `RayTracingTier::visibilityRaysAfterCut`, which cured grey mottling on the first frame after a cut.
+- Bench: `--bench-offscreen`, `renderBench`, `runBenchedApp` and `runBenchedAppIfReady`.
+- Fixed on the way: a model replaced in place with ray tracing on read out of bounds; materials changed every frame made the CPU wait for the GPU.
+- New options are off by default. A review by reading found the other demos unchanged; Vault and SunkenTemple stills were bit-identical across the last tracing change.
+
+## Raceway: tests and speed so far
+- Tests: 338 + 257 + 307 on studio, linux and win (`EACPModelsTests`, `EACPModelsBlocksTests`, `EACPModelsRenderTests`).
+- studio, full screen 1920x1080 at 60 Hz, High, each shot alone: median 16.7 ms in all 12, GPU 7-11 ms, occasional missed frames; the chase shot at 9.6 s is weakest (average 17.1, p95 22.4). Whole lap at Performance: median 16.67, p95 17.8.
+- studio, 2560x1440 High, off-screen: CPU 5-12 ms, GPU 9-12.5 per shot.
+- win, 1280x720 off-screen, whole lap, frame interval p50/p95: Performance 13.7/20.7, High 18.0/24.5, Ultra 18.2/24.8; GPU p50 3.2, 5.3, 5.7. First frame 2.9, 4.4, 3.7 s (6.2, 7.4, 7.3 before the variants).
+- Commands: `Raceway --bench-offscreen --frames N`; `--still out.png --at S --size WxH --quality High`; `--sequence DIR --fps --from --to`.
+
+## Raceway: working on it
+- eacp on the boxes is develop 40475a94. On studio pass `-DCPM_eacp_SOURCE=$HOME/.cache/CPM/eacp/c8c3cffed71b9ced64637d0ce16aafb783b65c65` (a cache folder name, not a commit), as CPM's default pick there is stale.
+- Export assets only on `win` (Blender 5.3.1). Everywhere else configure with `-DEACP_MODELS_EXPORT_ASSETS=OFF`: linux has Blender 5.3.0, and studio's hangs over ssh. A full car export took 15-30 minutes on the busy box. Provenance must name the encoder as `basisu 2.50.0`; the helper scripts `cars_export.sh` and `stadium_export.sh` write only `basisu`, which fails the freshness check.
+- Build folders kept for the next step: `studio:~/Code/tmp-raceway-app`, `linux:~/Code/tmp-raceway-linux`, `win:C:/Code/tmp-raceway-win`. Remove them when the demo is finished.
+- To sync a consistent tree to a box: `git archive $(git write-tree)`, which takes what is staged.
+
+---
+
 # Flagship demo plan: "The Vault", a night-time collector's gallery
 
 ## Current state (2026-12-18)

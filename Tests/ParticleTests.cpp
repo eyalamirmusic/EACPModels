@@ -98,6 +98,53 @@ auto tIntensity = test("Particles/noIntensityBearsNothingAndWhatFlewDiesOut") = 
     check(clock.getNumAlive() == 0);
 };
 
+auto tSuppliedClock = test("Particles/suppliedBirthsFallInTheStepTheyAreDueIn") = []
+{
+    auto due = Vector<double> {0.001, 0.016, 0.018, 0.5};
+    auto runWith = [&](int frames, float frameSeconds)
+    {
+        auto clock = ParticleClock {};
+        auto taken = 0;
+        auto bornIn = Vector<std::uint32_t> {};
+        auto count = [&](double stepEnd)
+        {
+            auto before = taken;
+
+            while (taken < due.size() && due[taken] <= stepEnd)
+                ++taken;
+
+            return taken - before;
+        };
+
+        for (int i = 0; i < frames; ++i)
+            for (const auto& step: clock.advance(1.f, frameSeconds, count))
+                for (auto born = 0u; born < step.numBorn; ++born)
+                    bornIn.add(step.index);
+
+        check(static_cast<int>(clock.getNumBorn()) == taken);
+        return bornIn;
+    };
+
+    auto expected = Vector<std::uint32_t> {0u, 0u, 1u, 29u};
+    check(runWith(60, 1.f / 60.f) == expected, "at 60 a second");
+    check(runWith(144, 1.f / 144.f) == expected, "at 144 a second");
+    check(runWith(1, 1.f) == expected, "in one go");
+};
+
+auto tGround = test("Particles/aBirthsGroundIsThePlaneItNames") = []
+{
+    auto ground =
+        ParticleGround {{2.f, 5.f, -1.f}, normalize(Vec3 {-1.f, 2.f, 1.f})};
+    check(std::abs(ground.heightAt({2.f, 0.f, -1.f}) - 5.f) < 1e-5f);
+    check(std::abs(ground.heightAt({4.f, 9.f, -1.f}) - 6.f) < 1e-5f);
+    check(std::abs(ground.heightAt({2.f, 9.f, 1.f}) - 4.f) < 1e-5f);
+
+    auto birth = ParticleBirth {.seconds = 1.0, .lifetime = 9.f};
+    auto packed = packParticleBirth(birth, 1.01, 2.f);
+    check(std::abs(packed.place.w - 0.01f) < 1e-6f && packed.motion.w == 2.f);
+    check(packed.plane.w == 0.f);
+};
+
 auto tHits = test("Particles/rainHitsFallOnTheirSurfacesAtTheirRate") = []
 {
     auto surfaces = poolAndStep();

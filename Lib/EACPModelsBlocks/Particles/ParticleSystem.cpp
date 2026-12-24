@@ -12,8 +12,10 @@ namespace
 {
 using namespace eacp::GPU;
 
-constexpr auto bytesPerParticle =
-    static_cast<std::int64_t>(recordsPerParticle * sizeof(Vec4));
+std::int64_t bytesPerParticle(const ParticleSettings& settings)
+{
+    return static_cast<std::int64_t>(recordsPerParticleOf(settings) * sizeof(Vec4));
+}
 
 constexpr ParticleSystemCorner quadCorners[] = {
     {{-1.f, -1.f}}, {{1.f, -1.f}}, {{1.f, 1.f}}, {{-1.f, 1.f}}};
@@ -73,13 +75,49 @@ ParticleSceneDepth ParticleSceneDepth::fromDepthBuffer(const Texture& target,
 ParticleEmitter::ParticleEmitter(const ParticleSettings& settingsToUse)
     : currentSettings(settingsToUse)
     , capacity(std::max(settingsToUse.capacity, 1))
+    , suppliedBirths(settingsToUse.suppliedBirths)
 {
 }
 
 void ParticleEmitter::prewarm(float seconds)
 {
     clock.restart();
+    waitingBirths.clear();
     waiting = seconds;
+}
+
+void ParticleEmitter::bear(Span<const ParticleBirth> births)
+{
+    if (!suppliedBirths)
+        return;
+
+    for (const auto& birth: births)
+        waitingBirths.add(birth);
+}
+
+const Vector<ParticleClock::Step>& ParticleEmitter::advanceSupplied(float seconds)
+{
+    newborn.clear();
+    auto numDue = 0;
+
+    auto bearDue = [&](double stepEnd)
+    {
+        auto before = numDue;
+
+        while (numDue < waitingBirths.size()
+               && waitingBirths[numDue].seconds <= stepEnd)
+        {
+            newborn.add(packParticleBirth(
+                waitingBirths[numDue], stepEnd, currentSettings.lifetime));
+            ++numDue;
+        }
+
+        return numDue - before;
+    };
+
+    const auto& steps = clock.advance(currentSettings.lifetime, seconds, bearDue);
+    waitingBirths.erase(waitingBirths.begin(), waitingBirths.begin() + numDue);
+    return steps;
 }
 
 int ParticleEmitter::getNumAlive() const
@@ -95,22 +133,36 @@ const Buffer* ParticleEmitter::getRecords() const
 void ParticleEmitter::simulate(ComputePass& pass,
                                ParticleKernel& kernel,
                                const Buffer& openSky,
+                               StreamingBuffers& birthStream,
                                float seconds)
 {
+    currentSettings.capacity = capacity;
+    currentSettings.suppliedBirths = suppliedBirths;
+
     if (!records.has_value())
-        records.emplace(Device::shared().makeBuffer(capacity * bytesPerParticle,
-                                                    BufferUsage::Storage));
+        records.emplace(Device::shared().makeBuffer(
+            capacity * bytesPerParticle(currentSettings), BufferUsage::Storage));
 
     if (!records->isValid())
         return;
 
-    currentSettings.capacity = capacity;
     kernel.setSettings(currentSettings, capacity);
     kernel.records = *records;
     kernel.shelterHeights = shelterHeightsOf(currentSettings, openSky);
+    kernel.supplied = openSky;
+    kernel.firstSupplied = clock.getNumBorn();
 
-    for (const auto& step:
-         clock.advance(currentSettings, seconds + waiting, intensity))
+    const auto& steps =
+        suppliedBirths
+            ? advanceSupplied(seconds + waiting)
+            : clock.advance(currentSettings, seconds + waiting, intensity);
+
+    if (suppliedBirths && !newborn.empty())
+        kernel.supplied = birthStream.write(
+            newborn.data(),
+            static_cast<std::int64_t>(newborn.size() * sizeof(PackedParticleBirth)));
+
+    for (const auto& step: steps)
         if (auto count = kernel.prepareStep(step, capacity); count > 0)
             pass.dispatch(kernel, count);
 
@@ -152,8 +204,11 @@ bool ParticleSystem::simulate(ComputePass& pass, float seconds)
     if (!kernel->isValid())
         return false;
 
+    if (!birthStream.has_value())
+        birthStream.emplace(BufferUsage::Storage);
+
     for (auto& emitter: emitters)
-        emitter->simulate(pass, *kernel, openSkyHeights(), seconds);
+        emitter->simulate(pass, *kernel, openSkyHeights(), *birthStream, seconds);
 
     return true;
 }
@@ -186,7 +241,11 @@ bool ParticleSystem::prepareTextures()
     if (!standInDepth.has_value())
         standInDepth.emplace(makeShadowTarget({}));
 
-    return noise->isValid() && standInDepth->isValid();
+    if (!standInCascades.has_value())
+        standInCascades.emplace(
+            makeShadowTarget({.size = 1, .kind = TextureType::TwoDArray}));
+
+    return noise->isValid() && standInDepth->isValid() && standInCascades->isValid();
 }
 
 bool ParticleSystem::prepare(RenderPipelineDescriptor pipeline)
@@ -221,6 +280,11 @@ void ParticleSystem::setView(const RenderPass& pass, const ParticleSystemView& v
     shader.sunTravel = withW(normalize(view.sunTravel), 0.f);
     shader.sunRadiance = withW(view.sunRadiance, 0.f);
     shader.ambient = withW(view.ambient, 0.f);
+
+    if (view.sunShadow != nullptr)
+        shader.sunShadow.set(*view.sunShadow);
+    else
+        shader.sunShadow.setUnshadowed(*standInCascades);
 
     for (int index = 0; index < maxParticleSystemLights; ++index)
     {

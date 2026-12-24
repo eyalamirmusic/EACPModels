@@ -287,6 +287,7 @@ bool TraceDenoiser::resize(int width, int height, TraceDenoiserOutput output)
     }
 
     latestHistory = 0;
+    historyStarted = false;
 
     texture.reset();
 
@@ -327,6 +328,39 @@ void TraceDenoiser::reset()
         histories[i].update(zeroes.data(), bytes);
         historyGuides[i].update(zeroes.data(), bytes);
     }
+
+    historyStarted = false;
+}
+
+void TraceDenoiser::accumulate(ComputePass& pass,
+                               const Buffer& signal,
+                               const Buffer& guide,
+                               int guideStride,
+                               const TraceDenoiserSettings& settings,
+                               const Texture* motion)
+{
+    if (!allValid(histories) || !allValid(historyGuides) || !prepareKernels())
+        return;
+
+    auto previous = latestHistory;
+    auto next = 1 - previous;
+    auto reprojects = motion != nullptr && motion->isValid();
+    temporal->signal = signal;
+    temporal->guide = guide;
+    temporal->previousHistory = histories[previous];
+    temporal->previousGuide = historyGuides[previous];
+    temporal->history = histories[next];
+    temporal->historyGuide = historyGuides[next];
+    temporal->motion = reprojects ? *motion : *stillMotion;
+    temporal->guideStride = static_cast<std::uint32_t>(guideStride);
+    temporal->limits = Vec4 {settings.maxHistory,
+                             settings.historyNormal,
+                             settings.historyDepth,
+                             reprojects ? 1.f : 0.f};
+    temporal->suppressFireflies = settings.suppressFireflies ? 1.f : 0.f;
+    pass.dispatch(*temporal, currentWidth, currentHeight);
+    latestHistory = next;
+    historyStarted = true;
 }
 
 void TraceDenoiser::denoise(ComputePass& pass,
@@ -345,28 +379,11 @@ void TraceDenoiser::denoise(ComputePass& pass,
 
     if (settings.temporal)
     {
-        auto previous = latestHistory;
-        auto next = 1 - previous;
-        auto reprojects = motion != nullptr && motion->isValid();
-        temporal->signal = signal;
-        temporal->guide = guide;
-        temporal->previousHistory = histories[previous];
-        temporal->previousGuide = historyGuides[previous];
-        temporal->history = histories[next];
-        temporal->historyGuide = historyGuides[next];
-        temporal->motion = reprojects ? *motion : *stillMotion;
-        temporal->guideStride = stride;
-        temporal->limits = Vec4 {settings.maxHistory,
-                                 settings.historyNormal,
-                                 settings.historyDepth,
-                                 reprojects ? 1.f : 0.f};
-        temporal->suppressFireflies = settings.suppressFireflies ? 1.f : 0.f;
-        pass.dispatch(*temporal, currentWidth, currentHeight);
-        current = &histories[next];
-        latestHistory = next;
+        accumulate(pass, signal, guide, guideStride, settings, motion);
+        current = &histories[latestHistory];
 
         // The same guide, packed one record a pixel.
-        edges = &historyGuides[next];
+        edges = &historyGuides[latestHistory];
         stride = 1u;
     }
 
