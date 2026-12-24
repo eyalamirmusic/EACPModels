@@ -28,38 +28,6 @@ GPU::Texture
     return GPU::Device::shared().makeTexture(descriptor, nullptr);
 }
 
-struct CaptureTargets
-{
-    CaptureTargets(int size, int sampleCount, const Graphics::Color& clearColour)
-        : picture(makePicture(size, sampleCount, clearColour))
-        , source(GPU::Device::shared().makeTexture(
-              CubePrefilter::sourceDescriptor(size), nullptr))
-    {
-        if (!picture.isValid() && sampleCount > 1)
-            picture = makePicture(size, 1, clearColour);
-    }
-
-    bool isValid() const { return picture.isValid() && source.isValid(); }
-
-    GPU::Texture picture;
-    GPU::Texture source;
-};
-
-// What a capture was drawn from and with: when either is another, what the
-// cube holds is out of date or gone.
-struct CaptureOrigin
-{
-    std::uint64_t modelUpload = 0;
-    std::uint64_t deviceGeneration = 0;
-
-    bool operator==(const CaptureOrigin&) const = default;
-};
-
-CaptureOrigin originOf(std::uint64_t modelUpload)
-{
-    return {modelUpload, GPU::Device::shared().backendGeneration()};
-}
-
 bool hasPendingPipelines()
 {
     return GPU::AsyncPipelines::stats(GPU::Device::shared()).pending() > 0;
@@ -68,10 +36,42 @@ bool hasPendingPipelines()
 
 struct ReflectionProbe::State
 {
+    struct CaptureTargets
+    {
+        CaptureTargets(int size, int sampleCount, const Graphics::Color& clearColour)
+            : picture(makePicture(size, sampleCount, clearColour))
+            , source(GPU::Device::shared().makeTexture(
+                  CubePrefilter::sourceDescriptor(size), nullptr))
+        {
+            if (!picture.isValid() && sampleCount > 1)
+                picture = makePicture(size, 1, clearColour);
+        }
+
+        bool isValid() const { return picture.isValid() && source.isValid(); }
+
+        GPU::Texture picture;
+        GPU::Texture source;
+    };
+
+    // What a capture was drawn from and with: when either is another, what the
+    // cube holds is out of date or gone.
+    struct CaptureOrigin
+    {
+        std::uint64_t modelUpload = 0;
+        std::uint64_t deviceGeneration = 0;
+
+        bool operator==(const CaptureOrigin&) const = default;
+    };
+
+    static CaptureOrigin originOf(std::uint64_t modelUpload)
+    {
+        return {modelUpload, GPU::Device::shared().backendGeneration()};
+    }
+
     ReflectionProbeSettings settings;
     std::optional<CaptureOrigin> origin;
     std::optional<CubePrefilter> prefilter;
-    std::optional<CaptureTargets> targets;
+    OwningPointer<CaptureTargets> targets;
     OwningPointer<ProbeFaceShader> faceShader;
     // The step a capture by steps takes next: the faces, then the prefilter's.
     std::optional<int> nextStep;
@@ -106,7 +106,8 @@ struct ReflectionProbe::State
             faceShader = IblPasses::preparedFor<ProbeFaceShader>(pictureFormat);
 
         targets.reset();
-        targets.emplace(std::max(settings.size, 1), sampleCount, clearColour);
+        targets = makeOwned<CaptureTargets>(
+            std::max(settings.size, 1), sampleCount, clearColour);
         return prefilter->isValid() && targets->isValid();
     }
 
@@ -208,7 +209,7 @@ bool ReflectionProbe::needsCapture(std::uint64_t modelUpload) const
     if (state->isUnderWay(modelUpload))
         return true;
 
-    if (state->origin != originOf(modelUpload) || state->requested)
+    if (state->origin != State::originOf(modelUpload) || state->requested)
         return !state->missedPipelines || !hasPendingPipelines();
 
     return false;
@@ -220,7 +221,7 @@ void ReflectionProbe::capture(GPU::Frame& frame,
                               const Graphics::Color& clearColour,
                               const DrawScene& drawScene)
 {
-    state->beginCapture(originOf(modelUpload));
+    state->beginCapture(State::originOf(modelUpload));
 
     if (!state->prepare(sampleCount, clearColour))
     {
@@ -255,7 +256,7 @@ void ReflectionProbe::captureStep(GPU::Frame& frame,
 
     if (!state->isUnderWay(modelUpload))
     {
-        state->beginCapture(originOf(modelUpload));
+        state->beginCapture(State::originOf(modelUpload));
 
         if (!state->prepare(sampleCount, clearColour))
             return;
@@ -288,7 +289,7 @@ void ReflectionProbe::releaseCaptureTargets()
 
 bool ReflectionProbe::holdsCaptureTargets() const
 {
-    return state->targets.has_value();
+    return state->targets != nullptr;
 }
 
 bool ReflectionProbe::isReady() const
