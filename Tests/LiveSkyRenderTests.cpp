@@ -234,7 +234,7 @@ struct SkyLitView
     KeyLight sun;
 };
 
-float largestDifference(const Image& a, const Image& b)
+float largestRgbDistance(const Image& a, const Image& b)
 {
     auto largest = 0.f;
 
@@ -285,7 +285,7 @@ float largestStep(const Vector<float>& levels)
     return largest;
 }
 
-float redness(const Color& colour)
+float redToBlueRatio(const Color& colour)
 {
     return srgbToLinear(colour.r) / std::max(srgbToLinear(colour.b), 1e-4f);
 }
@@ -318,8 +318,8 @@ auto tNoAtmosphere = test("LiveSky/aClearedAtmosphereLeavesNoTrace") = []
     cleared.renderer.resetTemporalHistory();
     auto after = cleared.renderImage(testSize, testSize);
 
-    check(largestDifference(expected, skyLit) > 0.05f, "the atmosphere shows");
-    check(largestDifference(expected, after) == 0.f, "and then it does not");
+    check(largestRgbDistance(expected, skyLit) > 0.05f, "the atmosphere shows");
+    check(largestRgbDistance(expected, after) == 0.f, "and then it does not");
 };
 
 auto tSameSky = test("LiveSky/followingAnUnchangedAtmosphereChangesNothing") = []
@@ -343,7 +343,7 @@ auto tSameSky = test("LiveSky/followingAnUnchangedAtmosphereChangesNothing") = [
     check(cube == &scene.lighting().specularCube());
     check(scene.lighting().specularMatch() == 1.f);
     check(before.coefficients[0] == scene.lighting().irradiance().coefficients[0]);
-    check(largestDifference(first, second) == 0.f);
+    check(largestRgbDistance(first, second) == 0.f);
 };
 
 auto tNoonAndSunset =
@@ -364,11 +364,11 @@ auto tNoonAndSunset =
         eacp::Strings::format("ground at noon {:.3f} (red/blue {:.2f}), at sunset "
                               "{:.3f} (red/blue {:.2f})",
                               brightness(noon),
-                              redness(noon),
+                              redToBlueRatio(noon),
                               brightness(sunset),
-                              redness(sunset)));
+                              redToBlueRatio(sunset)));
     check(brightness(noon) > brightness(sunset) * 1.5f);
-    check(redness(sunset) > redness(noon) * 1.1f);
+    check(redToBlueRatio(sunset) > redToBlueRatio(noon) * 1.1f);
 };
 
 auto tShadowFollows = test("LiveSky/theShadowFallsAwayFromTheMovedSun") = []
@@ -422,9 +422,9 @@ auto tConverges = test("LiveSky/spreadUpdatesArriveWhereAnImmediateOneDoes") = [
 
     check(frames == framesToFollow,
           eacp::Strings::format("settled after {} frames", frames));
-    check(largestDifference(image, expected) < 2.f / 255.f,
+    check(largestRgbDistance(image, expected) < 2.f / 255.f,
           eacp::Strings::format("differs by {:.4f}",
-                                largestDifference(image, expected)));
+                                largestRgbDistance(image, expected)));
 };
 
 // Seconds of the demo's sunset, at sixty frames a second: a mirror shows the

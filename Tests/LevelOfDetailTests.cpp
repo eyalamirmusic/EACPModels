@@ -1,3 +1,5 @@
+#include "TestHelpers.h"
+
 #include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
@@ -9,15 +11,11 @@
 
 using namespace nano;
 using namespace EACPModels;
+using namespace TestHelpers;
 namespace Base64 = eacp::Base64;
 
 namespace
 {
-Span<const std::uint8_t> bytesOf(std::string_view text)
-{
-    return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
-}
-
 void appendFloat(std::string& data, float value)
 {
     data.append(reinterpret_cast<const char*>(&value), sizeof(value));
@@ -81,12 +79,7 @@ ImportResult importLevelOfDetailDocument(const std::string& lodIds,
                                          const std::string& baseNodeExtras)
 {
     auto document = makeLevelOfDetailDocument(lodIds, baseNodeExtras);
-    return importGltf(bytesOf(document));
-}
-
-bool isNear(float a, float b, float tolerance = 1e-5f)
-{
-    return std::fabs(a - b) < tolerance;
+    return importGltf(asBytes(document));
 }
 
 LevelOfDetailChain makeChainWithShares()
@@ -157,10 +150,10 @@ auto tParseMsftLod = test("LevelOfDetail/readsMsftLodAndScreenCoverage") = []
     check(chain->levels[0].meshIndex == 0);
     check(chain->levels[1].nodeIndex == 1);
     check(chain->levels[1].meshIndex == 1);
-    check(isNear(chain->levels[0].detailShare, 1.f));
-    check(isNear(chain->levels[1].detailShare, 0.5f));
-    check(isNear(chain->levels[0].screenCoverage, 0.5f));
-    check(isNear(chain->levels[1].screenCoverage, 0.1f));
+    check(near(chain->levels[0].detailShare, 1.f));
+    check(near(chain->levels[1].detailShare, 0.5f));
+    check(near(chain->levels[0].screenCoverage, 0.5f));
+    check(near(chain->levels[1].screenCoverage, 0.1f));
     check(findLevelOfDetailChain(model, 1) == nullptr);
 };
 
@@ -255,14 +248,14 @@ auto tBlenderLevels = test("LevelOfDetail/blenderAuthoredAndGeneratedLevels") = 
     check(rock->levels.size() == 2);
     check(rock->levels[1].nodeIndex == findNode(model, "Rock_LOD1"));
     check(rock->levels[1].detailShare < 0.5f);
-    check(isNear(rock->levels[0].screenCoverage, 0.1f));
-    check(isNear(rock->levels[1].screenCoverage, 0.01f));
+    check(near(rock->levels[0].screenCoverage, 0.1f));
+    check(near(rock->levels[1].screenCoverage, 0.01f));
 
     const auto* post = findLevelOfDetailChain(model, findNode(model, "Post"));
     check(post != nullptr);
     check(post->levels.size() == 3);
-    check(isNear(post->levels[1].detailShare, 0.5f, 0.05f));
-    check(isNear(post->levels[2].detailShare, 0.25f, 0.05f));
+    check(near(post->levels[1].detailShare, 0.5f, 0.05f));
+    check(near(post->levels[2].detailShare, 0.25f, 0.05f));
     check(post->levels[1].screenCoverage == noScreenCoverage);
 };
 

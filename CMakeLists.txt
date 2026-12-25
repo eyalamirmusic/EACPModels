@@ -28,6 +28,13 @@ if (PROJECT_IS_TOP_LEVEL)
     eacp_default_setup()
 endif ()
 
+# In a unity batch every source is an include, so GCC warns about each type
+# holding an anonymous-namespace one. eacp's own option covers only eacp.
+if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    add_compile_options(
+            "$<$<AND:$<COMPILE_LANGUAGE:CXX>,$<BOOL:$<TARGET_PROPERTY:UNITY_BUILD>>>:-Wno-subobject-linkage>")
+endif ()
+
 # Off for a game that draws through eacp-models-blocks or a renderer of its
 # own: the PBR renderer, its demos and its suite are then not built.
 option(EACP_MODELS_BUILD_RENDER

@@ -1,3 +1,5 @@
+#include "RenderTestHelpers.h"
+
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
 
@@ -14,6 +16,7 @@
 using namespace nano;
 using namespace EACPModels;
 using namespace EACPModels::Render;
+using namespace RenderTestHelpers;
 using eacp::GPU::Device;
 using eacp::GPU::Frame;
 using eacp::GPU::GPUView;
@@ -39,11 +42,6 @@ RenderOptions unlitOnBlack()
     options.tonemapper = Tonemapper::Clamp;
     options.clearColor = {0.f, 0.f, 0.f, 1.f};
     return options;
-}
-
-bool isLitPixel(const Color& pixel)
-{
-    return !isNearColor(pixel, {0.f, 0.f, 0.f, 1.f}, 0.03f);
 }
 
 struct PosedModelView final : GPUView
@@ -132,7 +130,7 @@ int litPixelsOutside(const Image& image, const ScreenRect& rect)
     return outside;
 }
 
-int changedPixels(const Image& a, const Image& b)
+int visiblyChangedPixels(const Image& a, const Image& b)
 {
     auto changed = 0;
 
@@ -205,7 +203,7 @@ void checkModelAnimates(const FilePath& path, int minimumChanged, int clipIndex 
               std::string {fileName} + " t=" + std::to_string(time) + " outside "
                   + std::to_string(outside));
         check(countPixels(image, isLitPixel) > 0);
-        mostChanged = std::max(mostChanged, changedPixels(rest, image));
+        mostChanged = std::max(mostChanged, visiblyChangedPixels(rest, image));
     }
 
     check(mostChanged >= minimumChanged,

@@ -54,3 +54,4 @@ blender_export_assets(Conservatory
 
 eacp_set_gui_subsystem(Conservatory)
 set_default_target_setting(Conservatory)
+eacp_enable_unity_build(Conservatory)

@@ -1,6 +1,7 @@
 #include "GoldenImages.h"
 #include "GoldenScenes.h"
 #include "LargeShaderDevice.h"
+#include "RenderTestHelpers.h"
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
@@ -26,9 +27,9 @@ namespace
 {
 using GoldenScenes::overheadCamera;
 using GoldenScenes::shadowOptions;
+using RenderTestHelpers::cubeNode;
 
-constexpr auto imageSize = 160;
-constexpr auto cubeNode = 1;
+constexpr auto cullingImageSize = 160;
 constexpr auto spacing = 0.9f;
 constexpr auto perSide = 11;
 
@@ -181,17 +182,18 @@ void checkCullingShowsNothing(const RenderOptions& options, bool sways)
             view->options.timeSeconds = 0.4f * static_cast<float>(step);
         }
 
-        checkSame(culled.renderImage(imageSize, imageSize),
-                  whole.renderImage(imageSize, imageSize),
+        checkSame(culled.renderImage(cullingImageSize, cullingImageSize),
+                  whole.renderImage(cullingImageSize, cullingImageSize),
                   0,
                   eacp::Strings::format("camera step {}", step));
         check(whole.renderer.lastSceneDraws().instances == perSide * perSide + 1);
 
         if (sways)
         {
-            auto blown = whole.renderImage(imageSize, imageSize);
+            auto blown = whole.renderImage(cullingImageSize, cullingImageSize);
             whole.options.wind.enabled = false;
-            check(differs(blown, whole.renderImage(imageSize, imageSize)),
+            check(differs(blown,
+                          whole.renderImage(cullingImageSize, cullingImageSize)),
                   "the wind moves the picture");
             whole.options.wind.enabled = true;
         }
@@ -219,7 +221,7 @@ Image drawnAfresh(const Model& model,
 {
     auto view = viewOf(model, inTurn(shadowOptions(true)), lights, camera);
     view.nodeWorldMatrices = nodeWorldMatrices;
-    return view.renderImage(imageSize, imageSize);
+    return view.renderImage(cullingImageSize, cullingImageSize);
 }
 
 Image afterFrames(FieldView& view, int frames)
@@ -227,7 +229,7 @@ Image afterFrames(FieldView& view, int frames)
     auto image = Image {};
 
     for (int i = 0; i < frames; ++i)
-        image = view.renderImage(imageSize, imageSize);
+        image = view.renderImage(cullingImageSize, cullingImageSize);
 
     return image;
 }
@@ -305,16 +307,17 @@ auto tCullingOutside = test("Culling/aCasterOutOfViewStillCastsIntoIt") = []
     auto camera = orbit.sceneCamera();
 
     auto view = viewOf(model, shadowOptions(true), lights, camera);
-    auto shadowed = view.renderImage(imageSize, imageSize);
+    auto shadowed = view.renderImage(cullingImageSize, cullingImageSize);
     check(view.renderer.lastSceneDraws().draws == 1, "the cube is out of view");
 
     auto lit = viewOf(model, shadowOptions(false), lights, camera);
-    check(differs(shadowed, lit.renderImage(imageSize, imageSize)),
+    check(differs(shadowed, lit.renderImage(cullingImageSize, cullingImageSize)),
           "its shadow is not");
 
     auto whole = viewOf(model, shadowOptions(true), lights, camera);
     neverCull(whole.gpuModel);
-    checkSame(shadowed, whole.renderImage(imageSize, imageSize), 0, "whole");
+    checkSame(
+        shadowed, whole.renderImage(cullingImageSize, cullingImageSize), 0, "whole");
 };
 
 // The cubes become balls, which have triangles to spare.
@@ -347,8 +350,8 @@ auto tCoarserLevels = test("Culling/distantDetailDrawsCoarserUnseen") = []
     for (auto* view: {&coarser, &finest})
         view->camera = turningCamera(1);
 
-    auto fine = finest.renderImage(imageSize, imageSize);
-    auto near = coarser.renderImage(imageSize, imageSize);
+    auto fine = finest.renderImage(cullingImageSize, cullingImageSize);
+    auto near = coarser.renderImage(cullingImageSize, cullingImageSize);
     check(near.isValid() && fine.isValid());
 
     if (!near.isValid() || !fine.isValid())
@@ -368,12 +371,16 @@ auto tCoarserLevels = test("Culling/distantDetailDrawsCoarserUnseen") = []
           "every level's instances are drawn once");
 
     coarser.options.detailPixelError = 400.f;
-    check(changedShare(coarser.renderImage(imageSize, imageSize)) > 3.f * unseen,
+    check(changedShare(coarser.renderImage(cullingImageSize, cullingImageSize))
+              > 3.f * unseen,
           "and the coarsest shows");
 
     coarser.options.detailPixelError = 0.f;
     coarser.options.shadows.detailTexelError = 0.f;
-    checkSame(coarser.renderImage(imageSize, imageSize), fine, 0, "the finest");
+    checkSame(coarser.renderImage(cullingImageSize, cullingImageSize),
+              fine,
+              0,
+              "the finest");
 };
 
 auto tDetailView = test("Culling/detailFollowsDistanceAndLens") = []
@@ -591,8 +598,8 @@ auto tPrimedDepth = test("Culling/theGBuffersDepthHidesNothingThatShows") = []
     {
         plain.camera = turningCamera(step);
         primed.camera = plain.camera;
-        checkSame(primed.renderImage(imageSize, imageSize),
-                  plain.renderImage(imageSize, imageSize),
+        checkSame(primed.renderImage(cullingImageSize, cullingImageSize),
+                  plain.renderImage(cullingImageSize, cullingImageSize),
                   1,
                   eacp::Strings::format("camera step {}", step));
     }

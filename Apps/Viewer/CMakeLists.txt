@@ -11,3 +11,4 @@ eacp_models_bundle_assets(Viewer
 
 eacp_set_gui_subsystem(Viewer)
 set_default_target_setting(Viewer)
+eacp_enable_unity_build(Viewer)

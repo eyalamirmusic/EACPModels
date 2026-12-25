@@ -1,5 +1,6 @@
 #include "GoldenImages.h"
 #include "LargeShaderDevice.h"
+#include "RenderTestHelpers.h"
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
@@ -15,6 +16,7 @@
 using namespace nano;
 using namespace EACPModels;
 using namespace EACPModels::Render;
+using namespace RenderTestHelpers;
 using eacp::GPU::Frame;
 using eacp::GPU::GPUView;
 using eacp::Graphics::Image;
@@ -113,7 +115,7 @@ Model brightSpot()
     return model;
 }
 
-RenderOptions flatOptions()
+RenderOptions greyBackdropOptions()
 {
     auto options = RenderOptions {};
     options.sampleCount = 1;
@@ -136,24 +138,6 @@ Image shoot(const Model& model, const RenderOptions& options)
 {
     auto view = LensView {model, options};
     return view.renderFrame();
-}
-
-float largestDifference(const Image& a, const Image& b)
-{
-    auto largest = 0.f;
-
-    for (int y = 0; y < a.height(); ++y)
-        for (int x = 0; x < a.width(); ++x)
-        {
-            auto left = a.at(x, y);
-            auto right = b.at(x, y);
-            largest = std::max({largest,
-                                std::abs(left.r - right.r),
-                                std::abs(left.g - right.g),
-                                std::abs(left.b - right.b)});
-        }
-
-    return largest;
 }
 
 float meanBrightness(const Image& image)
@@ -190,12 +174,12 @@ auto tLensOff = test("Lens/offLeavesTheImageAsItWas") = []
     if (!drawsLargeShaders())
         return;
 
-    auto options = flatOptions();
+    auto options = greyBackdropOptions();
     options.bloom.enabled = true;
     auto plain = shoot(brightSpot(), options);
 
     options.lens.enabled = true;
-    check(largestDifference(shoot(brightSpot(), options), plain) == 0.f,
+    check(largestChannelDifference(shoot(brightSpot(), options), plain) == 0.f,
           "on with every amount 0");
 
     options.lens.enabled = false;
@@ -204,7 +188,7 @@ auto tLensOff = test("Lens/offLeavesTheImageAsItWas") = []
     options.lens.distortion = 0.2f;
     options.lens.grain = 0.2f;
     options.lens.streaks.intensity = 2.f;
-    check(largestDifference(shoot(brightSpot(), options), plain) == 0.f,
+    check(largestChannelDifference(shoot(brightSpot(), options), plain) == 0.f,
           "off whatever the amounts");
 };
 
@@ -213,7 +197,7 @@ auto tLensVignette = test("Lens/vignetteDarkensTheCorners") = []
     if (!drawsLargeShaders())
         return;
 
-    auto options = flatOptions();
+    auto options = greyBackdropOptions();
     auto plain = shoot(Model {}, options);
     options.lens.enabled = true;
     options.lens.vignette = 0.6f;
@@ -234,7 +218,7 @@ auto tLensAberration = test("Lens/aberrationFringesTheEdgesNotTheCentre") = []
     if (!drawsLargeShaders())
         return;
 
-    auto options = flatOptions();
+    auto options = greyBackdropOptions();
     auto plain = shoot(picketFence(), options);
     options.lens.enabled = true;
     options.lens.chromaticAberration = 0.012f;
@@ -262,7 +246,7 @@ auto tLensDistortion = test("Lens/barrelDistortionEnlargesTheCentre") = []
         return wide;
     };
 
-    auto options = flatOptions();
+    auto options = greyBackdropOptions();
     auto plain = barWidth(shoot(picketFence(), options));
     options.lens.enabled = true;
     options.lens.distortion = 0.4f;
@@ -275,26 +259,26 @@ auto tLensGrain = test("Lens/grainMovesButKeepsTheExposure") = []
     if (!drawsLargeShaders())
         return;
 
-    auto options = flatOptions();
+    auto options = greyBackdropOptions();
     options.clearColor = greyShownAsLevel(124);
     auto plain = shoot(Model {}, options);
     options.lens.enabled = true;
     options.lens.grain = 0.1f;
     auto grained = shoot(Model {}, options);
 
-    check(largestDifference(grained, plain) > 0.03f, "it shows");
-    check(largestDifference(grained, plain) < 0.11f, "by no more than asked");
+    check(largestChannelDifference(grained, plain) > 0.03f, "it shows");
+    check(largestChannelDifference(grained, plain) < 0.11f, "by no more than asked");
 
     auto plainMean = meanBrightness(plain);
     auto grainedMean = meanBrightness(grained);
     check(std::abs(grainedMean - plainMean) < 0.001f,
           eacp::Strings::format(
               "the mean stays: {:.5f} -> {:.5f}", plainMean, grainedMean));
-    check(largestDifference(shoot(Model {}, options), grained) == 0.f,
+    check(largestChannelDifference(shoot(Model {}, options), grained) == 0.f,
           "the same at the same time");
 
     options.timeSeconds += 0.1f;
-    check(largestDifference(shoot(Model {}, options), grained) > 0.03f,
+    check(largestChannelDifference(shoot(Model {}, options), grained) > 0.03f,
           "another a moment later");
 };
 
@@ -303,7 +287,7 @@ auto tLensStreaks = test("Lens/aBrightSpotGrowsAStar") = []
     if (!drawsLargeShaders())
         return;
 
-    auto options = flatOptions();
+    auto options = greyBackdropOptions();
     options.clearColor = {0.f, 0.f, 0.f, 1.f};
     options.bloom.enabled = true;
     options.bloom.intensity = 0.1f;
@@ -335,7 +319,7 @@ auto tLensGolden = test("Lens/everyEffectTogether") = []
     auto model = picketFence();
     addPanel(model, {1.2f, 0.7f, 0.5f}, {0.05f, 0.05f}, 80.f);
 
-    auto options = flatOptions();
+    auto options = greyBackdropOptions();
     options.bloom.enabled = true;
     options.bloom.intensity = 0.1f;
     options.lens.enabled = true;

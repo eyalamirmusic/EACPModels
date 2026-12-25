@@ -1,3 +1,5 @@
+#include "TestHelpers.h"
+
 #include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
@@ -10,37 +12,22 @@
 #ifdef EACP_MODELS_OWN_ASSET_DIRECTORY
 using namespace nano;
 using namespace EACPModels;
+using namespace TestHelpers;
 
 namespace
 {
-FilePath ownAssetPath(std::string_view name)
-{
-    return FilePath(EACP_MODELS_OWN_ASSET_DIRECTORY) / name;
-}
-
-bool nearVec3(const Vec3& a, const Vec3& b)
-{
-    return length(a - b) < 1e-5f;
-}
-
-bool nearVec4(const Vec4& a, const Vec4& b)
-{
-    return std::fabs(a.x - b.x) < 1e-5f && std::fabs(a.y - b.y) < 1e-5f
-           && std::fabs(a.z - b.z) < 1e-5f && std::fabs(a.w - b.w) < 1e-5f;
-}
-
 void checkBounds(const Bounds& bounds,
                  const Vec3& expectedMin,
                  const Vec3& expectedMax)
 {
-    check(nearVec3(bounds.minimum, expectedMin));
-    check(nearVec3(bounds.maximum, expectedMax));
+    check(near(bounds.minimum, expectedMin));
+    check(near(bounds.maximum, expectedMax));
 }
 } // namespace
 
 auto tOwnCheckerCube = test("OwnAssets/checkerCube") = []
 {
-    auto result = importGltf(ownAssetPath("CheckerCube.glb"));
+    auto result = importGltf(ownAsset("CheckerCube.glb"));
     check(result.model.has_value(), result.error);
     if (!result.model)
         return;
@@ -83,7 +70,7 @@ auto tOwnCheckerCube = test("OwnAssets/checkerCube") = []
 
 auto tOwnMirroredNode = test("OwnAssets/mirroredNode") = []
 {
-    auto result = importGltf(ownAssetPath("MirroredNode.glb"));
+    auto result = importGltf(ownAsset("MirroredNode.glb"));
     check(result.model.has_value(), result.error);
     if (!result.model)
         return;
@@ -100,19 +87,19 @@ auto tOwnMirroredNode = test("OwnAssets/mirroredNode") = []
         check(model.meshes[0].primitives.size() == 1);
 
     if (model.nodes.size() == 1)
-        check(nearVec3(model.nodes[0].local.scale, {-1.0f, 1.0f, 1.0f}));
+        check(near(model.nodes[0].local.scale, {-1.0f, 1.0f, 1.0f}));
 
     if (model.materials.size() == 1)
     {
-        check(nearVec4(model.materials[0].baseColourFactor,
-                       {0.2f, 0.85f, 0.3f, 1.0f}));
+        check(nearPerAxis(model.materials[0].baseColourFactor,
+                          {0.2f, 0.85f, 0.3f, 1.0f}));
         check(!model.materials[0].doubleSided);
     }
 };
 
 auto tOwnMultiMaterial = test("OwnAssets/multiMaterial") = []
 {
-    auto result = importGltf(ownAssetPath("MultiMaterial.glb"));
+    auto result = importGltf(ownAsset("MultiMaterial.glb"));
     check(result.model.has_value(), result.error);
     if (!result.model)
         return;
@@ -143,16 +130,16 @@ auto tOwnMultiMaterial = test("OwnAssets/multiMaterial") = []
     {
         check(!model.materials[0].unlit);
         check(!model.materials[1].unlit);
-        check(nearVec4(model.materials[0].baseColourFactor,
-                       {0.9f, 0.15f, 0.15f, 1.0f}));
-        check(nearVec4(model.materials[1].baseColourFactor,
-                       {0.15f, 0.25f, 0.9f, 1.0f}));
+        check(nearPerAxis(model.materials[0].baseColourFactor,
+                          {0.9f, 0.15f, 0.15f, 1.0f}));
+        check(nearPerAxis(model.materials[1].baseColourFactor,
+                          {0.15f, 0.25f, 0.9f, 1.0f}));
     }
 };
 
 auto tOwnAlphaMaskAndBlend = test("OwnAssets/alphaMaskAndBlend") = []
 {
-    auto result = importGltf(ownAssetPath("AlphaMaskAndBlend.glb"));
+    auto result = importGltf(ownAsset("AlphaMaskAndBlend.glb"));
     check(result.model.has_value(), result.error);
     if (!result.model)
         return;
@@ -201,7 +188,7 @@ auto tOwnAlphaMaskAndBlend = test("OwnAssets/alphaMaskAndBlend") = []
 
 auto tOwnDoubleSided = test("OwnAssets/doubleSided") = []
 {
-    auto result = importGltf(ownAssetPath("DoubleSided.glb"));
+    auto result = importGltf(ownAsset("DoubleSided.glb"));
     check(result.model.has_value(), result.error);
     if (!result.model)
         return;
@@ -229,13 +216,13 @@ auto tOwnDoubleSided = test("OwnAssets/doubleSided") = []
         const auto& material = model.materials[0];
         check(material.doubleSided);
         check(material.alphaMode == AlphaMode::Opaque);
-        check(nearVec4(material.baseColourFactor, {0.15f, 0.85f, 0.9f, 1.0f}));
+        check(nearPerAxis(material.baseColourFactor, {0.15f, 0.85f, 0.9f, 1.0f}));
     }
 };
 
 auto tOwnLitRoom = test("OwnAssets/litRoom") = []
 {
-    auto result = importGltf(ownAssetPath("LitRoom.glb"));
+    auto result = importGltf(ownAsset("LitRoom.glb"));
     check(result.model.has_value(), result.error);
     if (!result.model)
         return;
@@ -266,7 +253,7 @@ auto tOwnLitRoom = test("OwnAssets/litRoom") = []
     {
         auto sunDirection = normalize(Vec3 {-0.45f, -0.75f, -0.5f});
         check(length(sun->direction - sunDirection) < 1e-4f);
-        check(nearVec3(lamp->position, {-2.3f, 2.3f, 0.6f}));
+        check(near(lamp->position, {-2.3f, 2.3f, 0.6f}));
         check(std::fabs(spot->outerConeAngle - 0.45f) < 1e-5f);
     }
 
@@ -281,7 +268,7 @@ auto tOwnLitRoom = test("OwnAssets/litRoom") = []
     {
         auto start =
             cameraFromNode(model.cameras[0], worldMatrices(model)[cameras[0]]);
-        check(nearVec3(start.eye, {3.2f, 1.8f, 4.2f}));
+        check(near(start.eye, {3.2f, 1.8f, 4.2f}));
 
         auto pose = animatedPose(model, model.animations[0], 4.f);
         auto later =
@@ -324,7 +311,7 @@ bool withinRigReach(const Bounds& bounds)
 // half 70 degrees at the middle joint and back.
 auto tOwnTwoBoneRig = test("OwnAssets/twoBoneRig") = []
 {
-    auto result = importGltf(ownAssetPath("TwoBoneRig.glb"));
+    auto result = importGltf(ownAsset("TwoBoneRig.glb"));
     check(result.model.has_value(), result.error);
     if (!result.model)
         return;

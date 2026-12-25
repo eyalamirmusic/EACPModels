@@ -1,3 +1,5 @@
+#include "TestHelpers.h"
+
 #include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
@@ -10,6 +12,7 @@
 
 using namespace nano;
 using namespace EACPModels;
+using namespace TestHelpers;
 using eacp::TemporaryFile;
 namespace Files = eacp::Files;
 
@@ -54,13 +57,6 @@ Vector<std::uint8_t> makeGlbHoldingJson(std::string json)
     appendText(bytes, json);
     return bytes;
 }
-
-Vector<std::uint8_t> bytesOf(std::string_view text)
-{
-    auto bytes = Vector<std::uint8_t> {};
-    appendText(bytes, text);
-    return bytes;
-}
 } // namespace
 
 auto tProvenanceFromGlb = test("AssetProvenance/readsWhatAGlbRecords") = []
@@ -96,7 +92,7 @@ auto tProvenanceEncoders = test("AssetProvenance/readsTheEncoders") = []
 
 auto tProvenanceFromGltf = test("AssetProvenance/readsWhatAGltfRecords") = []
 {
-    auto gltf = bytesOf(documentWithProvenance);
+    auto gltf = copyBytes(documentWithProvenance);
     auto provenance = readAssetProvenance(gltf);
 
     check(provenance.has_value());
@@ -110,7 +106,7 @@ auto tProvenanceMissing = test("AssetProvenance/noneWhereNothingIsRecorded") = [
         R"({"asset":{"version":"2.0","extras":{"blenderVersion":"5.3.1"}}})");
     auto truncated = makeGlbHoldingJson(std::string {documentWithProvenance});
     truncated.resize(30);
-    auto notJson = bytesOf("not json");
+    auto notJson = copyBytes("not json");
 
     check(!readAssetProvenance(plain).has_value());
     check(!readAssetProvenance(otherExtras).has_value());

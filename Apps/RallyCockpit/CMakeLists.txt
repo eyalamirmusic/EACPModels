@@ -19,3 +19,4 @@ blender_export_assets(RallyCockpit
 
 eacp_set_gui_subsystem(RallyCockpit)
 set_default_target_setting(RallyCockpit)
+eacp_enable_unity_build(RallyCockpit)

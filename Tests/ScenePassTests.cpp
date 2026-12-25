@@ -18,7 +18,7 @@ namespace ScenePassTests
 {
 namespace
 {
-constexpr auto viewSize = 256;
+constexpr auto scenePassViewSize = 256;
 
 struct LayeredView final : GPUView
 {
@@ -26,7 +26,7 @@ struct LayeredView final : GPUView
         : gpuModel(GpuModel::upload(model))
     {
         setSampleCount(1);
-        setBounds({0.f, 0.f, viewSize, viewSize});
+        setBounds({0.f, 0.f, scenePassViewSize, scenePassViewSize});
         camera.yaw = 0.5f;
         camera.pitch = 0.3f;
         camera.distance = 5.f;

@@ -1,3 +1,5 @@
+#include "RenderTestHelpers.h"
+
 #include <EACPModels/Lighting/Directions.h>
 #include <EACPModels/Lighting/SpecularBrdf.h>
 #include <EACPModelsRender/EACPModelsRender.h>
@@ -17,8 +19,10 @@ using namespace nano;
 using namespace EACPModels;
 using namespace EACPModels::Render;
 using namespace eacp::GPU;
-using namespace eacp::Graphics;
-using namespace eacp::Testing;
+using namespace RenderTestHelpers;
+using eacp::Graphics::Color;
+using eacp::Graphics::Image;
+using eacp::Testing::isNearColor;
 
 namespace
 {
@@ -154,11 +158,6 @@ bool near(const Vec3& a, const Vec3& b, float tolerance)
 {
     return std::abs(a.x - b.x) <= tolerance && std::abs(a.y - b.y) <= tolerance
            && std::abs(a.z - b.z) <= tolerance;
-}
-
-bool hasDevice()
-{
-    return Device::shared().isValid();
 }
 
 CubePrefilterSettings smallPrefilter(bool useGpuMipGeneration)

@@ -8,7 +8,8 @@ using namespace nano;
 using namespace EACPModels;
 using namespace EACPModels::Render;
 using namespace EACPModels::Controls;
-using namespace eacp::Graphics;
+using eacp::Graphics::Point;
+using eacp::Graphics::View;
 
 namespace
 {

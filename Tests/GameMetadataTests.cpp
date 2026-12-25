@@ -1,3 +1,5 @@
+#include "TestHelpers.h"
+
 #include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
@@ -12,15 +14,11 @@
 
 using namespace nano;
 using namespace EACPModels;
+using namespace TestHelpers;
 namespace Base64 = eacp::Base64;
 
 namespace
 {
-Span<const std::uint8_t> asBytes(std::string_view data)
-{
-    return {reinterpret_cast<const std::uint8_t*>(data.data()), data.size()};
-}
-
 bool isNear(const Vec3& a, const Vec3& b, float tolerance = 1e-4f)
 {
     return length(a - b) < tolerance;

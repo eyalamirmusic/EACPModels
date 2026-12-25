@@ -1,3 +1,5 @@
+#include "TestHelpers.h"
+
 #include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
@@ -15,16 +17,12 @@
 
 using namespace nano;
 using namespace EACPModels;
+using namespace TestHelpers;
 namespace Base64 = eacp::Base64;
 namespace Files = eacp::Files;
 
 namespace
 {
-Span<const std::uint8_t> bytesOf(std::string_view data)
-{
-    return {reinterpret_cast<const std::uint8_t*>(data.data()), data.size()};
-}
-
 template <typename T>
 void append(std::string& data, T value)
 {
@@ -38,20 +36,10 @@ std::string dataUri(std::string_view data)
     return "data:application/octet-stream;base64," + Base64::encode(data);
 }
 
-bool contains(std::string_view text, std::string_view part)
-{
-    return text.find(part) != std::string_view::npos;
-}
-
 bool hasWarning(const Model& model, std::string_view warning)
 {
     return std::find(model.warnings.begin(), model.warnings.end(), warning)
            != model.warnings.end();
-}
-
-bool near(const Vec3& a, const Vec3& b, float tolerance)
-{
-    return length(a - b) <= tolerance;
 }
 
 // One triangle of ushort positions (padded to 8 bytes each) and byte normals
@@ -165,7 +153,7 @@ std::string extensionDocument(std::string_view extension, bool required)
 
 auto tQuantizedTriangle = test("Quantization/positionsAndNormals") = []
 {
-    auto result = importGltf(bytesOf(quantizedTriangle(5120, quantizationRequired)));
+    auto result = importGltf(asBytes(quantizedTriangle(5120, quantizationRequired)));
     check(result.model.has_value(), result.error);
     if (!result.model)
         return;
@@ -186,7 +174,7 @@ auto tQuantizedTriangle = test("Quantization/positionsAndNormals") = []
 
 auto tQuantizedUndeclared = test("Quantization/undeclaredWarns") = []
 {
-    auto result = importGltf(bytesOf(quantizedTriangle(5120, "")));
+    auto result = importGltf(asBytes(quantizedTriangle(5120, "")));
     check(result.model.has_value(), result.error);
     if (result.model)
         check(
@@ -196,7 +184,7 @@ auto tQuantizedUndeclared = test("Quantization/undeclaredWarns") = []
 
 auto tQuantizedInvalid = test("Quantization/unsignedNormalRejected") = []
 {
-    auto result = importGltf(bytesOf(quantizedTriangle(5121, quantizationRequired)));
+    auto result = importGltf(asBytes(quantizedTriangle(5121, quantizationRequired)));
     check(!result.model.has_value());
     check(result.error == "Invalid vertex attribute format", result.error);
 };
@@ -204,7 +192,7 @@ auto tQuantizedInvalid = test("Quantization/unsignedNormalRejected") = []
 auto tMeshoptCorrupt = test("Meshopt/corruptDataFails") = []
 {
     auto zeros = std::string(16, '\0');
-    auto result = importGltf(bytesOf(meshoptDocument(zeros, 16)));
+    auto result = importGltf(asBytes(meshoptDocument(zeros, 16)));
     check(!result.model.has_value());
     check(result.error == "Corrupt meshopt compressed data", result.error);
 };
@@ -212,7 +200,7 @@ auto tMeshoptCorrupt = test("Meshopt/corruptDataFails") = []
 auto tMeshoptOutOfRange = test("Meshopt/sourceOutOfRangeFails") = []
 {
     auto zeros = std::string(16, '\0');
-    auto result = importGltf(bytesOf(meshoptDocument(zeros, 64)));
+    auto result = importGltf(asBytes(meshoptDocument(zeros, 64)));
     check(!result.model.has_value());
     check(contains(result.error, "out of range"), result.error);
 };
@@ -220,14 +208,14 @@ auto tMeshoptOutOfRange = test("Meshopt/sourceOutOfRangeFails") = []
 auto tMeshoptFallbackRead = test("Meshopt/uncompressedFallbackViewFails") = []
 {
     auto zeros = std::string(16, '\0');
-    auto result = importGltf(bytesOf(meshoptDocument(zeros, 16, true)));
+    auto result = importGltf(asBytes(meshoptDocument(zeros, 16, true)));
     check(!result.model.has_value());
     check(contains(result.error, "fallback"), result.error);
 };
 
 auto tInstancingInline = test("Instancing/transformsAndBounds") = []
 {
-    auto result = importGltf(bytesOf(instancedDocument()));
+    auto result = importGltf(asBytes(instancedDocument()));
     check(result.model.has_value(), result.error);
     if (!result.model)
         return;
@@ -259,13 +247,13 @@ auto tUnsupportedCompression = test("Extensions/byDemandReportedCleanly") = []
 {
     for (auto extension: {"KHR_draco_mesh_compression", "EXT_texture_webp"})
     {
-        auto required = importGltf(bytesOf(extensionDocument(extension, true)));
+        auto required = importGltf(asBytes(extensionDocument(extension, true)));
         check(!required.model.has_value());
         check(contains(required.error, "Unsupported required extension"));
         check(contains(required.error, extension), required.error);
         check(contains(required.error, "not supported"), required.error);
 
-        auto optional = importGltf(bytesOf(extensionDocument(extension, false)));
+        auto optional = importGltf(asBytes(extensionDocument(extension, false)));
         check(optional.model.has_value(), optional.error);
         if (optional.model)
             check(hasWarning(*optional.model,
@@ -286,7 +274,7 @@ auto tUnsupportedCompression = test("Extensions/byDemandReportedCleanly") = []
                           "KHR_texture_basisu",
                           "KHR_xmp_json_ld"})
     {
-        auto result = importGltf(bytesOf(extensionDocument(extension, true)));
+        auto result = importGltf(asBytes(extensionDocument(extension, true)));
         check(result.model.has_value(), result.error);
         if (result.model)
             check(result.model->warnings.empty());
@@ -596,7 +584,7 @@ auto tMeshoptExtName = test("Meshopt/extAndKhrNamesAgree") = []
          at = json.find("KHR_meshopt_compression", at))
         json.replace(at, 3, "EXT");
 
-    auto ext = importGltf(bytesOf(json), path.parentDirectory());
+    auto ext = importGltf(asBytes(json), path.parentDirectory());
     auto khr = loadModel(path);
     check(ext.model.has_value(), ext.error);
     if (!ext.model || !khr)

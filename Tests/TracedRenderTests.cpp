@@ -1,6 +1,7 @@
 #include "GoldenImages.h"
 #include "GoldenScenes.h"
 #include "LargeShaderDevice.h"
+#include "RenderTestHelpers.h"
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
@@ -23,6 +24,7 @@
 using namespace nano;
 using namespace EACPModels;
 using namespace EACPModels::Render;
+using namespace RenderTestHelpers;
 using eacp::GPU::Device;
 using eacp::Graphics::Image;
 
@@ -62,11 +64,6 @@ Rendered renderFrames(const Model& model,
     return {image, view.renderer.tracedLighting().result() != nullptr};
 }
 
-float brightnessAt(const Image& image, const SceneCamera& camera, const Vec3& point)
-{
-    return brightness(pixelAt(image, camera.viewProjection(1.f), point));
-}
-
 // How many pixels of the column's top half sit between a fifth and four
 // fifths of the way from its darkest to its brightest: the width of the
 // edge it crosses there.
@@ -96,7 +93,7 @@ int edgeWidthOf(const Image& image, int column)
     return width;
 }
 
-void checkGolden(const Image& image, std::string_view name)
+void checkTracedGolden(const Image& image, std::string_view name)
 {
     GoldenImages::saveRender(image, name);
 
@@ -350,7 +347,7 @@ auto tTracedOcclusion = test("TracedRender/ambientOcclusionDarkensUnderTheCube")
 
     auto change = brightnessChange(off.image, on.image, 0.02f);
     check(change.largestBrightening < 0.03f, "occlusion only takes light away");
-    checkGolden(on.image, "TracedAmbientOcclusion");
+    checkTracedGolden(on.image, "TracedAmbientOcclusion");
 };
 
 auto tTracedSwap = test("TracedRender/aModelReplacedInPlaceIsTracedAfresh") = []
@@ -438,7 +435,7 @@ auto tTracedShadow = test("TracedRender/rectLightCastsASoftTracedShadow") = []
     auto deep = brightnessChange(off.image, on.image, 0.2f);
     check(change.darkened > deep.darkened, "a penumbra around the umbra");
     check(change.largestBrightening < 0.03f, "shadows only take light away");
-    checkGolden(on.image, "TracedRectShadow");
+    checkTracedGolden(on.image, "TracedRectShadow");
 };
 
 auto tTracedReflections = test("TracedRender/aMirrorFloorReflectsTheCube") = []
@@ -480,7 +477,7 @@ auto tTracedReflections = test("TracedRender/aMirrorFloorReflectsTheCube") = []
                    - brightnessAt(off.image, camera, cube))
               < 0.03f,
           "the diffuse cube itself is unchanged");
-    checkGolden(on.image, "TracedReflections");
+    checkTracedGolden(on.image, "TracedReflections");
 };
 
 auto tCutOutReflections =
@@ -560,7 +557,7 @@ auto tLightShafts = test("TracedRender/lightShaftsBrightenTheAir") = []
           eacp::Strings::format("most of the view gains haze: {:.3f}",
                                 change.changed));
     check(change.darkened < 0.01f, "haze only adds light");
-    checkGolden(on.image, "LightShafts");
+    checkTracedGolden(on.image, "LightShafts");
 };
 
 auto tSpotShafts = test("TracedRender/lightShaftsFromEverySpot") = []
@@ -626,7 +623,7 @@ auto tDepthOfField = test("TracedRender/depthOfFieldBlursOutOfFocus") = []
     check(widthOn >= widthOff + 3,
           eacp::Strings::format(
               "the edge spreads: {} -> {} pixels", widthOff, widthOn));
-    checkGolden(on.image, "DepthOfField");
+    checkTracedGolden(on.image, "DepthOfField");
 };
 
 auto tGlassReflects = test("TracedRender/glassReflectsWhatIsBehindTheCamera") = []
@@ -753,7 +750,7 @@ auto tGlobalIllumination =
           "a tier without global illumination keeps the environment's light");
 
     GoldenImages::saveRender(off.image, "TracedGlobalIlluminationOff");
-    checkGolden(on.image, "TracedGlobalIllumination");
+    checkTracedGolden(on.image, "TracedGlobalIllumination");
 };
 
 auto tTraceMaterialAverages =

@@ -1,3 +1,5 @@
+#include "TestHelpers.h"
+
 #include <EACPModelsBlocks/EACPModelsBlocks.h>
 
 #include <NanoTest/NanoTest.h>
@@ -8,6 +10,7 @@
 using namespace nano;
 using namespace EACPModels;
 using namespace EACPModels::Blocks;
+using namespace TestHelpers;
 using eacp::Maths::nearlyEqual;
 
 namespace TemporalTests
@@ -28,12 +31,6 @@ Vec2 pixelOf(const Mat4& projection, const Vec3& point)
     auto x = clip.x / clip.w;
     auto y = clip.y / clip.w;
     return {(x * 0.5f + 0.5f) * targetWidth, (0.5f - y * 0.5f) * targetHeight};
-}
-
-bool nearVec3(const Vec3& a, const Vec3& b, float allowed)
-{
-    return nearlyEqual(a.x, b.x, allowed) && nearlyEqual(a.y, b.y, allowed)
-           && nearlyEqual(a.z, b.z, allowed);
 }
 } // namespace
 } // namespace TemporalTests
@@ -178,7 +175,7 @@ auto tGradingOff = test("BlocksGrading/disabledOrNeutralGradingLeavesTheColour")
 
     auto neutral = ColourGradingSettings {};
     neutral.enabled = true;
-    check(nearVec3(gradeColour(colour, neutral), colour, 1e-5f));
+    check(nearPerAxis(gradeColour(colour, neutral), colour, 1e-5f));
 };
 
 auto tGradingWheels =
@@ -187,21 +184,22 @@ auto tGradingWheels =
     auto lift = ColourGradingSettings {};
     lift.enabled = true;
     lift.lift = {0.1f, 0.1f, 0.1f};
-    check(nearVec3(gradeColour({0.f, 0.f, 0.f}, lift), {0.1f, 0.1f, 0.1f}, 1e-5f));
-    check(nearVec3(gradeColour({1.f, 1.f, 1.f}, lift), {1.f, 1.f, 1.f}, 1e-5f));
+    check(
+        nearPerAxis(gradeColour({0.f, 0.f, 0.f}, lift), {0.1f, 0.1f, 0.1f}, 1e-5f));
+    check(nearPerAxis(gradeColour({1.f, 1.f, 1.f}, lift), {1.f, 1.f, 1.f}, 1e-5f));
 
     auto gain = ColourGradingSettings {};
     gain.enabled = true;
     gain.gain = {0.5f, 1.f, 1.f};
-    check(nearVec3(gradeColour({1.f, 1.f, 1.f}, gain), {0.5f, 1.f, 1.f}, 1e-5f));
-    check(nearVec3(gradeColour({0.f, 0.f, 0.f}, gain), {0.f, 0.f, 0.f}, 1e-5f));
+    check(nearPerAxis(gradeColour({1.f, 1.f, 1.f}, gain), {0.5f, 1.f, 1.f}, 1e-5f));
+    check(nearPerAxis(gradeColour({0.f, 0.f, 0.f}, gain), {0.f, 0.f, 0.f}, 1e-5f));
 
     auto gamma = ColourGradingSettings {};
     gamma.enabled = true;
     gamma.gamma = {2.f, 2.f, 2.f};
     auto mid = gradeColour({0.25f, 0.25f, 0.25f}, gamma);
     check(nearlyEqual(mid.x, 0.5f, 1e-5f), "gamma 2 lifts the mid-tones");
-    check(nearVec3(gradeColour({1.f, 1.f, 1.f}, gamma), {1.f, 1.f, 1.f}, 1e-5f));
+    check(nearPerAxis(gradeColour({1.f, 1.f, 1.f}, gamma), {1.f, 1.f, 1.f}, 1e-5f));
 
     auto grey = ColourGradingSettings {};
     grey.enabled = true;
@@ -213,7 +211,7 @@ auto tGradingWheels =
     auto harder = ColourGradingSettings {};
     harder.enabled = true;
     harder.contrast = 2.f;
-    check(nearVec3(
+    check(nearPerAxis(
         gradeColour({0.5f, 0.5f, 0.5f}, harder), {0.5f, 0.5f, 0.5f}, 1e-5f));
     check(gradeColour({0.6f, 0.6f, 0.6f}, harder).x > 0.6f);
 };

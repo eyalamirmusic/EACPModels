@@ -1,3 +1,5 @@
+#include "TestHelpers.h"
+
 #include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
@@ -9,16 +11,11 @@
 
 using namespace nano;
 using namespace EACPModels;
+using namespace TestHelpers;
 using eacp::Maths::nearlyEqual;
 
 namespace
 {
-bool nearVec3(const Vec3& a, const Vec3& b, float allowed = 1e-5f)
-{
-    return nearlyEqual(a.x, b.x, allowed) && nearlyEqual(a.y, b.y, allowed)
-           && nearlyEqual(a.z, b.z, allowed);
-}
-
 Model modelWithScene()
 {
     auto model = Model {};
@@ -83,14 +80,14 @@ auto tMeshBounds = test("SceneBuilding/meshBoundsArePlacedByTheNode") = []
     auto worlds = worldMatrices(model);
 
     auto one = meshBounds(model, first, worlds);
-    check(nearVec3(one.minimum, {1.f, -1.f, 0.f}));
-    check(nearVec3(one.maximum, {3.f, 1.f, 0.f}));
+    check(nearPerAxis(one.minimum, {1.f, -1.f, 0.f}));
+    check(nearPerAxis(one.maximum, {3.f, 1.f, 0.f}));
     check(meshBounds(model, camera, worlds).empty());
     check(meshBounds(model, -1, worlds).empty());
 
     auto both = meshBoundsWithPrefix(model, "Qu", worlds);
-    check(nearVec3(both.minimum, {-4.f, -1.f, 0.f}));
-    check(nearVec3(both.maximum, {3.f, 1.f, 5.f}));
+    check(nearPerAxis(both.minimum, {-4.f, -1.f, 0.f}));
+    check(nearPerAxis(both.maximum, {3.f, 1.f, 5.f}));
     check(meshBoundsWithPrefix(model, "Column", worlds).empty());
 
     auto& instances = model.nodes[first].instances;
@@ -98,8 +95,8 @@ auto tMeshBounds = test("SceneBuilding/meshBoundsArePlacedByTheNode") = []
     instances.add(TRS {{6.f, 0.f, 0.f}, {}, {-2.f, 1.f, 1.f}});
 
     auto every = meshBounds(model, first, worlds);
-    check(nearVec3(every.minimum, {1.f, -1.f, -4.f}));
-    check(nearVec3(every.maximum, {10.f, 1.f, 0.f}));
+    check(nearPerAxis(every.minimum, {1.f, -1.f, -4.f}));
+    check(nearPerAxis(every.maximum, {10.f, 1.f, 0.f}));
 };
 
 auto tCameraPath = test("CameraPath/passesItsStopsAndClosesSmoothly") = []
@@ -112,9 +109,9 @@ auto tCameraPath = test("CameraPath/passesItsStopsAndClosesSmoothly") = []
 
     for (const auto& stop: path.stops)
     {
-        check(nearVec3(path.at(stop.seconds).eye, stop.eye, 1e-4f));
-        check(nearVec3(path.at(stop.seconds + 30.f).target, stop.target, 1e-3f));
-        check(nearVec3(path.at(stop.seconds - 20.f).focus, stop.focus, 1e-3f));
+        check(nearPerAxis(path.at(stop.seconds).eye, stop.eye, 1e-4f));
+        check(nearPerAxis(path.at(stop.seconds + 30.f).target, stop.target, 1e-3f));
+        check(nearPerAxis(path.at(stop.seconds - 20.f).focus, stop.focus, 1e-3f));
     }
 
     constexpr auto step = 1e-3f;
@@ -123,21 +120,21 @@ auto tCameraPath = test("CameraPath/passesItsStopsAndClosesSmoothly") = []
     {
         auto before = path.at(seam).eye - path.at(seam - step).eye;
         auto after = path.at(seam + step).eye - path.at(seam).eye;
-        check(nearVec3(before, after, 2e-5f));
+        check(nearPerAxis(before, after, 2e-5f));
     }
 
     check(nearlyEqual(path.at(9.5f).seconds, 9.5f, 1e-4f));
-    check(nearVec3(CameraPath {}.at(3.f).eye, {}));
+    check(nearPerAxis(CameraPath {}.at(3.f).eye, {}));
 };
 
 auto tCameraLookingAt = test("CameraPath/cameraLooksAtItsTarget") = []
 {
     auto camera = cameraLookingAt({1.f, 2.f, 3.f}, {1.f, 2.f, -4.f}, 0.8f);
-    check(nearVec3(camera.forward(), {0.f, 0.f, -1.f}));
+    check(nearPerAxis(camera.forward(), {0.f, 0.f, -1.f}));
     check(nearlyEqual(depthOf(camera, {9.f, 9.f, -2.f}), 5.f, 1e-4f));
 
     auto down = cameraLookingAt({0.f, 5.f, 0.f}, {}, 0.8f);
-    check(nearVec3(down.forward(), {0.f, -1.f, 0.f}));
+    check(nearPerAxis(down.forward(), {0.f, -1.f, 0.f}));
 };
 
 auto tQuadCounts = test("Quads/appendQuadAddsTwoTrianglesAndBounds") = []
@@ -170,7 +167,7 @@ auto tParallelogram = test("Quads/parallelogramFacesAcrossCrossUp") = []
         primitive, {0.f, 0.f, 0.f}, {2.f, 0.f, 0.f}, {0.f, 0.f, -3.f});
 
     check(primitive.vertices.size() == 4);
-    check(nearVec3(primitive.vertices[0].normal, {0.f, 1.f, 0.f}));
+    check(nearPerAxis(primitive.vertices[0].normal, {0.f, 1.f, 0.f}));
     check(primitive.vertices[0].tangent == Vec4 {1.f, 0.f, 0.f, 1.f});
     check(primitive.vertices[2].position == Vec3 {2.f, 0.f, -3.f});
 };
@@ -269,7 +266,7 @@ auto tLightBuilders = test("Lights/buildersAimAndScaleTheLight") = []
 {
     auto sun = makeSunLight({0.f, -2.f, 0.f});
     check(sun.type == LightType::Directional);
-    check(nearVec3(sun.direction, {0.f, -1.f, 0.f}));
+    check(nearPerAxis(sun.direction, {0.f, -1.f, 0.f}));
     check(nearlyEqual(sun.intensity, 3.f));
 
     auto point = makePointLight({1.f, 2.f, 3.f}, 5.f);
@@ -278,7 +275,7 @@ auto tLightBuilders = test("Lights/buildersAimAndScaleTheLight") = []
 
     auto spot = makeSpotLight({0.f, 4.f, 0.f}, {0.f, 0.f, 0.f});
     check(spot.type == LightType::Spot);
-    check(nearVec3(spot.direction, {0.f, -1.f, 0.f}));
+    check(nearPerAxis(spot.direction, {0.f, -1.f, 0.f}));
     check(nearlyEqual(spot.outerConeAngle, 0.8f));
 
     check(lightTypeName(LightType::Spot) == "spot");
@@ -295,8 +292,8 @@ auto tPlaceLight = test("Lights/placeLightUsesTheNodeOriginAndMinusZ") = []
     auto placed = placeLight(light, world);
 
     check(placed.type == LightType::Spot);
-    check(nearVec3(placed.position, {1.f, 2.f, 3.f}));
-    check(nearVec3(placed.direction, {0.f, 0.f, -1.f}));
+    check(nearPerAxis(placed.position, {1.f, 2.f, 3.f}));
+    check(nearPerAxis(placed.direction, {0.f, 0.f, -1.f}));
     check(nearlyEqual(placed.range, 0.f));
 };
 
@@ -310,7 +307,7 @@ auto tAddLightNode = test("SceneBuilding/addLightNodeIsGatheredOnceRooted") = []
 
     model.scenes[0].roots.add(node);
     auto lights = gatherSceneLights(model);
-    check(lights.size() == 1 && nearVec3(lights[0].position, {0.f, 3.f, 0.f}));
+    check(lights.size() == 1 && nearPerAxis(lights[0].position, {0.f, 3.f, 0.f}));
 };
 
 auto tLightShadowProperty =
@@ -341,7 +338,7 @@ auto tFindNode = test("SceneBuilding/findNodeAndMeshCentre") = []
 
     auto worlds = worldMatrices(model);
     auto centre = meshCentre(model, quad, worlds);
-    check(centre.has_value() && nearVec3(*centre, {5.f, 0.f, 0.f}));
+    check(centre.has_value() && nearPerAxis(*centre, {5.f, 0.f, 0.f}));
     check(!meshCentre(model, -1, worlds).has_value());
 };
 
@@ -412,8 +409,8 @@ auto tInstanceRepeats =
 
     auto bounds = sceneBounds(merged);
     auto before = sceneBounds(model);
-    check(nearVec3(bounds.minimum, before.minimum)
-          && nearVec3(bounds.maximum, before.maximum));
+    check(nearPerAxis(bounds.minimum, before.minimum)
+          && nearPerAxis(bounds.maximum, before.maximum));
 };
 
 auto tFirstCamera = test("SceneCamera/firstCameraNodeAndCameraAtNode") = []
@@ -431,9 +428,9 @@ auto tFirstCamera = test("SceneCamera/firstCameraNodeAndCameraAtNode") = []
 
     if (camera)
     {
-        check(nearVec3(camera->eye, {0.f, 1.f, 4.f}));
+        check(nearPerAxis(camera->eye, {0.f, 1.f, 4.f}));
         check(nearlyEqual(camera->verticalFov, 0.6f));
-        check(nearVec3(camera->forward(), {0.f, 0.f, -1.f}));
+        check(nearPerAxis(camera->forward(), {0.f, 0.f, -1.f}));
     }
 
     check(!cameraAtNode(model, 0, worlds).has_value());

@@ -10,7 +10,7 @@ using namespace EACPModels;
 
 namespace
 {
-bool near(float a, float b, float tolerance = 1e-4f)
+bool roughlyNear(float a, float b, float tolerance = 1e-4f)
 {
     return std::abs(a - b) <= tolerance;
 }
@@ -76,17 +76,18 @@ auto tSplits = test("Shadows/cascadeSplitsRunFromNearToFar") = []
 {
     auto splits = cascadeSplits(0.1f, 100.f, 4, 0.75f);
     check(splits.size() == 5);
-    check(near(splits.front(), 0.1f) && near(splits.back(), 100.f));
+    check(roughlyNear(splits.front(), 0.1f) && roughlyNear(splits.back(), 100.f));
 
     for (int i = 1; i < splits.size(); ++i)
         check(splits[i] > splits[i - 1]);
 
     auto uniform = cascadeSplits(0.f + 1.f, 9.f, 4, 0.f);
-    check(near(uniform[1], 3.f) && near(uniform[2], 5.f) && near(uniform[3], 7.f));
+    check(roughlyNear(uniform[1], 3.f) && roughlyNear(uniform[2], 5.f)
+          && roughlyNear(uniform[3], 7.f));
 
     auto logarithmic = cascadeSplits(1.f, 16.f, 4, 1.f);
-    check(near(logarithmic[1], 2.f) && near(logarithmic[2], 4.f)
-          && near(logarithmic[3], 8.f));
+    check(roughlyNear(logarithmic[1], 2.f) && roughlyNear(logarithmic[2], 4.f)
+          && roughlyNear(logarithmic[3], 8.f));
 
     check(cascadeSplits(1.f, 10.f, 9, 0.5f).size() == maxShadowCascades + 1);
 };
@@ -109,14 +110,16 @@ auto tShadowDistance = test("Shadows/cascadesReachTheFarEndOfTheScene") = []
 {
     auto camera = lookingAt({0.f, 1.5f, 6.f}, {0.f, 1.5f, 0.f});
     auto farthestCorner = length(Vec3 {4.f, -0.1f, -4.1f} - camera.eye);
-    check(near(shadowDistanceFor(camera, roomBounds(), 0.f), farthestCorner, 1e-3f));
+    check(roughlyNear(
+        shadowDistanceFor(camera, roomBounds(), 0.f), farthestCorner, 1e-3f));
 
     auto turned = lookingAt(camera.eye, {-3.f, 0.f, 6.f});
-    check(near(shadowDistanceFor(turned, roomBounds(), 0.f), farthestCorner, 1e-3f));
-    check(near(shadowDistanceFor(camera, roomBounds(), 4.f), 4.f));
+    check(roughlyNear(
+        shadowDistanceFor(turned, roomBounds(), 0.f), farthestCorner, 1e-3f));
+    check(roughlyNear(shadowDistanceFor(camera, roomBounds(), 4.f), 4.f));
 
     camera.farPlane = 3.f;
-    check(near(shadowDistanceFor(camera, roomBounds(), 0.f), 3.f));
+    check(roughlyNear(shadowDistanceFor(camera, roomBounds(), 0.f), 3.f));
 };
 
 auto tCoverage = test("Shadows/cascadesCoverTheirFrustumSlices") = []
@@ -134,7 +137,7 @@ auto tCoverage = test("Shadows/cascadesCoverTheirFrustumSlices") = []
 
     for (int i = 0; i < cascades.size(); ++i)
     {
-        check(near(cascades[i].farDistance, splits[i + 1]));
+        check(roughlyNear(cascades[i].farDistance, splits[i + 1]));
 
         for (const auto& corner:
              sliceCorners(camera, aspect, splits[i], splits[i + 1]))
@@ -199,7 +202,7 @@ auto tRotation = test("Shadows/cascadeSizeIgnoresWhereTheCameraLooks") = []
         lookingAt(eye, {-3.f, 0.5f, 0.f}), 1.5f, sun, roomBounds(), settings);
 
     for (int i = 0; i < first.size(); ++i)
-        check(near(first[i].texelWorldSize, turned[i].texelWorldSize, 1e-6f));
+        check(roughlyNear(first[i].texelWorldSize, turned[i].texelWorldSize, 1e-6f));
 };
 
 auto tPaddedCascades = test("Shadows/paddedCascadesCoverTheViewAsItMoves") = []
@@ -239,9 +242,10 @@ auto tPaddedCascades = test("Shadows/paddedCascadesCoverTheViewAsItMoves") = []
 
     settings.padding = 0.f;
     auto tight = fitAt({0.f, 1.5f, 2.f});
-    check(near(tight[0].texelWorldSize, first[0].texelWorldSize, 1e-7f),
+    check(roughlyNear(tight[0].texelWorldSize, first[0].texelWorldSize, 1e-7f),
           "the near cascades keep their texels");
-    check(near(tight[3].texelWorldSize * 1.05f, first[3].texelWorldSize, 1e-6f));
+    check(roughlyNear(
+        tight[3].texelWorldSize * 1.05f, first[3].texelWorldSize, 1e-6f));
 };
 
 auto tPointFaces = test("Shadows/pointShadowFacesDrawWhatTheCubeSamples") = []
@@ -260,17 +264,19 @@ auto tPointFaces = test("Shadows/pointShadowFacesDrawWhatTheCubeSamples") = []
             auto clip = transformPoint(matrix, point);
             auto u = clip.x * 0.5f + 0.5f;
             auto v = 0.5f - clip.y * 0.5f;
-            check(near(u, uv.x, 1e-4f) && near(v, uv.y, 1e-4f), "face pixel");
+            check(roughlyNear(u, uv.x, 1e-4f) && roughlyNear(v, uv.y, 1e-4f),
+                  "face pixel");
 
             auto offset = point - light;
             auto major = std::max(std::abs(offset.x),
                                   std::max(std::abs(offset.y), std::abs(offset.z)));
-            check(near(clip.z, pointShadowDepth(major, range), 1e-5f), "face depth");
+            check(roughlyNear(clip.z, pointShadowDepth(major, range), 1e-5f),
+                  "face depth");
         }
     }
 
-    check(near(pointShadowDepth(range.nearPlane, range), 0.f, 1e-6f));
-    check(near(pointShadowDepth(range.farPlane, range), 1.f, 1e-6f));
+    check(roughlyNear(pointShadowDepth(range.nearPlane, range), 0.f, 1e-6f));
+    check(roughlyNear(pointShadowDepth(range.farPlane, range), 1.f, 1e-6f));
 };
 
 auto tSpot = test("Shadows/spotShadowCoversTheCone") = []
@@ -282,7 +288,7 @@ auto tSpot = test("Shadows/spotShadowCoversTheCone") = []
 
     auto matrix = spotShadowViewProjection(light, range);
     auto along = transformPoint(matrix, light.position + light.direction * 2.f);
-    check(near(along.x, 0.f, 1e-4f) && near(along.y, 0.f, 1e-4f));
+    check(roughlyNear(along.x, 0.f, 1e-4f) && roughlyNear(along.y, 0.f, 1e-4f));
 
     // A point on the edge of the outer cone still lands inside the map.
     auto side = normalize(cross(light.direction, Vec3 {1.f, 0.f, 0.f}));
@@ -291,7 +297,7 @@ auto tSpot = test("Shadows/spotShadowCoversTheCone") = []
     check(insideClipBox(transformPoint(matrix, light.position + edge * 3.f)));
 
     light.range = 5.f;
-    check(near(localShadowRange(light, roomBounds()).farPlane, 5.f));
+    check(roughlyNear(localShadowRange(light, roomBounds()).farPlane, 5.f));
 };
 
 auto tSlots = test("Shadows/slotsFollowTheBudget") = []
@@ -344,13 +350,14 @@ auto tCameraFromNode = test("SceneCamera/aGltfCameraLooksDownItsNodesNegativeZ")
     auto world = Mat4::fromTRS({1.f, 2.f, 3.f}, turn, {2.f, 2.f, 2.f});
     auto camera = cameraFromNode(lens, world);
 
-    check(near(camera.verticalFov, 0.9f) && near(camera.nearPlane, 0.05f)
-          && near(camera.farPlane, 50.f));
+    check(roughlyNear(camera.verticalFov, 0.9f)
+          && roughlyNear(camera.nearPlane, 0.05f)
+          && roughlyNear(camera.farPlane, 50.f));
     check(length(camera.eye - Vec3 {1.f, 2.f, 3.f}) < 1e-5f);
     check(length(camera.forward() - Vec3 {-1.f, 0.f, 0.f}) < 1e-5f);
 
     auto ahead = transformPoint(camera.view, Vec3 {0.f, 2.f, 3.f});
-    check(near(ahead.z, -1.f, 1e-5f), "the node's scale is ignored");
+    check(roughlyNear(ahead.z, -1.f, 1e-5f), "the node's scale is ignored");
 
     auto infinite = Camera {};
     infinite.projection = Perspective {0.7f, std::nullopt, 0.1f, std::nullopt};

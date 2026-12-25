@@ -79,6 +79,10 @@ sections have the configure lines, the simulator test run and the
 Keep `EACP_UNITY_BUILD` off and pass it explicitly, as eacp's own CLAUDE.md
 says, so `compile_commands.json` keeps one entry per file.
 
+CI configures with `-DEACP_CI_BUILD=ON`, which builds the libraries, the apps
+and the tests as unity builds: the sources of a target share translation
+units, so a clash between two files shows up there and not in a plain build.
+
 ## Nightly tests
 
 CI runs `ctest -LE nightly` on pushes and pull requests, and every test on its
@@ -137,7 +141,7 @@ which fetch eacp themselves share one copy.
   Platform-specific ones carry the platform as a suffix, as in eacp:
   `Thing-Linux.cpp`, `-Windows`, `-macOS`, `-Apple` (`.mm` for Objective-C++).
 - Libraries call `set_default_target_setting` (warnings, LTO in Release) and
-  `add_ide_sources`.
+  `add_ide_sources`. Libraries and apps call `eacp_enable_unity_build`.
 - Apps stay thin: what a demo works out that another app could use goes in
   the libraries. Tests cover the libraries only; the apps are not tested.
 - Before writing a helper, check eacp's `Docs/Toolbox.md`: eacp probably has
@@ -163,8 +167,13 @@ Don't use comments unless absolutely needed. Use named functions to make code
 self documenting.
 
 Tests are NanoTest cases named `Group/whatItChecks`, registered as
-`auto tName = test("Group/name") = [] { check(...); };`, with file-local names
-unique within the target.
+`auto tName = test("Group/name") = [] { check(...); };`.
+
+File-local names (helpers, constants, types) are unique within their target,
+in tests and apps alike, and a file-level `using namespace` brings in no more
+than the file needs. A helper several test files share goes in its suite's
+header: `Tests/TestHelpers.h` (core), `RenderTestHelpers.h` (render) or
+`DeviceHelpers.h` (blocks).
 
 Enforced via `.clang-format` (a copy of eacp's):
 - Allman brace style

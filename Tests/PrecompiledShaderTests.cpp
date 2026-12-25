@@ -1,3 +1,5 @@
+#include "RenderTestHelpers.h"
+
 #include <EACPModelsRender/EACPModelsRender.h>
 #include <EACPModelsRender/Environment/AtmosphereBackgroundShaders.h>
 #include <EACPModelsRender/Environment/IblShaders.h>
@@ -20,14 +22,10 @@
 using namespace nano;
 using namespace EACPModels::Render;
 using namespace eacp::GPU;
+using RenderTestHelpers::hasDevice;
 
 namespace
 {
-bool hasDevice()
-{
-    return Device::shared().isValid();
-}
-
 // Metal and Vulkan build one blob per shader and specialise it with any
 // override values at load; D3D12, eacp's only backend on Windows, has a blob
 // per set of values a shader set lists, and compiles any other set from

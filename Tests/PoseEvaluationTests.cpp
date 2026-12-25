@@ -1,3 +1,5 @@
+#include "TestHelpers.h"
+
 #include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
@@ -8,10 +10,10 @@
 
 using namespace nano;
 using namespace EACPModels;
+using namespace TestHelpers;
 
 namespace
 {
-const auto halfRoot = std::sqrt(0.5f);
 const auto quarterTurnX = Quat {halfRoot, 0.f, 0.f, halfRoot};
 const auto quarterTurnY = Quat {0.f, halfRoot, 0.f, halfRoot};
 const auto eighthTurnSine = std::sin(0.25f * 3.14159265f);
@@ -20,16 +22,6 @@ constexpr auto bodyNode = 0;
 constexpr auto neckNode = 1;
 constexpr auto headNode = 2;
 constexpr auto skinnedNode = 3;
-
-bool near(float a, float b, float tolerance = 1e-5f)
-{
-    return std::fabs(a - b) < tolerance;
-}
-
-bool nearVec3(const Vec3& a, const Vec3& b, float tolerance = 1e-5f)
-{
-    return length(a - b) < tolerance;
-}
 
 Vec3 originOf(const Mat4& matrix)
 {
@@ -203,26 +195,25 @@ auto tClipTimes = test("PoseEvaluation/clipMatricesAtKnownTimes") = []
 
     const auto& rest = evaluator.evaluateClip(nod, 0.f);
     check(rest.getNodeCount() == 4);
-    check(nearVec3(originOf(rest.worldMatrixOf(headNode)), {0.f, 1.f, 1.5f}));
+    check(near(originOf(rest.worldMatrixOf(headNode)), {0.f, 1.f, 1.5f}));
 
     const auto& halfway = evaluator.evaluateClip(nod, 0.5f);
-    check(nearVec3(originOf(halfway.worldMatrixOf(headNode)),
-                   {0.f, 1.f - 0.5f * eighthTurnSine, 1.f + 0.5f * eighthTurnSine}));
+    check(near(originOf(halfway.worldMatrixOf(headNode)),
+               {0.f, 1.f - 0.5f * eighthTurnSine, 1.f + 0.5f * eighthTurnSine}));
 
     const auto& nodded = evaluator.evaluateClip(nod, 1.f);
-    check(nearVec3(originOf(nodded.worldMatrixOf(headNode)), {0.f, 0.5f, 1.f}));
-    check(nearVec3(originOf(nodded.matrixRelativeTo(headNode, bodyNode)),
-                   {0.f, -0.5f, 1.f}));
+    check(near(originOf(nodded.worldMatrixOf(headNode)), {0.f, 0.5f, 1.f}));
+    check(near(originOf(nodded.matrixRelativeTo(headNode, bodyNode)),
+               {0.f, -0.5f, 1.f}));
 
     auto placement = Mat4::translation({10.f, 0.f, 0.f});
-    check(nearVec3(originOf(nodded.worldMatrixOf(headNode, placement)),
-                   {10.f, 0.5f, 1.f}));
+    check(near(originOf(nodded.worldMatrixOf(headNode, placement)),
+               {10.f, 0.5f, 1.f}));
 
     auto headNormals = nodded.normalMatrixOf(headNode);
-    check(nearVec3(transformDirection(headNormals, {0.f, 0.f, 1.f}),
-                   {0.f, -1.f, 0.f}));
+    check(near(transformDirection(headNormals, {0.f, 0.f, 1.f}), {0.f, -1.f, 0.f}));
 
-    check(nearVec3(originOf(nodded.worldMatrixOf(99)), {}));
+    check(near(originOf(nodded.worldMatrixOf(99)), {}));
     check(evaluator.getEvaluatedPose().getNodeCount() == 4);
 };
 
@@ -233,10 +224,10 @@ auto tNormals = test("PoseEvaluation/normalMatricesAreInverseTranspose") = []
     auto stretched = Mat4::scale({2.f, 1.f, 1.f});
     auto normals = rest.normalMatrixOf(bodyNode, stretched);
 
-    check(nearVec3(normalize(transformDirection(normals, {1.f, 0.f, 0.f})),
-                   {1.f, 0.f, 0.f}));
-    check(nearVec3(normalize(transformDirection(normals, {1.f, 1.f, 0.f})),
-                   normalize(Vec3 {1.f, 2.f, 0.f})));
+    check(near(normalize(transformDirection(normals, {1.f, 0.f, 0.f})),
+               {1.f, 0.f, 0.f}));
+    check(near(normalize(transformDirection(normals, {1.f, 1.f, 0.f})),
+               normalize(Vec3 {1.f, 2.f, 0.f})));
 
     check(normalMatrixFor(Mat4::scale(0.f)) == Mat4 {});
     check(isMirroring(Mat4::scale({-1.f, 1.f, 1.f})));
@@ -251,9 +242,9 @@ auto tCrossfade = test("PoseEvaluation/crossfadesBlendBothClips") = []
     auto walk = findAnimation(model, "Walk");
 
     const auto& blended = evaluator.evaluateCrossfade(nod, 1.f, walk, 1.f, 0.5f);
-    check(nearVec3(originOf(blended.worldMatrixOf(bodyNode)), {2.f, 1.f, 0.f}));
-    check(nearVec3(originOf(blended.worldMatrixOf(headNode)),
-                   {2.f, 1.f - 0.5f * eighthTurnSine, 1.f + 0.5f * eighthTurnSine}));
+    check(near(originOf(blended.worldMatrixOf(bodyNode)), {2.f, 1.f, 0.f}));
+    check(near(originOf(blended.worldMatrixOf(headNode)),
+               {2.f, 1.f - 0.5f * eighthTurnSine, 1.f + 0.5f * eighthTurnSine}));
 
     auto player = AnimationPlayer {model};
     player.play(nod);
@@ -276,23 +267,23 @@ auto tOverride = test("PoseEvaluation/overridesComposeBeforeChildren") = []
     pose.locals[bodyNode].rotation = quarterTurnY;
 
     const auto& turned = evaluator.evaluate(pose);
-    check(nearVec3(transformDirection(turned.worldMatrixOf(headNode), {0, 0, 1}),
-                   {1.f, 0.f, 0.f}));
+    check(near(transformDirection(turned.worldMatrixOf(headNode), {0, 0, 1}),
+               {1.f, 0.f, 0.f}));
 
     check(evaluator.setOverride("Neck", facingWorldForwards));
     check(evaluator.hasOverride(neckNode));
     check(!evaluator.setOverride("Tail", facingWorldForwards));
 
     const auto& facing = evaluator.evaluate(pose);
-    check(nearVec3(transformDirection(facing.worldMatrixOf(headNode), {0, 0, 1}),
-                   {0.f, 0.f, 1.f}));
-    check(nearVec3(transformDirection(facing.worldMatrixOf(neckNode), {1, 0, 0}),
-                   {1.f, 0.f, 0.f}));
-    check(nearVec3(originOf(facing.worldMatrixOf(neckNode)), {1.f, 1.f, 0.f}),
+    check(near(transformDirection(facing.worldMatrixOf(headNode), {0, 0, 1}),
+               {0.f, 0.f, 1.f}));
+    check(near(transformDirection(facing.worldMatrixOf(neckNode), {1, 0, 0}),
+               {1.f, 0.f, 0.f}));
+    check(near(originOf(facing.worldMatrixOf(neckNode)), {1.f, 1.f, 0.f}),
           "the neck keeps its place on the turned body; only its turn is replaced");
-    check(nearVec3(originOf(facing.worldMatrixOf(headNode)), {1.f, 1.f, 0.5f}));
-    check(nearVec3(facing.locals[neckNode].rotation * Vec3 {1.f, 0.f, 0.f},
-                   {0.f, 0.f, 1.f}),
+    check(near(originOf(facing.worldMatrixOf(headNode)), {1.f, 1.f, 0.5f}));
+    check(near(facing.locals[neckNode].rotation * Vec3 {1.f, 0.f, 0.f},
+               {0.f, 0.f, 1.f}),
           "the local the override returned is kept");
     check(near(pose.locals[neckNode].rotation.w, 1.f),
           "the input pose is untouched");
@@ -305,12 +296,12 @@ auto tOverride = test("PoseEvaluation/overridesComposeBeforeChildren") = []
                               return moved;
                           });
     const auto& raised = evaluator.evaluate(pose);
-    check(nearVec3(originOf(raised.worldMatrixOf(headNode)), {1.5f, 2.f, 0.f}));
+    check(near(originOf(raised.worldMatrixOf(headNode)), {1.5f, 2.f, 0.f}));
 
     evaluator.clearOverride(neckNode);
     check(!evaluator.hasOverride(neckNode));
     const auto& cleared = evaluator.evaluate(pose);
-    check(nearVec3(originOf(cleared.worldMatrixOf(headNode)), {1.5f, 1.f, 0.f}));
+    check(near(originOf(cleared.worldMatrixOf(headNode)), {1.5f, 1.f, 0.f}));
 
     auto ignored = Vector<NodeOverride> {};
     ignored.add(NodeOverride {42});
@@ -426,7 +417,7 @@ auto tTwoBoneRig = test("PoseEvaluation/twoBoneRigBendsAtTheMiddle") = []
     };
 
     const auto& start = evaluator.evaluateClip(bend, 0.f);
-    check(nearVec3(originOf(start.worldMatrixOf(upper)), {0.f, 1.f, 0.f}, 1e-4f));
+    check(near(originOf(start.worldMatrixOf(upper)), {0.f, 1.f, 0.f}, 1e-4f));
     check(foldAngleDegrees(start) < 0.1f);
     check(start.skinPaletteOf(skinnedMesh).size() == 2);
 
@@ -438,7 +429,7 @@ auto tTwoBoneRig = test("PoseEvaluation/twoBoneRigBendsAtTheMiddle") = []
                1.f,
                1e-4f),
           "the lower bone keeps its length");
-    check(!nearVec3(originOf(middle.worldMatrixOf(upper)), {0.f, 1.f, 0.f}, 1e-3f),
+    check(!near(originOf(middle.worldMatrixOf(upper)), {0.f, 1.f, 0.f}, 1e-3f),
           "the lower bone tilts");
 
     const auto& end = evaluator.evaluateClip(bend, duration);

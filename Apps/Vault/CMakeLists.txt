@@ -25,3 +25,4 @@ blender_export_assets(Vault
 
 eacp_set_gui_subsystem(Vault)
 set_default_target_setting(Vault)
+eacp_enable_unity_build(Vault)

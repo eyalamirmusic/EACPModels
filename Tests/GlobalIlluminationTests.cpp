@@ -22,7 +22,7 @@ namespace
 {
 namespace Overlay = TracedOverlayScene;
 
-constexpr auto side = Overlay::side;
+constexpr auto pictureSide = Overlay::side;
 constexpr auto half = 2.f;
 constexpr auto convergedFrames = 300;
 
@@ -122,10 +122,10 @@ Vector<Vec4> tracedRecords(const Room& room,
     check(rendered && traced.result() != nullptr, "traced");
 
     if (traced.result() == nullptr)
-        return Vector<Vec4>(side * side * tracedLightingRecordCount);
+        return Vector<Vec4>(pictureSide * pictureSide * tracedLightingRecordCount);
 
     return Overlay::recordsOf(*traced.result(),
-                              side * side * tracedLightingRecordCount);
+                              pictureSide * pictureSide * tracedLightingRecordCount);
 }
 
 Vec3 bouncedAt(const Vector<Vec4>& records, int pixel)
@@ -138,17 +138,17 @@ Vec3 meanBounced(const Vector<Vec4>& records)
 {
     auto sum = Vec3 {};
 
-    for (int pixel = 0; pixel < side * side; ++pixel)
+    for (int pixel = 0; pixel < pictureSide * pictureSide; ++pixel)
         sum = sum + bouncedAt(records, pixel);
 
-    return sum * (1.f / static_cast<float>(side * side));
+    return sum * (1.f / static_cast<float>(pictureSide * pictureSide));
 }
 
 float greenest(const Vector<Vec4>& records)
 {
     auto most = 0.f;
 
-    for (int pixel = 0; pixel < side * side; ++pixel)
+    for (int pixel = 0; pixel < pictureSide * pictureSide; ++pixel)
         most = std::max(most, bouncedAt(records, pixel).y);
 
     return most;
@@ -188,14 +188,14 @@ Vec3 referenceBounced(const Room& room)
     auto sum = Vec3 {};
     auto count = 0;
 
-    for (int y = 1; y < side; y += 4)
-        for (int x = 1; x < side; x += 4)
+    for (int y = 1; y < pictureSide; y += 4)
+        for (int x = 1; x < pictureSide; x += 4)
             for (int sample = 0; sample < perPixel; ++sample)
             {
-                auto view = camera.rayThrough(x, y, side, side);
+                auto view = camera.rayThrough(x, y, pictureSide, pictureSide);
                 auto along = half / dot(view.direction, camera.forward);
                 auto random =
-                    traceRandomPair(static_cast<std::uint32_t>(y * side + x),
+                    traceRandomPair(static_cast<std::uint32_t>(y * pictureSide + x),
                                     static_cast<std::uint32_t>(sample),
                                     0u,
                                     9u);
@@ -363,7 +363,7 @@ auto tOthersUntouched = test("GlobalIllumination/theOtherEffectsStayAsTheyWere")
     auto neutral = true;
     auto bounced = 0.f;
 
-    for (int pixel = 0; pixel < side * side; ++pixel)
+    for (int pixel = 0; pixel < pictureSide * pictureSide; ++pixel)
     {
         auto first = pixel * tracedLightingRecordCount;
         auto equal = [&](int record)

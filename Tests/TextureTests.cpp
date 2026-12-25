@@ -1,3 +1,5 @@
+#include "TestHelpers.h"
+
 #include <EACPModels/EACPModels.h>
 #include <EACPModels/Import/ImageDecode.h>
 
@@ -12,6 +14,7 @@
 
 using namespace nano;
 using namespace EACPModels;
+using namespace TestHelpers;
 namespace Base64 = eacp::Base64;
 
 namespace TextureTests
@@ -454,11 +457,6 @@ std::string basisuDocument(std::string_view basisuUri, bool withFallback)
     return json + "]}";
 }
 
-Span<const std::uint8_t> bytesOf(std::string_view text)
-{
-    return {reinterpret_cast<const std::uint8_t*>(text.data()), text.size()};
-}
-
 std::string ktx2Uri(const Bytes& file)
 {
     return "data:image/ktx2;base64," + base64Of(file);
@@ -468,7 +466,7 @@ std::string ktx2Uri(const Bytes& file)
 auto tGltfBasisu = test("Ktx2/gltfTextureReadsBasisuImage") = []
 {
     auto json = basisuDocument(ktx2Uri(decodedBase64(uastcRed)), false);
-    auto result = importGltf(bytesOf(json));
+    auto result = importGltf(asBytes(json));
     check(result.model.has_value(), result.error);
     if (!result.model)
         return;
@@ -482,7 +480,7 @@ auto tGltfBasisu = test("Ktx2/gltfTextureReadsBasisuImage") = []
 auto tGltfPrefersKtx2 = test("Ktx2/gltfPrefersKtx2OverFallback") = []
 {
     auto json = basisuDocument(ktx2Uri(ktx2File({}, threeLevelChain())), true);
-    auto result = importGltf(bytesOf(json));
+    auto result = importGltf(asBytes(json));
     check(result.model.has_value(), result.error);
     if (result.model)
         check(result.model->textures[0].imageIndex == 0);
@@ -493,12 +491,12 @@ auto tGltfFallback = test("Ktx2/gltfFallsBackWhereKtx2Fails") = []
     auto broken = ktx2File({}, threeLevelChain());
     broken.resize(90);
     auto json = basisuDocument(ktx2Uri(broken), true);
-    auto result = importGltf(bytesOf(json));
+    auto result = importGltf(asBytes(json));
     check(result.model.has_value(), result.error);
     if (result.model)
         check(result.model->textures[0].imageIndex == 1, "the PNG");
 
-    auto required = importGltf(bytesOf(basisuDocument(ktx2Uri(broken), false)));
+    auto required = importGltf(asBytes(basisuDocument(ktx2Uri(broken), false)));
     check(!required.model.has_value(), "no fallback to use");
 };
 

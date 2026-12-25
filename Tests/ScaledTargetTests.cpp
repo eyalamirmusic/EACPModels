@@ -20,8 +20,8 @@ using eacp::Graphics::Image;
 
 namespace
 {
-constexpr auto width = 320;
-constexpr auto height = 200;
+constexpr auto patternWidth = 320;
+constexpr auto patternHeight = 200;
 
 // Slow waves on the left and flat bands with a hard edge between them on the
 // right, the same picture at any resolution.
@@ -61,7 +61,10 @@ struct PatternView final : GPU::GPUView
     {
         setDepth(settings.depth);
         setSampleCount(settings.sampleCount);
-        setBounds({0.f, 0.f, static_cast<float>(width), static_cast<float>(height)});
+        setBounds({0.f,
+                   0.f,
+                   static_cast<float>(patternWidth),
+                   static_cast<float>(patternHeight)});
     }
 
     void render(GPU::Frame& frame) override
@@ -150,8 +153,8 @@ float smallestInBands(const Image& image)
 {
     auto smallest = 1.f;
 
-    for (int y = 0; y < height; ++y)
-        smallest = std::min(smallest, image.at(width * 3 / 4, y).r);
+    for (int y = 0; y < patternHeight; ++y)
+        smallest = std::min(smallest, image.at(patternWidth * 3 / 4, y).r);
 
     return smallest;
 }
@@ -160,8 +163,8 @@ float largestInBands(const Image& image)
 {
     auto largest = 0.f;
 
-    for (int y = 0; y < height; ++y)
-        largest = std::max(largest, image.at(width * 3 / 4, y).r);
+    for (int y = 0; y < patternHeight; ++y)
+        largest = std::max(largest, image.at(patternWidth * 3 / 4, y).r);
 
     return largest;
 }
@@ -181,7 +184,8 @@ auto tScaledFull = test("BlocksScaledTarget/fullScaleDrawsStraightToTheFrame") =
 
     check(!view.scaled.isScaled());
     check(view.scaled.getScene() == nullptr);
-    check(view.scaled.getInputSize() == Blocks::UpscaleSize {width, height});
+    check(view.scaled.getInputSize()
+          == Blocks::UpscaleSize {patternWidth, patternHeight});
     check(compare(direct, full).largest == 0.f);
 };
 
@@ -201,7 +205,7 @@ auto tScaledHalf = test("BlocksScaledTarget/halfScaleLooksLikeTheFullPicture") =
 
         check(view.scaled.isScaled());
         check(view.scaled.getInputSize()
-              == Blocks::UpscaleSize {width / 2, height / 2});
+              == Blocks::UpscaleSize {patternWidth / 2, patternHeight / 2});
 
         auto difference = compare(direct, half);
         check(difference.mean < 0.01f, describe(difference));
@@ -218,15 +222,15 @@ auto tScaledScene = test("BlocksScaledTarget/theBlocksSceneDrawsAtHalfScale") = 
         return;
 
     auto view = BlocksSceneDemo::BlocksSceneView {};
-    auto unset = view.renderImage(width * 2, height * 2);
+    auto unset = view.renderImage(patternWidth * 2, patternHeight * 2);
     check(!view.resolution.upscales(), "Auto draws a small view in full");
 
     view.resolution.setFixedScale(1.f);
-    auto full = view.renderImage(width * 2, height * 2);
+    auto full = view.renderImage(patternWidth * 2, patternHeight * 2);
     check(compare(unset, full).largest == 0.f);
 
     view.resolution.setFixedScale(0.5f);
-    auto half = view.renderImage(width * 2, height * 2);
+    auto half = view.renderImage(patternWidth * 2, patternHeight * 2);
     save(half, "SceneAtHalfScale");
     check(view.resolution.describe() == "50%: 320x200 (50%)");
 

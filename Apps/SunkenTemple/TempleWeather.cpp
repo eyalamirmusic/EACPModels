@@ -134,7 +134,7 @@ Blocks::AtmosphereLight mixed(const Blocks::AtmosphereLight& first,
         length(toward) > 1e-4f ? normalize(toward) : first.toward, one + two);
 }
 
-float stormShareOf(const TempleMoment& moment)
+float skyClosedShareOf(const TempleMoment& moment)
 {
     auto share = std::clamp((moment.overcast - 0.6f) / 0.4f, 0.f, 1.f);
     return share * share * (3.f - 2.f * share);
@@ -284,7 +284,7 @@ Vec2 TempleWeather::getWaterfallLanding() const
 void TempleWeather::follow(const TempleMoment& moment, float loopTime)
 {
     auto wind = windOf(moment);
-    storm = stormShareOf(moment);
+    storm = skyClosedShareOf(moment);
 
     for (auto* rain: {air.rain, air.farRain})
     {

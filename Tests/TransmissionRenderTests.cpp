@@ -1,5 +1,6 @@
 #include "GoldenImages.h"
 #include "LargeShaderDevice.h"
+#include "RenderTestHelpers.h"
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
@@ -16,6 +17,7 @@
 using namespace nano;
 using namespace EACPModels;
 using namespace EACPModels::Render;
+using namespace RenderTestHelpers;
 using eacp::GPU::Device;
 using eacp::GPU::Frame;
 using eacp::GPU::GPUView;
@@ -243,21 +245,11 @@ Color centreMean(const Image& image, int radius = 3)
     auto scale = 1.f / static_cast<float>(std::max(count, 1));
     return {sum.r * scale, sum.g * scale, sum.b * scale, 1.f};
 }
-
-float redness(const Color& colour)
-{
-    return colour.r - std::max(colour.g, colour.b);
-}
-
-bool hasDevice()
-{
-    return drawsLargeShaders();
-}
 } // namespace
 
 auto tBehindGlass = test("Transmission/objectBehindGlassShowsThrough") = []
 {
-    if (!hasDevice())
+    if (!drawsLargeShaders())
         return;
 
     auto withRed = renderGlass(glassScene(0.f, true), "GlassRedBehind");
@@ -273,7 +265,7 @@ auto tBehindGlass = test("Transmission/objectBehindGlassShowsThrough") = []
 auto tCopyOnlyWhenNeeded =
     test("Transmission/sceneCopiedOnlyForTransmissiveDraws") = []
 {
-    if (!hasDevice())
+    if (!drawsLargeShaders())
         return;
 
     auto withGlass = renderGlass(glassScene(0.f, true), "GlassRedBehind");
@@ -294,7 +286,7 @@ auto tCopyOnlyWhenNeeded =
 
 auto tRoughBlurs = test("Transmission/roughGlassBlursWhatIsBehind") = []
 {
-    if (!hasDevice())
+    if (!drawsLargeShaders())
         return;
 
     auto smooth = redness(
@@ -347,7 +339,7 @@ Model stripesUnderWater()
 
 auto tScreenEdge = test("Transmission/refractionPastTheScreenRepeatsNoEdge") = []
 {
-    if (!hasDevice())
+    if (!drawsLargeShaders())
         return;
 
     auto view = GlassView {stripesUnderWater()};
@@ -378,7 +370,7 @@ auto tScreenEdge = test("Transmission/refractionPastTheScreenRepeatsNoEdge") = [
 
 auto tVolumeScale = test("Transmission/thicknessFollowsNodeScale") = []
 {
-    if (!hasDevice())
+    if (!drawsLargeShaders())
         return;
 
     auto tintedGlass = [](float scale, std::string_view name)
@@ -401,7 +393,7 @@ auto tVolumeScale = test("Transmission/thicknessFollowsNodeScale") = []
 
 auto tInstanceScale = test("Transmission/thicknessFollowsInstanceScale") = []
 {
-    if (!hasDevice())
+    if (!drawsLargeShaders())
         return;
 
     auto tintedGlass =
@@ -436,7 +428,7 @@ auto tInstanceScale = test("Transmission/thicknessFollowsInstanceScale") = []
 
 auto tLightInFront = test("Transmission/lightInFrontShinesThroughRoughGlass") = []
 {
-    if (!hasDevice())
+    if (!drawsLargeShaders())
         return;
 
     auto model = glassScene(1.f, false);
@@ -454,7 +446,7 @@ auto tLightInFront = test("Transmission/lightInFrontShinesThroughRoughGlass") = 
 
 auto tLightBehind = test("Transmission/lightBehindShinesThroughSmoothGlass") = []
 {
-    if (!hasDevice())
+    if (!drawsLargeShaders())
         return;
 
     auto behind = lightFromCamera(4.f);
@@ -476,7 +468,7 @@ auto tLightBehind = test("Transmission/lightBehindShinesThroughSmoothGlass") = [
 auto tFrontLightShadowed =
     test("Transmission/occluderShadowsTheLightThroughGlass") = []
 {
-    if (!hasDevice())
+    if (!drawsLargeShaders())
         return;
 
     // A sun straight above rough glass, with or without an opaque ball
@@ -561,7 +553,7 @@ Model nestedGlassScene(bool withPane)
 
 auto tNestedGlass = test("Transmission/glassSeesGlassBehindIt") = []
 {
-    if (!hasDevice())
+    if (!drawsLargeShaders())
         return;
 
     auto nested = renderGlass(nestedGlassScene(true), "GlassInFrontOfRedGlass");
@@ -675,7 +667,7 @@ void checkPasses(const Shot& shot, int copies, int glassPasses)
 
 auto tGlassOutOfView = test("Transmission/glassOutOfViewCostsNoCopyOrPass") = []
 {
-    if (!hasDevice())
+    if (!drawsLargeShaders())
         return;
 
     auto model = glassAndFarSpheres();
@@ -700,7 +692,7 @@ auto tGlassOutOfView = test("Transmission/glassOutOfViewCostsNoCopyOrPass") = []
 
 auto tEmptyGlassLayer = test("Transmission/anEmptyLayerIsSkippedAlone") = []
 {
-    if (!hasDevice())
+    if (!drawsLargeShaders())
         return;
 
     // Instanced glass takes a layer of its own before it is culled.
@@ -770,7 +762,7 @@ int differingPixels(const Image& a, const Image& b)
 
 auto tRainOffUnchanged = test("RainOnGlass/offRendersAsBefore") = []
 {
-    if (!hasDevice())
+    if (!drawsLargeShaders())
         return;
 
     auto plain = renderRainyGlass(std::nullopt, 0.f, "RainPlainGlass");
@@ -785,7 +777,7 @@ auto tRainOffUnchanged = test("RainOnGlass/offRendersAsBefore") = []
 
 auto tRainBends = test("RainOnGlass/dropletsBendTheGlass") = []
 {
-    if (!hasDevice())
+    if (!drawsLargeShaders())
         return;
 
     auto plain = renderRainyGlass(std::nullopt, 0.f, "RainPlainGlass");
@@ -796,7 +788,7 @@ auto tRainBends = test("RainOnGlass/dropletsBendTheGlass") = []
 
 auto tRainMoves = test("RainOnGlass/dropletsMoveWithTime") = []
 {
-    if (!hasDevice())
+    if (!drawsLargeShaders())
         return;
 
     auto early = renderRainyGlass(heavyRain(), 0.f, "RainyGlass");

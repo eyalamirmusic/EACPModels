@@ -3,6 +3,7 @@ set(CMAKE_FOLDER Tests)
 find_package(NanoTest REQUIRED)
 
 set(NANO_TEST_GROUP_BY PREFIX)
+set(CMAKE_UNITY_BUILD ${EACP_UNITY_BUILD_TESTS})
 
 # Android runs the suites through adb on a device, which has none of the host's
 # paths, so there they read the copies RunOnAndroid.cmake pushes to it.

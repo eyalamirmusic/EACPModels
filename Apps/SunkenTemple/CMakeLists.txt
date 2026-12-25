@@ -62,3 +62,4 @@ blender_export_assets(SunkenTemple
 
 eacp_set_gui_subsystem(SunkenTemple)
 set_default_target_setting(SunkenTemple)
+eacp_enable_unity_build(SunkenTemple)

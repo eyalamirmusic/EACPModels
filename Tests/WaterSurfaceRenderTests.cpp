@@ -1,5 +1,6 @@
 #include "GoldenImages.h"
 #include "LargeShaderDevice.h"
+#include "RenderTestHelpers.h"
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsBlocks/Water/RippleSimulation.h>
@@ -18,6 +19,7 @@
 using namespace nano;
 using namespace EACPModels;
 using namespace EACPModels::Render;
+using namespace RenderTestHelpers;
 using eacp::GPU::Frame;
 using eacp::Graphics::Color;
 using eacp::Graphics::Image;
@@ -452,11 +454,6 @@ struct PoolView final : GPU::GPUView
     int stepsPerFrame = 1;
     int stepIndex = 0;
 };
-
-float redness(const Color& colour)
-{
-    return colour.r - std::max(colour.g, colour.b);
-}
 
 float blueness(const Color& colour)
 {
