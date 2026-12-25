@@ -272,7 +272,7 @@ auto tCausticRing = test("Caustics/aDropThrowsABrightRing") = []
     check(std::abs(pool.around(2.7f, 1) - 1.f) < 0.05f, "still water beyond it");
 };
 
-auto tCausticCost = test("Caustics/costPerFrame") = []
+auto tCausticCost = test("Caustics/costPerFrame", Tags::nightly()) = []
 {
     if (!Device::shared().isValid())
         return;

@@ -356,7 +356,7 @@ auto tBetween = test("Atmosphere/betweenTwoSkiesTheLightChangesEvenly") = []
     }
 };
 
-auto tCost = test("Atmosphere/costIsReported") = []
+auto tCost = test("Atmosphere/costIsReported", Tags::nightly()) = []
 {
     auto sky = Atmosphere {};
     auto settings = sunAt(20.f);

@@ -11,15 +11,30 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  schedule:
+    - cron: '0 3 * * *'
 
 # A shader compiler's warning fails the lane: in eacp's build-time shader tool
 # and as a ShaderCompilationError at run time.
+# Every ctest step leaves out the labels in NIGHTLY_SKIPPED_LABELS: the tests
+# labelled nightly on pushes and pull requests, nothing ('^$' matches no
+# label) on the nightly schedule and a manual run.
+# NIGHTLY_SKIPPED_ARGUMENTS does the same for the suites the simulator runs whole.
+# Every ctest step's report lists the entries over 2 s and 5 s in the job
+# summary; FAIL_SLOW_TESTS 'ON' fails the job on an entry over 5 s.
 env:
   EACP_SHADER_WARNINGS_AS_ERRORS: '1'
+  NIGHTLY_SKIPPED_LABELS: >-
+    ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    && '^$' || 'nightly' }}
+  NIGHTLY_SKIPPED_ARGUMENTS: >-
+    ${{ (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
+    && '--exclude-tag nightly' || '' }}
+  FAIL_SLOW_TESTS: 'OFF'
 
-# A new push to a pull request cancels the run it supersedes. A push to main
-# gets a group of its own, so none of those is ever cancelled or left pending
-# behind another.
+# A new push to a pull request cancels the run it supersedes. Every other run,
+# a push to main or the nightly schedule, gets a group of its own, so none of
+# those is ever cancelled or left pending behind another.
 concurrency:
   group: build-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -246,6 +261,16 @@ jobs:
       - name: Test
         run: >
           ctest --test-dir build --output-on-failure -j 4 --timeout 300
+          -LE '${{ env.NIGHTLY_SKIPPED_LABELS }}' --output-junit ctest-test.xml
+
+      # The script is eacp's own, run from the checkout CPM configured with.
+      - name: Report slow tests
+        if: success() || failure()
+        shell: bash
+        run: |
+          eacp=$(sed -n 's/^eacp_SOURCE_DIR:STATIC=//p' build/CMakeCache.txt | tr -d '\r')
+          cmake -DDIR=build -DFAIL_OVER_LIMIT=${{ env.FAIL_SLOW_TESTS }} \
+            -P "$eacp/Scripts/SlowTests.cmake"
 
       # -DEACP_MODELS_BUILD_RENDER=OFF, as a game drawing with the blocks
       # alone configures it: everything that links the PBR renderer must stand
@@ -317,11 +342,10 @@ jobs:
 
       # The Vulkan 1.0 barrier, timestamp and submit calls a device without
       # VK_KHR_synchronization2 takes, on render passes: the combination a
-      # Mali-G71 runs. This and the pass below are left out of pull requests and
-      # run on main, which keeps both paths covered without lengthening a
-      # pull request's run.
+      # Mali-G71 runs. This and the pass below each run the whole suite serially,
+      # so they run on the nightly schedule and a manual run only.
       - name: Test the render suite on legacy barriers
-        if: matrix.vulkan && github.event_name != 'pull_request'
+        if: matrix.vulkan && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         env:
           EACP_VK_RENDER_PASSES: '1'
           EACP_VK_LEGACY_SYNC: '1'
@@ -330,7 +354,7 @@ jobs:
       # lavapipe is a 1.3 device; this forces the render-pass path a Vulkan 1.1
       # device takes, so both paths stay covered.
       - name: Test the render suite on render passes
-        if: matrix.vulkan && github.event_name != 'pull_request'
+        if: matrix.vulkan && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         env:
           EACP_VK_RENDER_PASSES: '1'
         run: build/Tests/EACPModelsRenderTests
@@ -439,6 +463,7 @@ jobs:
             set +e
             xcrun simctl spawn "$SIMULATOR_UDID" \
               "$PWD/build/Tests/$suite.app/$suite" \
+              ${{ env.NIGHTLY_SKIPPED_ARGUMENTS }} \
               2>&1 | tee "$suite.log"
             status=${PIPESTATUS[0]}
             set -e
@@ -634,7 +659,17 @@ jobs:
       # three processors each (Tests/CMakeLists.txt), so two draw at a time:
       # more starve each other's SwiftShader and miss the page's deadline.
       - name: Test
-        run: ctest --test-dir build --output-on-failure -j 6 --timeout 300
+        run: >
+          ctest --test-dir build --output-on-failure -j 6 --timeout 300
+          -LE '${{ env.NIGHTLY_SKIPPED_LABELS }}' --output-junit ctest-test.xml
+
+      - name: Report slow tests
+        if: success() || failure()
+        shell: bash
+        run: |
+          eacp=$(sed -n 's/^eacp_SOURCE_DIR:STATIC=//p' build/CMakeCache.txt | tr -d '\r')
+          cmake -DDIR=build -DFAIL_OVER_LIMIT=${{ env.FAIL_SLOW_TESTS }} \
+            -P "$eacp/Scripts/SlowTests.cmake"
 
   # The demos as one self-contained page each (CMake/WebPages.cmake), with an
   # index.html linking them: a Release build of the apps alone, beside the
@@ -733,19 +768,20 @@ jobs:
           if-no-files-found: error
 
       - name: Upload the pages for GitHub Pages
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        if: github.event_name != 'pull_request' && github.event_name != 'schedule' && github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: build/WebPages
 
-  # Publishes what the job above uploaded. Pull requests never get here.
+  # Publishes what the job above uploaded. Pull requests and the nightly
+  # schedule never get here.
   # Deployments queue rather than cancel one another, so the site always ends
   # at the newest push. The repository's Pages source must be "GitHub
   # Actions" (Settings, Pages).
   deploy-web-pages:
     name: Deploy the web pages
     needs: build-web-pages
-    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    if: github.event_name != 'pull_request' && github.event_name != 'schedule' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       pages: write
