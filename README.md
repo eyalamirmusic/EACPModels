@@ -1181,6 +1181,8 @@ Tests fetch pinned Khronos glTF sample models (CC0 and CC-BY 4.0 only) by
 default. CMake verifies their hashes and writes the credits and licenses to
 `build/Tests/Assets/ATTRIBUTION.md`. Pass
 `-DEACP_MODELS_FETCH_SAMPLE_ASSETS=OFF` to skip these downloads and tests.
+With `CPM_SOURCE_CACHE` set, the files are also kept there, in
+`khronos-samples`, so another build tree does not download them again.
 
 A game that draws with `eacp-models-blocks` or a renderer of its own can
 pass `-DEACP_MODELS_BUILD_RENDER=OFF` to leave out
