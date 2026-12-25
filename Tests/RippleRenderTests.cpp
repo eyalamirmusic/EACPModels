@@ -1,3 +1,4 @@
+#include "DeviceHelpers.h"
 #include "LargeShaderDevice.h"
 
 #include <EACPModelsBlocks/Water/RippleSampling.h>
@@ -15,6 +16,7 @@
 using namespace nano;
 using namespace EACPModels;
 using namespace EACPModels::Blocks;
+using namespace DeviceHelpers;
 using eacp::GPU::BufferUsage;
 using eacp::GPU::Device;
 
@@ -31,19 +33,6 @@ RippleSettings squarePool()
     settings.columns = 128;
     settings.rows = 128;
     return settings;
-}
-
-template <typename Record>
-void recordAndWait(Record&& record)
-{
-    auto commands = Device::shared().makeCommandBuffer();
-
-    {
-        auto pass = commands.beginCompute();
-        record(pass);
-    }
-
-    commands.commit();
 }
 
 void advanceFrames(RippleSimulation& ripples, int frames, float frameSeconds)

@@ -79,3 +79,4 @@ blender_export_assets(Raceway
 
 eacp_set_gui_subsystem(Raceway)
 set_default_target_setting(Raceway)
+eacp_enable_unity_build(Raceway)

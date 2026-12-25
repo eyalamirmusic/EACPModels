@@ -1,4 +1,5 @@
 #include "DrawnCorners.h"
+#include "TestHelpers.h"
 
 #include <EACPModels/EACPModels.h>
 
@@ -21,14 +22,10 @@ using eacp::TemporaryFile;
 using eacp::Time::MS;
 namespace Files = eacp::Files;
 using namespace EACPModels;
+using namespace TestHelpers;
 
 namespace
 {
-bool contains(std::string_view text, std::string_view part)
-{
-    return text.find(part) != std::string_view::npos;
-}
-
 FilePath missingBlender()
 {
     return FilePath::tempDirectory() / "no-such-folder" / "blender";
@@ -163,11 +160,6 @@ BlendImportOptions withFakeBlender()
     auto options = BlendImportOptions {};
     options.blender.explicitPath = fakeBlender();
     return options;
-}
-
-FilePath ownAsset(std::string_view name)
-{
-    return FilePath(EACP_MODELS_OWN_ASSET_DIRECTORY) / name;
 }
 
 // A .glb under a .blend name: what the fake Blender "exports" is the file.

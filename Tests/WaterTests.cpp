@@ -13,7 +13,7 @@ namespace WaterTests
 {
 namespace
 {
-bool near(double a, double b, double allowed)
+bool nearInDouble(double a, double b, double allowed)
 {
     return std::abs(a - b) <= allowed;
 }
@@ -51,7 +51,7 @@ auto tStableStep = test("Water/theStepStaysWithinTheCflLimit") = []
         }
 
     auto gentle = RippleSettings {};
-    check(near(rippleStepSeconds(gentle), 1.0 / 120.0, 1e-9),
+    check(nearInDouble(rippleStepSeconds(gentle), 1.0 / 120.0, 1e-9),
           "the defaults take the step asked for");
 };
 
@@ -62,7 +62,7 @@ auto tQuality = test("Water/qualityPicksSquareCellsInWholeGroups") = []
         auto settings = makeRippleSettings({1.f, 2.f}, {8.f, 12.f}, quality);
         auto cell = rippleCellSize(settings);
         check(settings.columns % 8 == 0 && settings.rows % 8 == 0);
-        check(near(cell.x / cell.y, 1.0, 0.1), "nearly square");
+        check(nearInDouble(cell.x / cell.y, 1.0, 0.1), "nearly square");
         check(settings.origin == Vec2 {1.f, 2.f});
         return settings.columns * settings.rows;
     };
@@ -106,7 +106,7 @@ auto tClock = test("Water/theSameTimeTakesTheSameStepsAtAnyFrameRate") = []
     check(clock.takeSteps(-1.0, step, 8) == 0);
     check(clock.takeSteps(std::numeric_limits<double>::quiet_NaN(), step, 8) == 0);
     check(clock.takeSteps(step * 0.25, step, 8) == 0);
-    check(near(clock.lagSeconds(step), step * 0.75, 1e-9));
+    check(nearInDouble(clock.lagSeconds(step), step * 0.75, 1e-9));
 };
 
 auto tDisturbances = test("Water/disturbancesKeepTheWaterTheyMoveWhenWidened") = []
@@ -115,9 +115,9 @@ auto tDisturbances = test("Water/disturbancesKeepTheWaterTheyMoveWhenWidened") =
     auto cell = rippleCellSize(settings);
     auto narrow = makeRippleDrop(settings, {0.f, 0.f}, 0.01f, 0.1f);
     check(narrow.has_value());
-    check(near(
+    check(nearInDouble(
         narrow->shape.x, std::max(cell.x, cell.y) * minRippleRadiusCells, 1e-6));
-    check(near(narrow->shape.y, 0.1 * 0.01 * 0.01 / 12.0, 1e-9));
+    check(nearInDouble(narrow->shape.y, 0.1 * 0.01 * 0.01 / 12.0, 1e-9));
 
     auto nan = std::numeric_limits<float>::quiet_NaN();
     check(!makeRippleDrop(settings, {nan, 0.f}, 0.2f, 0.1f).has_value());
@@ -129,6 +129,7 @@ auto tDisturbances = test("Water/disturbancesKeepTheWaterTheyMoveWhenWidened") =
           "a pointer that did not move");
 
     auto stroke = makeRippleStroke(settings, {0.f, 0.f}, {3.f, 4.f}, 0.2f, 0.1f);
-    check(stroke.has_value() && near(stroke->shape.z, 5.0, 1e-6));
-    check(near(stroke->path.z, 0.6, 1e-6) && near(stroke->path.w, 0.8, 1e-6));
+    check(stroke.has_value() && nearInDouble(stroke->shape.z, 5.0, 1e-6));
+    check(nearInDouble(stroke->path.z, 0.6, 1e-6)
+          && nearInDouble(stroke->path.w, 0.8, 1e-6));
 };

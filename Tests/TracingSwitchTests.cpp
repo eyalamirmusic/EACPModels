@@ -1,5 +1,6 @@
 #include "GoldenScenes.h"
 #include "LargeShaderDevice.h"
+#include "RenderTestHelpers.h"
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
@@ -22,8 +23,9 @@ namespace TracingSwitchTests
 {
 namespace
 {
-constexpr auto imageSize = 128;
-constexpr auto settleFrames = 4;
+using RenderTestHelpers::imageSize;
+
+constexpr auto switchSettleFrames = 4;
 constexpr auto longestWait = 200;
 
 RenderOptions tracing(RenderOptions options, bool on)
@@ -32,7 +34,7 @@ RenderOptions tracing(RenderOptions options, bool on)
     return options;
 }
 
-Model groundAndCubeBehindGlass()
+Model groundAndCubeHalfBehindGlass()
 {
     auto glass = Material {};
     glass.roughnessFactor = 0.f;
@@ -58,7 +60,7 @@ Model groundAndCubeBehindGlass()
     return model;
 }
 
-SceneCamera frontCamera()
+SceneCamera raisedCamera()
 {
     auto orbit = OrbitCamera {};
     orbit.target = {0.f, 0.5f, 0.f};
@@ -73,13 +75,13 @@ SceneCamera frontCamera()
 OwningPointer<ModelImageView> makeView(const RenderOptions& options, bool waits)
 {
     auto view = makeOwned<ModelImageView>(
-        GpuModel::upload(groundAndCubeBehindGlass()), frontCamera(), options);
+        GpuModel::upload(groundAndCubeHalfBehindGlass()), raisedCamera(), options);
     view->renderer.setEnvironment(EnvironmentLighting::neutral());
     view->renderer.setWaitsForRayTracing(waits);
     return view;
 }
 
-Image drawFrames(ModelImageView& view, int frames = settleFrames)
+Image drawFrames(ModelImageView& view, int frames = switchSettleFrames)
 {
     auto image = Image {};
 
@@ -188,7 +190,7 @@ Vector<float> readProbe(const Renderer& renderer)
     return values;
 }
 
-float largestDifference(const Vector<float>& a, const Vector<float>& b)
+float largestValueDifference(const Vector<float>& a, const Vector<float>& b)
 {
     auto largest = 0.f;
 
@@ -209,7 +211,7 @@ void checkProbeOfUntracedStart(const ModelImageView& view, const Model& model)
     check(!wanted.empty() && captured.size() == wanted.size(), "both are captured");
 
     if (captured.size() == wanted.size())
-        check(largestDifference(captured, wanted) < 0.002f,
+        check(largestValueDifference(captured, wanted) < 0.002f,
               "the probe is that of an untraced start");
 }
 
@@ -226,7 +228,7 @@ OwningPointer<ModelImageView> makeCapturingView()
 }
 
 void checkCaptureFinishes(ModelImageView& view,
-                          const Model& model = groundAndCubeBehindGlass())
+                          const Model& model = groundAndCubeHalfBehindGlass())
 {
     check(waitForSwitch(view) < longestWait, "the wait ends");
     check(view.renderer.reflectionProbe() != nullptr, "with the probe captured");
@@ -428,7 +430,7 @@ auto tSwitchProbe = test("TracingSwitch/capturesTheProbeOfAnUntracedStart") = []
         check(waits ? frames > cubeFaceCount : frames == 0,
               "a wait takes a face a frame");
         drawFrames(*view, 1);
-        checkProbeOfUntracedStart(*view, groundAndCubeBehindGlass());
+        checkProbeOfUntracedStart(*view, groundAndCubeHalfBehindGlass());
 
         const auto* probe = view->renderer.reflectionProbe();
         check(probe != nullptr && probe->captureCount() == 1, "in one capture");
@@ -471,7 +473,7 @@ auto tSwitchProbeModel =
     if (!drawsLargeShaders())
         return;
 
-    auto other = groundAndCubeBehindGlass();
+    auto other = groundAndCubeHalfBehindGlass();
     other.materials[0].baseColourFactor = {0.9f, 0.2f, 0.1f, 1.f};
 
     auto view = makeCapturingView();

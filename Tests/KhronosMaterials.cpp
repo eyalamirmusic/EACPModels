@@ -1,3 +1,5 @@
+#include "TestHelpers.h"
+
 #include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
@@ -8,6 +10,7 @@
 
 using namespace nano;
 using namespace EACPModels;
+using namespace TestHelpers;
 
 #ifdef EACP_MODELS_SAMPLE_DIRECTORY
 namespace
@@ -48,15 +51,6 @@ int primitiveCount(const Model& model)
         count += mesh.primitives.size();
 
     return count;
-}
-
-const Material* materialNamed(const Model& model, std::string_view name)
-{
-    for (const auto& material: model.materials)
-        if (material.name == name)
-            return &material;
-
-    return nullptr;
 }
 
 bool hasTexture(const TextureSlot& slot)

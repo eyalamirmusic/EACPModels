@@ -1,3 +1,5 @@
+#include "TestHelpers.h"
+
 #include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
@@ -10,21 +12,11 @@
 
 using namespace nano;
 using namespace EACPModels;
+using namespace TestHelpers;
 
 namespace
 {
-const auto halfRoot = std::sqrt(0.5f);
 const auto quarterTurnZ = Quat {0.f, 0.f, halfRoot, halfRoot};
-
-bool near(float a, float b, float tolerance = 1e-5f)
-{
-    return std::fabs(a - b) < tolerance;
-}
-
-bool nearVec3(const Vec3& a, const Vec3& b, float tolerance = 1e-5f)
-{
-    return length(a - b) < tolerance;
-}
 
 bool nearWeights(const Vector<float>& values, const Vector<float>& expected)
 {
@@ -150,39 +142,34 @@ Model morphModel()
     model.nodes.add(Node {});
     return model;
 }
-
-Span<const std::uint8_t> bytes(std::string_view data)
-{
-    return {reinterpret_cast<const std::uint8_t*>(data.data()), data.size()};
-}
 } // namespace
 
 auto tStep = test("AnimationSampling/stepHoldsPreviousKey") = []
 {
     auto sampler = threeKeyTranslation(Interpolation::Step);
-    check(nearVec3(sampleVec3(sampler, 0.5f), {0, 0, 0}));
-    check(nearVec3(sampleVec3(sampler, 1.f), {10, 20, 30}));
-    check(nearVec3(sampleVec3(sampler, 1.99f), {10, 20, 30}));
-    check(nearVec3(sampleVec3(sampler, 2.f), {5, 5, 5}));
+    check(near(sampleVec3(sampler, 0.5f), {0, 0, 0}));
+    check(near(sampleVec3(sampler, 1.f), {10, 20, 30}));
+    check(near(sampleVec3(sampler, 1.99f), {10, 20, 30}));
+    check(near(sampleVec3(sampler, 2.f), {5, 5, 5}));
 };
 
 auto tLinear = test("AnimationSampling/linearInterpolatesComponents") = []
 {
     auto sampler = threeKeyTranslation(Interpolation::Linear);
-    check(nearVec3(sampleVec3(sampler, 0.25f), {2.5f, 5.f, 7.5f}));
-    check(nearVec3(sampleVec3(sampler, 1.f), {10, 20, 30}));
-    check(nearVec3(sampleVec3(sampler, 1.5f), {7.5f, 12.5f, 17.5f}));
+    check(near(sampleVec3(sampler, 0.25f), {2.5f, 5.f, 7.5f}));
+    check(near(sampleVec3(sampler, 1.f), {10, 20, 30}));
+    check(near(sampleVec3(sampler, 1.5f), {7.5f, 12.5f, 17.5f}));
 };
 
 auto tClamp = test("AnimationSampling/clampsOutsideKeyframes") = []
 {
     auto sampler = threeKeyTranslation(Interpolation::Linear);
-    check(nearVec3(sampleVec3(sampler, -1.f), {0, 0, 0}));
-    check(nearVec3(sampleVec3(sampler, 5.f), {5, 5, 5}));
+    check(near(sampleVec3(sampler, -1.f), {0, 0, 0}));
+    check(near(sampleVec3(sampler, 5.f), {5, 5, 5}));
 
     auto single = makeSampler(Interpolation::Linear, {1.f}, 3, {4, 5, 6});
-    check(nearVec3(sampleVec3(single, 0.f), {4, 5, 6}));
-    check(nearVec3(sampleVec3(single, 3.f), {4, 5, 6}));
+    check(near(sampleVec3(single, 0.f), {4, 5, 6}));
+    check(near(sampleVec3(single, 3.f), {4, 5, 6}));
 };
 
 auto tCubic = test("AnimationSampling/cubicSplineHermite") = []
@@ -192,10 +179,10 @@ auto tCubic = test("AnimationSampling/cubicSplineHermite") = []
                     {0.f, 2.f},
                     3,
                     {0, 0, 0, 1, 7, 0, 2, 0, 0, -1, 0, 0, 3, 7, 0, 0, 0, 0});
-    check(nearVec3(sampleVec3(sampler, 0.f), {1, 7, 0}));
-    check(nearVec3(sampleVec3(sampler, 0.5f), {1.96875f, 7, 0}));
-    check(nearVec3(sampleVec3(sampler, 1.f), {2.75f, 7, 0}));
-    check(nearVec3(sampleVec3(sampler, 2.f), {3, 7, 0}));
+    check(near(sampleVec3(sampler, 0.f), {1, 7, 0}));
+    check(near(sampleVec3(sampler, 0.5f), {1.96875f, 7, 0}));
+    check(near(sampleVec3(sampler, 1.f), {2.75f, 7, 0}));
+    check(near(sampleVec3(sampler, 2.f), {3, 7, 0}));
 };
 
 auto tCubicRotation = test("AnimationSampling/cubicRotationIsNormalised") = []
@@ -207,7 +194,7 @@ auto tCubicRotation = test("AnimationSampling/cubicRotationIsNormalised") = []
                                                     q.x, q.y, q.z, q.w, 0, 0, 0, 0});
     auto rotation = sampleRotation(sampler, 0.5f);
     check(isUnit(rotation));
-    check(nearVec3(rotation * Vec3 {1, 0, 0}, {halfRoot, halfRoot, 0}));
+    check(near(rotation * Vec3 {1, 0, 0}, {halfRoot, halfRoot, 0}));
 };
 
 auto tShortestPath = test("AnimationSampling/slerpTakesShortestPath") = []
@@ -217,8 +204,8 @@ auto tShortestPath = test("AnimationSampling/slerpTakesShortestPath") = []
         Interpolation::Linear, {0.f, 1.f}, 4, {0, 0, 0, 1, -q.x, -q.y, -q.z, -q.w});
     auto rotation = sampleRotation(sampler, 0.5f);
     check(isUnit(rotation));
-    check(nearVec3(rotation * Vec3 {1, 0, 0}, {halfRoot, halfRoot, 0}));
-    check(nearVec3(sampleRotation(sampler, 1.f) * Vec3 {1, 0, 0}, {0, 1, 0}));
+    check(near(rotation * Vec3 {1, 0, 0}, {halfRoot, halfRoot, 0}));
+    check(near(sampleRotation(sampler, 1.f) * Vec3 {1, 0, 0}, {0, 1, 0}));
 };
 
 auto tStepRotation = test("AnimationSampling/stepRotation") = []
@@ -226,8 +213,8 @@ auto tStepRotation = test("AnimationSampling/stepRotation") = []
     auto q = quarterTurnZ;
     auto sampler = makeSampler(
         Interpolation::Step, {0.f, 1.f}, 4, {0, 0, 0, 1, q.x, q.y, q.z, q.w});
-    check(nearVec3(sampleRotation(sampler, 0.9f) * Vec3 {1, 0, 0}, {1, 0, 0}));
-    check(nearVec3(sampleRotation(sampler, 1.f) * Vec3 {1, 0, 0}, {0, 1, 0}));
+    check(near(sampleRotation(sampler, 0.9f) * Vec3 {1, 0, 0}, {1, 0, 0}));
+    check(near(sampleRotation(sampler, 1.f) * Vec3 {1, 0, 0}, {0, 1, 0}));
 };
 
 auto tDuration = test("AnimationSampling/duration") = []
@@ -244,16 +231,16 @@ auto tRestPose = test("AnimationPose/startsAtRest") = []
     auto model = skinnedModel();
     auto pose = restPose(model);
     check(pose.locals.size() == 3);
-    check(nearVec3(pose.locals[0].translation, {5, 0, 0}));
-    check(nearVec3(pose.locals[2].translation, {0, 1, 0}));
+    check(near(pose.locals[0].translation, {5, 0, 0}));
+    check(near(pose.locals[2].translation, {0, 1, 0}));
 };
 
 auto tApply = test("AnimationPose/applyAnimationOverridesChannels") = []
 {
     auto model = twoClipModel();
     auto pose = animatedPose(model, model.animations[0], 1.f);
-    check(nearVec3(pose.locals[0].translation, {1, 0, 0}));
-    check(nearVec3(pose.locals[0].scale, {1, 1, 1}));
+    check(near(pose.locals[0].translation, {1, 0, 0}));
+    check(near(pose.locals[0].scale, {1, 1, 1}));
 };
 
 auto tBlend = test("AnimationPose/crossfadeBlendsPoses") = []
@@ -261,7 +248,7 @@ auto tBlend = test("AnimationPose/crossfadeBlendsPoses") = []
     auto model = twoClipModel();
     auto pose = crossfadedPose(
         model, model.animations[0], 1.f, model.animations[1], 0.f, 0.25f);
-    check(nearVec3(pose.locals[0].translation, {3.25f, 0, 0}));
+    check(near(pose.locals[0].translation, {3.25f, 0, 0}));
 
     auto from = Pose {};
     from.locals.add(TRS {});
@@ -271,8 +258,8 @@ auto tBlend = test("AnimationPose/crossfadeBlendsPoses") = []
     to.weights[0] = {1.f};
 
     auto blended = blendPoses(from, to, 0.5f);
-    check(nearVec3(blended.locals[0].rotation * Vec3 {1, 0, 0},
-                   {halfRoot, halfRoot, 0}));
+    check(
+        near(blended.locals[0].rotation * Vec3 {1, 0, 0}, {halfRoot, halfRoot, 0}));
     check(nearWeights(blended.weights[0], {0.5f, 0.5f}));
 };
 
@@ -292,13 +279,13 @@ auto tHierarchy = test("AnimationHierarchy/worldMatrices") = []
 
     auto rest = worldMatrices(model);
     check(rest.size() == 2);
-    check(nearVec3(transformPoint(rest[0], {0, 0, 0}), {1, 0, 0}));
-    check(nearVec3(transformPoint(rest[1], {1, 0, 0}), {1, 3, 0}));
+    check(near(transformPoint(rest[0], {0, 0, 0}), {1, 0, 0}));
+    check(near(transformPoint(rest[1], {1, 0, 0}), {1, 3, 0}));
 
     auto pose = restPose(model);
     pose.locals[0].rotation = {};
     auto animated = worldMatrices(model, pose);
-    check(nearVec3(transformPoint(animated[1], {1, 0, 0}), {4, 0, 0}));
+    check(near(transformPoint(animated[1], {1, 0, 0}), {4, 0, 0}));
 };
 
 auto tPaletteWorld = test("AnimationSkin/paletteInWorldSpace") = []
@@ -308,13 +295,13 @@ auto tPaletteWorld = test("AnimationSkin/paletteInWorldSpace") = []
     auto restWorlds = worldMatrices(model, pose);
     auto atRest = jointMatrices(model, 0, restWorlds);
     check(atRest.size() == 2);
-    check(nearVec3(transformPoint(atRest[1], {0, 2, 0}), {0, 2, 0}));
+    check(near(transformPoint(atRest[1], {0, 2, 0}), {0, 2, 0}));
 
     pose.locals[2].rotation = quarterTurnZ;
     auto worlds = worldMatrices(model, pose);
     auto palette = jointMatrices(model, 0, worlds);
-    check(nearVec3(transformPoint(palette[0], {0, 2, 0}), {0, 2, 0}));
-    check(nearVec3(transformPoint(palette[1], {0, 2, 0}), {-1, 1, 0}));
+    check(near(transformPoint(palette[0], {0, 2, 0}), {0, 2, 0}));
+    check(near(transformPoint(palette[1], {0, 2, 0}), {-1, 1, 0}));
 };
 
 auto tPaletteMesh = test("AnimationSkin/paletteRelativeToMeshNode") = []
@@ -324,8 +311,8 @@ auto tPaletteMesh = test("AnimationSkin/paletteRelativeToMeshNode") = []
     pose.locals[2].rotation = quarterTurnZ;
     auto worlds = worldMatrices(model, pose);
     auto palette = jointMatrices(model, 0, worlds, 0);
-    check(nearVec3(transformPoint(palette[1], {0, 2, 0}), {-6, 1, 0}));
-    check(nearVec3(transformPoint(worlds[0] * palette[1], {0, 2, 0}), {-1, 1, 0}));
+    check(near(transformPoint(palette[1], {0, 2, 0}), {-6, 1, 0}));
+    check(near(transformPoint(worlds[0] * palette[1], {0, 2, 0}), {-1, 1, 0}));
     check(jointMatrices(model, 3, worlds).empty());
 };
 
@@ -338,11 +325,11 @@ auto tSkeletonSegments = test("AnimationSkin/skeletonSegmentsFollowJoints") = []
 
     auto joints = jointPositions(model, worlds);
     check(joints.size() == 2);
-    check(nearVec3(joints[0], {0, 0, 2}) && nearVec3(joints[1], {0, 1, 2}));
+    check(near(joints[0], {0, 0, 2}) && near(joints[1], {0, 1, 2}));
 
     auto bones = boneSegments(model, worlds);
     check(bones.size() == 1);
-    check(nearVec3(bones[0].head, {0, 0, 2}) && nearVec3(bones[0].tail, {0, 1, 2}));
+    check(near(bones[0].head, {0, 0, 2}) && near(bones[0].tail, {0, 1, 2}));
 };
 
 auto tPosedBounds = test("AnimationSkin/posedBoundsSkinsVertices") = []
@@ -362,12 +349,12 @@ auto tPosedBounds = test("AnimationSkin/posedBoundsSkinsVertices") = []
     primitive.vertices.add(tip);
 
     auto rest = posedBounds(model, restPose(model));
-    check(nearVec3(rest.minimum, {0, 0, 0}) && nearVec3(rest.maximum, {0, 2, 0}));
+    check(near(rest.minimum, {0, 0, 0}) && near(rest.maximum, {0, 2, 0}));
 
     auto pose = restPose(model);
     pose.locals[2].rotation = quarterTurnZ;
     auto bent = posedBounds(model, pose);
-    check(nearVec3(bent.minimum, {-1, 0, 0}) && nearVec3(bent.maximum, {0, 1, 0}));
+    check(near(bent.minimum, {-1, 0, 0}) && near(bent.maximum, {0, 1, 0}));
 };
 
 auto tMorphDefaults = test("AnimationMorph/weightsFromMeshAndNode") = []
@@ -409,7 +396,7 @@ auto tPlayerLoops = test("AnimationPlayer/loops") = []
     player.play(0);
     player.update(2.5f);
     check(near(player.getTime(), 0.5f));
-    check(nearVec3(player.evaluate(model).locals[0].translation, {0.5f, 0, 0}));
+    check(near(player.evaluate(model).locals[0].translation, {0.5f, 0, 0}));
 };
 
 auto tPlayerClamps = test("AnimationPlayer/clampsWithoutLooping") = []
@@ -420,7 +407,7 @@ auto tPlayerClamps = test("AnimationPlayer/clampsWithoutLooping") = []
     player.play(0);
     player.update(2.5f);
     check(near(player.getTime(), 2.f));
-    check(nearVec3(player.evaluate(model).locals[0].translation, {2, 0, 0}));
+    check(near(player.evaluate(model).locals[0].translation, {2, 0, 0}));
 };
 
 auto tPlayerReverse = test("AnimationPlayer/reverseSpeedWraps") = []
@@ -463,11 +450,11 @@ auto tPlayerCrossfade = test("AnimationPlayer/crossfade") = []
 
     player.update(0.25f);
     check(near(player.getCrossfadeAmount(), 0.25f));
-    check(nearVec3(player.evaluate(model).locals[0].translation, {3.4375f, 0, 0}));
+    check(near(player.evaluate(model).locals[0].translation, {3.4375f, 0, 0}));
 
     player.update(1.f);
     check(!player.isCrossfading());
-    check(nearVec3(player.evaluate(model).locals[0].translation, {10, 0, 0}));
+    check(near(player.evaluate(model).locals[0].translation, {10, 0, 0}));
 };
 
 auto tPlayerEmpty = test("AnimationPlayer/noClipsGivesRestPose") = []
@@ -476,7 +463,7 @@ auto tPlayerEmpty = test("AnimationPlayer/noClipsGivesRestPose") = []
     auto player = AnimationPlayer(model);
     check(player.getClip() == -1);
     player.update(1.f);
-    check(nearVec3(player.evaluate(model).locals[0].translation, {5, 0, 0}));
+    check(near(player.evaluate(model).locals[0].translation, {5, 0, 0}));
 };
 
 auto tImportAnimation = test("GltfImporter/animationClips") = []
@@ -503,7 +490,7 @@ auto tImportAnimation = test("GltfImporter/animationClips") = []
             "channels":[{"sampler":0,"target":{"node":0,"path":"translation"}},
                         {"sampler":1,"target":{"node":0,"path":"scale"}}]}]})";
 
-    auto result = importGltf(bytes(json));
+    auto result = importGltf(asBytes(json));
     check(result.model.has_value(), result.error);
     if (!result.model)
         return;
@@ -522,14 +509,14 @@ auto tImportAnimation = test("GltfImporter/animationClips") = []
     check(near(animationDuration(animation), 1.f));
 
     auto pose = animatedPose(model, animation, 0.5f);
-    check(nearVec3(pose.locals[0].translation, {1, 2, 3}));
-    check(nearVec3(pose.locals[0].scale, {1, 1, 1}));
+    check(near(pose.locals[0].translation, {1, 2, 3}));
+    check(near(pose.locals[0].scale, {1, 1, 1}));
 };
 
 #ifdef EACP_MODELS_SAMPLE_DIRECTORY
 namespace
 {
-std::optional<Model> loadSample(const char* file)
+std::optional<Model> loadAnimatedSample(const char* file)
 {
     auto result = importGltf(FilePath(EACP_MODELS_SAMPLE_DIRECTORY) / file);
     check(result.model.has_value(), result.error);
@@ -559,7 +546,7 @@ bool paletteFinite(const Model& model, const Pose& pose)
 
 auto tSimpleSkin = test("KhronosAnimation/SimpleSkin") = []
 {
-    auto model = loadSample("SimpleSkin.gltf");
+    auto model = loadAnimatedSample("SimpleSkin.gltf");
     if (!model)
         return;
 
@@ -576,14 +563,14 @@ auto tSimpleSkin = test("KhronosAnimation/SimpleSkin") = []
     check(palette.size() == 2);
     if (palette.size() == 2)
     {
-        check(nearVec3(transformPoint(palette[1], {0, 2, 0}), {-1, 1, 0}, 1e-4f));
-        check(nearVec3(transformPoint(palette[0], {0, 2, 0}), {0, 2, 0}));
+        check(near(transformPoint(palette[1], {0, 2, 0}), {-1, 1, 0}, 1e-4f));
+        check(near(transformPoint(palette[0], {0, 2, 0}), {0, 2, 0}));
     }
 };
 
 auto tRiggedSimple = test("KhronosAnimation/RiggedSimple") = []
 {
-    auto model = loadSample("RiggedSimple.glb");
+    auto model = loadAnimatedSample("RiggedSimple.glb");
     if (!model || model->animations.empty())
         return;
 
@@ -595,7 +582,7 @@ auto tRiggedSimple = test("KhronosAnimation/RiggedSimple") = []
 
 auto tMorphCube = test("KhronosAnimation/AnimatedMorphCube") = []
 {
-    auto model = loadSample("AnimatedMorphCube.glb");
+    auto model = loadAnimatedSample("AnimatedMorphCube.glb");
     if (!model || model->animations.empty())
         return;
 
@@ -615,7 +602,7 @@ auto tMorphCube = test("KhronosAnimation/AnimatedMorphCube") = []
 
 auto tCesiumMan = test("KhronosAnimation/CesiumMan") = []
 {
-    auto model = loadSample("CesiumMan.glb");
+    auto model = loadAnimatedSample("CesiumMan.glb");
     if (!model || model->animations.empty())
         return;
 
@@ -628,7 +615,7 @@ auto tCesiumMan = test("KhronosAnimation/CesiumMan") = []
 
 auto tFox = test("KhronosAnimation/Fox") = []
 {
-    auto model = loadSample("Fox.glb");
+    auto model = loadAnimatedSample("Fox.glb");
     if (!model)
         return;
 

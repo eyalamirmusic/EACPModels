@@ -1,3 +1,5 @@
+#include "TestHelpers.h"
+
 #include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
@@ -14,14 +16,10 @@ using eacp::TemporaryFile;
 using eacp::Time::MS;
 namespace Files = eacp::Files;
 using namespace EACPModels;
+using namespace TestHelpers;
 
 namespace
 {
-FilePath ownAsset(std::string_view name)
-{
-    return FilePath(EACP_MODELS_OWN_ASSET_DIRECTORY) / name;
-}
-
 LiveModelOptions fastOptions()
 {
     auto options = LiveModelOptions {};
@@ -186,9 +184,9 @@ auto tLiveObjSidecar = test("LiveModel/objReloadsWhenItsMaterialLibraryChanges")
     auto live = LiveModel {fastOptions()};
     auto log = LiveLog {live};
     auto colours = Vector<Vec4> {};
-    live.onUpdate = [&](const LiveModelUpdate& update)
+    live.onUpdate = [&paths = log.paths, &colours](const LiveModelUpdate& update)
     {
-        log.paths.add(update.path);
+        paths.add(update.path);
         colours.add(update.model.materials[0].baseColourFactor);
     };
     live.open(file);

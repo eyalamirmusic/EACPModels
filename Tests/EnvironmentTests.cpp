@@ -1,3 +1,5 @@
+#include "TestHelpers.h"
+
 #include <EACPModels/Lighting/Directions.h>
 #include <EACPModels/Lighting/HdrImage.h>
 #include <EACPModels/Lighting/NeutralEnvironment.h>
@@ -13,27 +15,10 @@
 
 using namespace nano;
 using namespace EACPModels;
+using namespace TestHelpers;
 
 namespace
 {
-bool near(float a, float b, float tolerance)
-{
-    return std::abs(a - b) <= tolerance;
-}
-
-bool near(const Vec3& a, const Vec3& b, float tolerance)
-{
-    return near(a.x, b.x, tolerance) && near(a.y, b.y, tolerance)
-           && near(a.z, b.z, tolerance);
-}
-
-Vector<std::uint8_t> bytesOf(std::string_view text)
-{
-    auto bytes = Vector<std::uint8_t> {};
-    bytes.assign(text.begin(), text.end());
-    return bytes;
-}
-
 HdrImage equirectOf(int height, Vec3 (*radiance)(const Vec3&))
 {
     auto image = HdrImage::filled(height * 2, height, {});
@@ -57,10 +42,10 @@ const Vec3 sampleNormals[] = {{1.f, 0.f, 0.f},
 
 auto tRgbeHandValues = test("Hdr/rgbeDecodeHandValues") = []
 {
-    check(near(decodeRgbe(128, 64, 32, 129), {1.f, 0.5f, 0.25f}, 0.f));
-    check(near(decodeRgbe(128, 128, 128, 128), {0.5f, 0.5f, 0.5f}, 0.f));
-    check(near(decodeRgbe(200, 0, 100, 136), {200.f, 0.f, 100.f}, 0.f));
-    check(near(decodeRgbe(255, 255, 255, 0), {}, 0.f));
+    check(nearPerAxis(decodeRgbe(128, 64, 32, 129), {1.f, 0.5f, 0.25f}, 0.f));
+    check(nearPerAxis(decodeRgbe(128, 128, 128, 128), {0.5f, 0.5f, 0.5f}, 0.f));
+    check(nearPerAxis(decodeRgbe(200, 0, 100, 136), {200.f, 0.f, 100.f}, 0.f));
+    check(nearPerAxis(decodeRgbe(255, 255, 255, 0), {}, 0.f));
 
     auto encoded = encodeRgbe({1.f, 0.5f, 0.25f});
     check(encoded == Array<std::uint8_t, 4> {128, 64, 32, 129});
@@ -69,7 +54,7 @@ auto tRgbeHandValues = test("Hdr/rgbeDecodeHandValues") = []
 
 auto tFlatFile = test("Hdr/decodeFlatFile") = []
 {
-    auto bytes = bytesOf("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 3\n");
+    auto bytes = copyBytes("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 3\n");
     const std::uint8_t pixels[] = {128, 64,  32,  129, 0, 0,   0, 0,
                                    128, 128, 128, 130, 0, 128, 0, 129,
                                    200, 0,   100, 136, 1, 1,   1, 136};
@@ -82,17 +67,17 @@ auto tFlatFile = test("Hdr/decodeFlatFile") = []
         return;
 
     check(image->width == 3 && image->height == 2);
-    check(near(image->at(0, 0), {1.f, 0.5f, 0.25f}, 1e-6f));
-    check(near(image->at(1, 0), {}, 0.f));
-    check(near(image->at(2, 0), {2.f, 2.f, 2.f}, 1e-6f));
-    check(near(image->at(0, 1), {0.f, 1.f, 0.f}, 1e-6f));
-    check(near(image->at(1, 1), {200.f, 0.f, 100.f}, 1e-4f));
-    check(near(image->at(2, 1), {1.f, 1.f, 1.f}, 1e-6f));
+    check(nearPerAxis(image->at(0, 0), {1.f, 0.5f, 0.25f}, 1e-6f));
+    check(nearPerAxis(image->at(1, 0), {}, 0.f));
+    check(nearPerAxis(image->at(2, 0), {2.f, 2.f, 2.f}, 1e-6f));
+    check(nearPerAxis(image->at(0, 1), {0.f, 1.f, 0.f}, 1e-6f));
+    check(nearPerAxis(image->at(1, 1), {200.f, 0.f, 100.f}, 1e-4f));
+    check(nearPerAxis(image->at(2, 1), {1.f, 1.f, 1.f}, 1e-6f));
 };
 
 auto tRunLengthFile = test("Hdr/decodeRunLengthScanline") = []
 {
-    auto bytes = bytesOf("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 8\n");
+    auto bytes = copyBytes("#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 8\n");
 
     // A new-style scanline: 2, 2, width, then each channel as one run of 8.
     const std::uint8_t scanline[] = {
@@ -107,7 +92,7 @@ auto tRunLengthFile = test("Hdr/decodeRunLengthScanline") = []
 
     check(image->width == 8 && image->height == 1);
     for (int x = 0; x < 8; ++x)
-        check(near(image->at(x, 0), {1.f, 0.5f, 0.25f}, 1e-6f));
+        check(nearPerAxis(image->at(x, 0), {1.f, 0.5f, 0.25f}, 1e-6f));
 };
 
 auto tEncodeRoundTrip = test("Hdr/encodeDecodeRoundTrip") = []
@@ -129,15 +114,15 @@ auto tEncodeRoundTrip = test("Hdr/encodeDecodeRoundTrip") = []
         {
             auto expected = image.at(x, y);
             auto largest = std::max({expected.x, expected.y, expected.z});
-            check(near(decoded->at(x, y), expected, largest / 64.f));
+            check(nearPerAxis(decoded->at(x, y), expected, largest / 64.f));
         }
 };
 
 auto tRejectsGarbage = test("Hdr/rejectsGarbageAndOtherFormats") = []
 {
     check(!decodeHdr({}));
-    auto otherFormat = bytesOf("#?RADIANCE\nFORMAT=24-bit_rgb\n\n-Y 1 +X 1\n");
-    auto notAnImage = bytesOf("not an image at all");
+    auto otherFormat = copyBytes("#?RADIANCE\nFORMAT=24-bit_rgb\n\n-Y 1 +X 1\n");
+    auto notAnImage = copyBytes("not an image at all");
     check(!decodeHdr(otherFormat));
     check(!decodeHdr(notAnImage));
     check(!loadHdr(FilePath {"/definitely/not/here.hdr"}));
@@ -145,16 +130,17 @@ auto tRejectsGarbage = test("Hdr/rejectsGarbageAndOtherFormats") = []
 
 auto tEquirectConvention = test("Equirect/conventionAndRoundTrip") = []
 {
-    check(near(equirectDirection({0.5f, 0.5f}), {1.f, 0.f, 0.f}, 1e-5f));
-    check(near(equirectDirection({0.75f, 0.5f}), {0.f, 0.f, 1.f}, 1e-5f));
-    check(near(equirectDirection({0.25f, 0.5f}), {0.f, 0.f, -1.f}, 1e-5f));
-    check(near(equirectDirection({0.3f, 0.f}), {0.f, 1.f, 0.f}, 1e-5f));
-    check(near(equirectDirection({0.3f, 1.f}), {0.f, -1.f, 0.f}, 1e-5f));
+    check(nearPerAxis(equirectDirection({0.5f, 0.5f}), {1.f, 0.f, 0.f}, 1e-5f));
+    check(nearPerAxis(equirectDirection({0.75f, 0.5f}), {0.f, 0.f, 1.f}, 1e-5f));
+    check(nearPerAxis(equirectDirection({0.25f, 0.5f}), {0.f, 0.f, -1.f}, 1e-5f));
+    check(nearPerAxis(equirectDirection({0.3f, 0.f}), {0.f, 1.f, 0.f}, 1e-5f));
+    check(nearPerAxis(equirectDirection({0.3f, 1.f}), {0.f, -1.f, 0.f}, 1e-5f));
 
     for (const auto& normal: sampleNormals)
     {
         auto direction = normalize(normal);
-        check(near(equirectDirection(equirectUv(direction)), direction, 1e-4f));
+        check(
+            nearPerAxis(equirectDirection(equirectUv(direction)), direction, 1e-4f));
     }
 };
 
@@ -169,10 +155,10 @@ auto tCubeFaces = test("Equirect/cubeFaceDirections") = []
 
     for (int face = 0; face < cubeFaceCount; ++face)
     {
-        check(near(cubeFaceDirection(face, {0.5f, 0.5f}), axes[face], 0.f));
+        check(nearPerAxis(cubeFaceDirection(face, {0.5f, 0.5f}), axes[face], 0.f));
 
         auto basis = cubeFaceBasis(face);
-        check(near(cross(basis.down, basis.right), basis.forward, 0.f));
+        check(nearPerAxis(cross(basis.down, basis.right), basis.forward, 0.f));
     }
 
     // The top row of a side face looks up, the top of +Y looks toward -Z.
@@ -199,8 +185,8 @@ auto tShConstant = test("SphericalHarmonics/constantEnvironmentIsConstant") = []
 
     for (const auto& normal: sampleNormals)
     {
-        check(near(irradiance.evaluate(normal), value, 2e-3f));
-        check(near(radiance.evaluate(normal), value, leakage));
+        check(nearPerAxis(irradiance.evaluate(normal), value, 2e-3f));
+        check(nearPerAxis(radiance.evaluate(normal), value, leakage));
     }
 };
 
@@ -213,8 +199,9 @@ auto tShConstantShortcut = test("SphericalHarmonics/constantMatchesProjection") 
 
     for (const auto& normal: sampleNormals)
     {
-        check(near(direct.evaluate(normal), value, 1e-6f));
-        check(near(direct.evaluate(normal), projected.evaluate(normal), 2e-3f));
+        check(nearPerAxis(direct.evaluate(normal), value, 1e-6f));
+        check(
+            nearPerAxis(direct.evaluate(normal), projected.evaluate(normal), 2e-3f));
     }
 };
 
@@ -232,8 +219,8 @@ auto tShLinear = test("SphericalHarmonics/linearEnvironmentIsCosineConvolved") =
     {
         auto unit = normalize(normal);
         auto expected = 1.f + 2.f / 3.f * unit.y;
-        check(
-            near(irradiance.evaluate(unit), {expected, expected, expected}, 2e-3f));
+        check(nearPerAxis(
+            irradiance.evaluate(unit), {expected, expected, expected}, 2e-3f));
     }
 };
 
@@ -251,7 +238,7 @@ auto tShQuadratic = test("SphericalHarmonics/quadraticRadianceReconstructs") = [
     {
         auto unit = normalize(normal);
         auto expected = Vec3 {2.f + unit.x * unit.z, 0.f, 1.f};
-        check(near(radiance.evaluate(unit), expected, 2e-3f));
+        check(nearPerAxis(radiance.evaluate(unit), expected, 2e-3f));
     }
 };
 
@@ -351,7 +338,7 @@ auto tHammersley = test("SpecularBrdf/hammersleyAndGgx") = []
     check(near(hammersley(3, 4).y, 0.75f, 0.f));
 
     auto smooth = importanceSampleGgx({0.3f, 0.7f}, 0.f);
-    check(near(smooth, {0.f, 0.f, 1.f}, 1e-5f));
+    check(nearPerAxis(smooth, {0.f, 0.f, 1.f}, 1e-5f));
 
     auto rough = importanceSampleGgx({0.3f, 0.7f}, 1.f);
     check(near(length(rough), 1.f, 1e-5f));

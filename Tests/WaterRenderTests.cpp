@@ -25,7 +25,7 @@ namespace WaterRenderTests
 {
 namespace
 {
-constexpr auto viewSize = 256;
+constexpr auto waterViewSize = 256;
 constexpr auto poolHalf = 1.6f;
 constexpr auto poolDepth = 0.5f;
 constexpr auto floorMaterial = 0;
@@ -39,7 +39,7 @@ struct PoolView final : GPUView
         , options(optionsToUse)
     {
         setSampleCount(1);
-        setBounds({0.f, 0.f, viewSize, viewSize});
+        setBounds({0.f, 0.f, waterViewSize, waterViewSize});
         camera.yaw = 0.f;
         camera.pitch = 1.1f;
         camera.distance = 3.f;
@@ -166,7 +166,7 @@ RenderOptions ripplingPool()
     return options;
 }
 
-struct Light
+struct FloorLight
 {
     float mean = 0.f;
     float spread = 0.f;
@@ -177,14 +177,14 @@ float linearGreen(const Image& image, int x, int y)
     return std::pow(image.at(x, y).g, 2.2f);
 }
 
-Light lightOnFloor(const Image& image)
+FloorLight lightOnFloor(const Image& image)
 {
     auto total = 0.f;
     auto squares = 0.f;
     auto count = 0.f;
 
-    for (int y = viewSize / 6; y < viewSize * 5 / 6; ++y)
-        for (int x = viewSize / 6; x < viewSize * 5 / 6; ++x)
+    for (int y = waterViewSize / 6; y < waterViewSize * 5 / 6; ++y)
+        for (int x = waterViewSize / 6; x < waterViewSize * 5 / 6; ++x)
         {
             auto value = linearGreen(image, x, y);
             total += value;
@@ -197,13 +197,13 @@ Light lightOnFloor(const Image& image)
     return {mean, std::sqrt(variance) / std::max(mean, 1e-6f)};
 }
 
-std::string describe(const Light& light)
+std::string describe(const FloorLight& light)
 {
     return eacp::Strings::format(
         "mean {:.4f}, spread {:.3f}", light.mean, light.spread);
 }
 
-void checkGolden(const Image& image, std::string_view name)
+void checkWaterGolden(const Image& image, std::string_view name)
 {
     GoldenImages::saveRender(image, name);
 
@@ -320,5 +320,5 @@ auto tRippledSurface = test("Water/ripplesOnlyTheMarkedMaterials") = []
     auto moved = changedFraction(flat, render(surfaceOnly), 0.02f);
     check(moved > 0.03f,
           eacp::Strings::format("the surface ripples: {:.3f} changed", moved));
-    checkGolden(water, "RipplingWater");
+    checkWaterGolden(water, "RipplingWater");
 };

@@ -1,3 +1,5 @@
+#include "TestHelpers.h"
+
 #include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
@@ -6,20 +8,10 @@
 
 using namespace nano;
 using namespace EACPModels;
+using namespace TestHelpers;
 
 namespace
 {
-bool near(float a, float b, float tolerance = 1e-5f)
-{
-    return std::abs(a - b) <= tolerance;
-}
-
-bool near(const Vec3& a, const Vec3& b, float tolerance = 1e-5f)
-{
-    return near(a.x, b.x, tolerance) && near(a.y, b.y, tolerance)
-           && near(a.z, b.z, tolerance);
-}
-
 float reinhard(float value)
 {
     return value / (1.f + value);
@@ -95,15 +87,15 @@ auto tRoundTrip = test("LumaWeightedResolve/expandUndoesCompress") = []
         {
             auto stored = compressForResolve(colour, weight);
             auto back = expandAfterResolve(stored, weight);
-            check(near(back, colour, 1e-4f * (1.f + resolveLuma(colour))));
+            check(nearPerAxis(back, colour, 1e-4f * (1.f + resolveLuma(colour))));
         }
 };
 
 auto tZeroWeight = test("LumaWeightedResolve/zeroWeightStoresRadianceUnchanged") = []
 {
     auto colour = Vec3 {3.f, 0.25f, 0.01f};
-    check(near(compressForResolve(colour, 0.f), colour, 0.f));
-    check(near(expandAfterResolve(colour, 0.f), colour, 0.f));
+    check(nearPerAxis(compressForResolve(colour, 0.f), colour, 0.f));
+    check(nearPerAxis(expandAfterResolve(colour, 0.f), colour, 0.f));
 };
 
 auto tBounded = test("LumaWeightedResolve/storedLumaStaysBelowOneOverWeight") = []

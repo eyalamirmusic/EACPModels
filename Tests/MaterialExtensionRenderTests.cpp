@@ -1,5 +1,6 @@
 #include "GoldenImages.h"
 #include "LargeShaderDevice.h"
+#include "RenderTestHelpers.h"
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
@@ -17,6 +18,7 @@
 using namespace nano;
 using namespace EACPModels;
 using namespace EACPModels::Render;
+using namespace RenderTestHelpers;
 using eacp::GPU::Frame;
 using eacp::GPU::GPUView;
 using eacp::Graphics::Color;
@@ -358,11 +360,6 @@ Image renderSphere(const Material& material,
     return renderSphere(sphereModel(material), name, environmentIntensity);
 }
 
-float luminance(const Color& colour)
-{
-    return 0.2126f * colour.r + 0.7152f * colour.g + 0.0722f * colour.b;
-}
-
 // The pixels within a fraction of the image's size from its centre, all on
 // the framed sphere for a fraction up to about a third.
 Vector<Color> centrePixels(const Image& image, float fraction)
@@ -400,7 +397,7 @@ Color meanOf(const Vector<Color>& pixels)
     return {sum.r * scale, sum.g * scale, sum.b * scale, 1.f};
 }
 
-Color centreMean(const Image& image)
+Color centreDiscMean(const Image& image)
 {
     return meanOf(centrePixels(image, 0.1f));
 }
@@ -434,16 +431,11 @@ Material blackMirror()
 {
     return dielectric({0.f, 0.f, 0.f, 1.f}, 0.f);
 }
-
-bool hasDevice()
-{
-    return drawsLargeShaders();
-}
 } // namespace
 
 auto tDefaultsUnchanged = test("MaterialExtensionRender/defaultsShadeAsWithout") = []
 {
-    if (!hasDevice())
+    if (!drawsLargeShaders())
         return;
 
     auto plain = dielectric({0.8f, 0.3f, 0.2f, 1.f}, 0.4f);
@@ -464,7 +456,7 @@ auto tDefaultsUnchanged = test("MaterialExtensionRender/defaultsShadeAsWithout")
 auto tSpecularZero =
     test("MaterialExtensionRender/specularZeroRemovesReflections") = []
 {
-    if (!hasDevice())
+    if (!drawsLargeShaders())
         return;
 
     auto unlitReflection = blackMirror();
@@ -479,7 +471,7 @@ auto tSpecularZero =
 
 auto tSpecularMap = test("MaterialExtensionRender/specularMapAlphaScales") = []
 {
-    if (!hasDevice())
+    if (!drawsLargeShaders())
         return;
 
     auto material = blackMirror();
@@ -494,28 +486,28 @@ auto tSpecularMap = test("MaterialExtensionRender/specularMapAlphaScales") = []
 
 auto tSpecularColour = test("MaterialExtensionRender/specularColourTints") = []
 {
-    if (!hasDevice())
+    if (!drawsLargeShaders())
         return;
 
     auto material = blackMirror();
     material.specular = SpecularLayer {.colourFactor = {1.f, 1.f, 0.f}};
     auto image = renderSphere(material, "SpecularYellow");
 
-    auto headOn = centreMean(image);
+    auto headOn = centreDiscMean(image);
     check(headOn.r > 0.03f && headOn.b < headOn.r * 0.5f,
           "a yellow tint keeps blue out of the head-on reflection");
 };
 
 auto tIor = test("MaterialExtensionRender/higherIorReflectsMore") = []
 {
-    if (!hasDevice())
+    if (!drawsLargeShaders())
         return;
 
     auto withIor = [](float ior, std::string_view name)
     {
         auto material = blackMirror();
         material.ior = ior;
-        return luminance(centreMean(renderSphere(material, name)));
+        return luminance(centreDiscMean(renderSphere(material, name)));
     };
 
     auto air = withIor(1.f, "Ior1");
@@ -528,7 +520,7 @@ auto tIor = test("MaterialExtensionRender/higherIorReflectsMore") = []
 
 auto tClearcoat = test("MaterialExtensionRender/clearcoatAddsASharpReflection") = []
 {
-    if (!hasDevice())
+    if (!drawsLargeShaders())
         return;
 
     auto base = dielectric({0.5f, 0.02f, 0.01f, 1.f}, 0.8f);
@@ -542,7 +534,7 @@ auto tClearcoat = test("MaterialExtensionRender/clearcoatAddsASharpReflection") 
 
 auto tVolume = test("MaterialExtensionRender/volumeAttenuationTints") = []
 {
-    if (!hasDevice())
+    if (!drawsLargeShaders())
         return;
 
     auto glass = dielectric({1.f, 1.f, 1.f, 1.f}, 0.f);
@@ -553,8 +545,8 @@ auto tVolume = test("MaterialExtensionRender/volumeAttenuationTints") = []
                                  .attenuationDistance = 0.25f,
                                  .attenuationColour = {1.f, 0.2f, 0.2f}};
 
-    auto clear = centreMean(renderSphere(glass, "ThinGlass"));
-    auto red = centreMean(renderSphere(tinted, "RedVolume"));
+    auto clear = centreDiscMean(renderSphere(glass, "ThinGlass"));
+    auto red = centreDiscMean(renderSphere(tinted, "RedVolume"));
     check(std::abs(clear.r - clear.g) < 0.1f, "thin glass passes the grey studio");
     check(red.r > red.g + 0.15f, "a red volume turns what it passes red");
 };
@@ -562,7 +554,7 @@ auto tVolume = test("MaterialExtensionRender/volumeAttenuationTints") = []
 auto tTransmissionReplacesDiffuse =
     test("MaterialExtensionRender/transmissionHidesTheBase") = []
 {
-    if (!hasDevice())
+    if (!drawsLargeShaders())
         return;
 
     auto opaque = dielectric({1.f, 0.f, 0.f, 1.f}, 0.5f);
@@ -591,15 +583,15 @@ auto tTransmissionReplacesDiffuse =
     };
 
     auto front =
-        centreMean(renderSphere(litFrom(opaque, 0.f), "OpaqueSunFront", 0.f));
-    auto through =
-        centreMean(renderSphere(litFrom(glass, 0.f), "TransmissiveSunFront", 0.f));
+        centreDiscMean(renderSphere(litFrom(opaque, 0.f), "OpaqueSunFront", 0.f));
+    auto through = centreDiscMean(
+        renderSphere(litFrom(glass, 0.f), "TransmissiveSunFront", 0.f));
     check(front.r > 0.3f, "the sun lights the opaque base");
     check(through.r < front.r * 0.5f,
           "full transmission replaces the diffuse base the sun lights");
     check(through.r > through.g + 0.1f, "a sun in front passes through the glass");
 
-    auto behind = centreMean(renderSphere(
+    auto behind = centreDiscMean(renderSphere(
         litFrom(glass, std::numbers::pi_v<float>), "TransmissiveSunBehind", 0.f));
     check(behind.r > through.r + 0.1f, "a sun behind shines through");
 };
@@ -643,7 +635,7 @@ Image renderStripedSphere(std::optional<std::uint8_t> height, std::string_view n
 
 auto tParallaxShifts = test("MaterialExtensionRender/parallaxShiftsTheTexture") = []
 {
-    if (!hasDevice())
+    if (!drawsLargeShaders())
         return;
 
     auto flat = renderStripedSphere(std::nullopt, "ParallaxNone");
@@ -657,6 +649,7 @@ auto tParallaxShifts = test("MaterialExtensionRender/parallaxShiftsTheTexture") 
     auto shifted = compareImages(sunken, flat, 16);
     check(shifted.overThresholdFraction > 0.05f, shifted.describe());
 
-    auto facing = luminance(centreMean(sunken)) - luminance(centreMean(flat));
+    auto facing =
+        luminance(centreDiscMean(sunken)) - luminance(centreDiscMean(flat));
     check(std::abs(facing) < 0.05f, "facing the eye, the ray goes straight down");
 };

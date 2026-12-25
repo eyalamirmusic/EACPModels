@@ -1,4 +1,5 @@
 #include "LargeShaderDevice.h"
+#include "RenderTestHelpers.h"
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
@@ -19,6 +20,7 @@
 using namespace nano;
 using namespace EACPModels;
 using namespace EACPModels::Render;
+using namespace RenderTestHelpers;
 using eacp::GPU::Device;
 using eacp::GPU::Frame;
 using eacp::GPU::GPUView;
@@ -66,8 +68,6 @@ struct PbrRenderView final : GPUView
     Renderer renderer;
 };
 
-constexpr auto imageSize = 128;
-
 RenderOptions clampedOptions()
 {
     auto options = RenderOptions {};
@@ -82,11 +82,6 @@ Image renderQuad(const Model& model, const RenderOptions& options = clampedOptio
     auto size = static_cast<float>(imageSize);
     view.setBounds({0.f, 0.f, size, size});
     return view.renderToImage(1.f);
-}
-
-Color centreOf(const Image& image)
-{
-    return image.at(image.width() / 2, image.height() / 2);
 }
 
 RenderOptions withoutAmbient()
@@ -180,7 +175,7 @@ int addTexture(Model& model, int width, Vector<std::uint8_t> rgba)
     image.rgba = std::move(rgba);
     model.images.add(std::move(image));
 
-    auto sampler = Sampler {};
+    auto sampler = EACPModels::Sampler {};
     sampler.minFilter = Filter::Nearest;
     sampler.magFilter = Filter::Nearest;
     sampler.mipFilter = MipFilter::Disabled;
@@ -218,12 +213,12 @@ Model redBlueQuad(const TextureTransform& transform, int texCoord, const Vec2& u
     return model;
 }
 
-bool isRed(const Color& colour)
+bool redDominates(const Color& colour)
 {
     return colour.r > colour.b + 0.4f && colour.r > colour.g + 0.4f;
 }
 
-bool isBlue(const Color& colour)
+bool blueDominates(const Color& colour)
 {
     return colour.b > colour.r + 0.4f && colour.b > colour.g + 0.4f;
 }
@@ -357,8 +352,8 @@ auto tPbrUvTransform = test("PbrRender/textureTransformPicksTheTexel") = []
     if (!red.isValid() || !blue.isValid())
         return;
 
-    check(isRed(centreOf(red)));
-    check(isBlue(centreOf(blue)));
+    check(redDominates(centreOf(red)));
+    check(blueDominates(centreOf(blue)));
 };
 
 auto tPbrUv1 = test("PbrRender/texCoordOneReadsTheSecondSet") = []
@@ -373,8 +368,8 @@ auto tPbrUv1 = test("PbrRender/texCoordOneReadsTheSecondSet") = []
     if (!fromUv0.isValid() || !fromUv1.isValid())
         return;
 
-    check(isRed(fromUv0.at(imageSize / 4, imageSize / 2)));
-    check(isBlue(fromUv1.at(imageSize / 4, imageSize / 2)));
+    check(redDominates(fromUv0.at(imageSize / 4, imageSize / 2)));
+    check(blueDominates(fromUv1.at(imageSize / 4, imageSize / 2)));
 };
 
 auto tPbrNormalMap = test("PbrRender/normalMapTiltsTheShading") = []
@@ -436,7 +431,7 @@ auto tPbrCompressedBaseColour = test("PbrRender/blockCompressedBaseColourDraws")
     auto rendered = renderQuad(model);
     check(rendered.isValid());
     if (rendered.isValid())
-        check(isBlue(centreOf(rendered)));
+        check(blueDominates(centreOf(rendered)));
 };
 
 namespace

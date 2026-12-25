@@ -9,3 +9,4 @@ set_target_properties(MaterialShowcase PROPERTIES MACOSX_BUNDLE TRUE)
 
 eacp_set_gui_subsystem(MaterialShowcase)
 set_default_target_setting(MaterialShowcase)
+eacp_enable_unity_build(MaterialShowcase)

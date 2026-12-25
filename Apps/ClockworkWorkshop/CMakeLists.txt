@@ -20,3 +20,4 @@ blender_export_assets(ClockworkWorkshop
 
 eacp_set_gui_subsystem(ClockworkWorkshop)
 set_default_target_setting(ClockworkWorkshop)
+eacp_enable_unity_build(ClockworkWorkshop)

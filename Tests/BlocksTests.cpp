@@ -1,3 +1,5 @@
+#include "TestHelpers.h"
+
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsBlocks/EACPModelsBlocks.h>
 
@@ -9,6 +11,7 @@
 using namespace nano;
 using namespace EACPModels;
 using namespace EACPModels::Blocks;
+using namespace TestHelpers;
 using eacp::Maths::nearlyEqual;
 
 namespace BlocksTests
@@ -19,12 +22,6 @@ struct Tint final
 {
     Vec4 colour;
 };
-
-bool nearVec3(const Vec3& a, const Vec3& b, float allowed = 1e-4f)
-{
-    return nearlyEqual(a.x, b.x, allowed) && nearlyEqual(a.y, b.y, allowed)
-           && nearlyEqual(a.z, b.z, allowed);
-}
 
 Mat4 cameraLookingDownMinusZ()
 {
@@ -198,7 +195,7 @@ auto tSpheres = test("BlocksFrustum/spheresGrowWithTheLargestScale") = []
     bounds.include(Vec3 {1.f, 3.f, 1.f});
 
     auto sphere = boundingSphereOf(bounds);
-    check(nearVec3(sphere.centre, {0.f, 1.f, 0.f}));
+    check(nearPerAxis(sphere.centre, {0.f, 1.f, 0.f}, 1e-4f));
     check(nearlyEqual(sphere.radius, std::sqrt(24.f) * 0.5f, 1e-4f));
 
     auto model =
@@ -206,7 +203,7 @@ auto tSpheres = test("BlocksFrustum/spheresGrowWithTheLargestScale") = []
     check(nearlyEqual(largestAxisScale(model), 4.f, 1e-5f));
 
     auto moved = transformedSphere(sphere, model);
-    check(nearVec3(moved.centre, {5.f, 4.f, 0.f}));
+    check(nearPerAxis(moved.centre, {5.f, 4.f, 0.f}, 1e-4f));
     check(nearlyEqual(moved.radius, sphere.radius * 4.f, 1e-4f));
 };
 
@@ -216,7 +213,7 @@ auto tTransform = test("BlocksInstances/transformCarriesTheNormalMatrix") = []
         Mat4::translation({1.f, 2.f, 3.f}) * Mat4::scale(Vec3 {2.f, 1.f, 1.f});
     auto transform = InstanceTransform::from(model);
 
-    check(nearVec3(transform.model3.xyz(), {1.f, 2.f, 3.f}));
+    check(nearPerAxis(transform.model3.xyz(), {1.f, 2.f, 3.f}, 1e-4f));
     check(nearlyEqual(transform.normal0.x, 0.5f, 1e-5f), "inverse transpose of x2");
     check(nearlyEqual(transform.normal1.y, 1.f, 1e-5f));
     check(nearlyEqual(largestAxisScaleOf(transform), 2.f, 1e-5f));
@@ -585,8 +582,9 @@ auto tSpotFit = test("BlocksShadows/aSpotsLayerIsTheShadowMathsProjection") = []
     maps.fitSpot(1, spot, range);
     auto expected = spotShadowViewProjection(spot, range);
     auto probe = spot.position + spot.direction * 2.f + Vec3 {0.3f, 0.f, 0.f};
-    check(nearVec3(projected(maps.getSpot(1).viewProjection, probe),
-                   projected(expected, probe)));
+    check(nearPerAxis(projected(maps.getSpot(1).viewProjection, probe),
+                      projected(expected, probe),
+                      1e-4f));
 
     auto halfAngle = spotShadowFieldOfView(spot) * 0.5f;
     check(nearlyEqual(maps.getSpot(1).texelWorldSizePerDistance,
@@ -611,7 +609,7 @@ auto tPointFit = test("BlocksShadows/aPointMapsFacesAreTheShadowMathsFaces") = [
     auto range = ShadowDepthRange {0.05f, 6.f};
     map.fitAround(position, range);
 
-    check(nearVec3(map.getLightPosition(), position));
+    check(nearPerAxis(map.getLightPosition(), position, 1e-4f));
     check(nearlyEqual(map.getDepthRange().farPlane, 6.f, 1e-6f));
 
     for (int face = 0; face < cubeFaceCount; ++face)
@@ -699,8 +697,8 @@ auto tGeometry = test("BlocksMeshes/extractedMeshesTakeAnyVertexLayout") = []
 
     check(compact.vertices.size() == cube.getNumVertices());
     check(compact.indices == cube.indices);
-    check(nearVec3(compact.vertices[0].position, cube.positions[0]));
-    check(nearVec3(compact.vertices[0].normal, cube.normals[0]));
+    check(nearPerAxis(compact.vertices[0].position, cube.positions[0], 1e-4f));
+    check(nearPerAxis(compact.vertices[0].normal, cube.normals[0], 1e-4f));
 
     auto normal = cube.normals[0];
     auto packedZ = static_cast<float>(packed.vertices[0].normal.values[2]) / 32767.f;
@@ -712,8 +710,8 @@ auto tGeometry = test("BlocksMeshes/extractedMeshesTakeAnyVertexLayout") = []
     check(textured.vertices[0].uv.x == 0.f, "no uv set reads as zero");
 
     auto bounds = boundsOf(compact);
-    check(nearVec3(bounds.minimum, cube.bounds.minimum));
-    check(nearVec3(bounds.maximum, cube.bounds.maximum));
+    check(nearPerAxis(bounds.minimum, cube.bounds.minimum, 1e-4f));
+    check(nearPerAxis(bounds.maximum, cube.bounds.maximum, 1e-4f));
 };
 
 auto tMissingNormals = test("BlocksMeshes/missingNormalsPointUp") = []
@@ -723,7 +721,7 @@ auto tMissingNormals = test("BlocksMeshes/missingNormalsPointUp") = []
     mesh.numVertices = 1;
 
     auto geometry = makeMeshGeometry<PositionNormalVertex>(mesh);
-    check(nearVec3(geometry.vertices[0].normal, {0.f, 1.f, 0.f}));
+    check(nearPerAxis(geometry.vertices[0].normal, {0.f, 1.f, 0.f}, 1e-4f));
 };
 
 auto tGovernorClimbs = test("BlocksQuality/governorClimbsWithHeadroom") = []
@@ -816,13 +814,14 @@ auto tBloomThreshold = test("BlocksBloom/softKneeThreshold") = []
     check(getBloomThresholdCurve(0.f, 0.5f) == Vec4 {}, "0 turns it off");
 
     auto colour = Vec3 {0.2f, 0.1f, 0.05f};
-    check(nearVec3(applyBloomThreshold(colour, 0.f, 0.5f), colour));
+    check(nearPerAxis(applyBloomThreshold(colour, 0.f, 0.5f), colour, 1e-4f));
 
     auto dim = applyBloomThreshold({0.2f, 0.2f, 0.2f}, 1.f, 0.5f);
-    check(nearVec3(dim, {}), "below the knee nothing blooms");
+    check(nearPerAxis(dim, Vec3 {}, 1e-4f), "below the knee nothing blooms");
 
     auto bright = applyBloomThreshold({4.f, 2.f, 1.f}, 1.f, 0.5f);
-    check(nearVec3(bright, Vec3 {4.f, 2.f, 1.f} * 0.75f), "above it, x - threshold");
+    check(nearPerAxis(bright, Vec3 {4.f, 2.f, 1.f} * 0.75f, 1e-4f),
+          "above it, x - threshold");
 
     auto atThreshold = applyBloomThreshold({1.f, 1.f, 1.f}, 1.f, 0.5f);
     check(atThreshold.x > 0.f && atThreshold.x < 0.5f, "the knee is soft");
@@ -841,9 +840,10 @@ auto tBloomOff = test("BlocksBloom/offByDefault") = []
 
     auto curve = getBloomThresholdCurve(settings.threshold, settings.softKnee);
     check(curve != Vec4 {}, "the default threshold is on");
-    check(nearVec3(applyBloomThreshold(
-                       {0.4f, 0.3f, 0.2f}, settings.threshold, settings.softKnee),
-                   {}),
+    check(nearPerAxis(applyBloomThreshold(
+                          {0.4f, 0.3f, 0.2f}, settings.threshold, settings.softKnee),
+                      Vec3 {},
+                      1e-4f),
           "a dim colour adds nothing to the glow");
 };
 
@@ -1558,7 +1558,7 @@ auto tLensAberration = test("BlocksLens/aberrationGrowsFromNoneAtTheCentre") = [
     for (int tap = 0; tap < LensMaths::aberrationTaps; ++tap)
         total = total + LensMaths::aberrationWeights(tap);
 
-    check(nearVec3(total, {1.f, 1.f, 1.f}), "no channel gains light");
+    check(nearPerAxis(total, {1.f, 1.f, 1.f}, 1e-4f), "no channel gains light");
 };
 
 auto tLensGrain = test("BlocksLens/grainKeepsTheMean") = []
@@ -1657,14 +1657,15 @@ auto tParticlesPacked = test("BlocksParticles/packsTheFieldForTheShader") = []
 
     auto packed = packParticleField(field, 9.f);
     check(packed.centre == Vec4 {3.f, 1.f, -2.f, 9.f}, "the centre and the time");
-    check(nearVec3(packed.wander.xyz(), {0.7f, 0.7f, 0.5f}),
+    check(nearPerAxis(packed.wander.xyz(), {0.7f, 0.7f, 0.5f}, 1e-4f),
           "the wander fits the box");
-    check(nearVec3(packed.reach.xyz(), {1.3f, 0.3f, 0.f}), "the path what is left");
+    check(nearPerAxis(packed.reach.xyz(), {1.3f, 0.3f, 0.f}, 1e-4f),
+          "the path what is left");
     check(packed.drift.z == 0.f, "no drift along an axis without a path");
     check(nearlyEqual(packed.shape.x, 0.02f) && packed.shape.x == packed.shape.y,
           "radii in order");
     check(packed.shape.w == 1.f, "the flicker clamped");
-    check(nearVec3(packed.colour.xyz(), {4.f, 2.f, 0.f}));
+    check(nearPerAxis(packed.colour.xyz(), {4.f, 2.f, 0.f}, 1e-4f));
 
     field.lifetime = 0.f;
     packed = packParticleField(field, 9.f);

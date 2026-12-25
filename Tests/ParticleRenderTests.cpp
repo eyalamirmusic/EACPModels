@@ -1,4 +1,5 @@
 #include "LargeShaderDevice.h"
+#include "RenderTestHelpers.h"
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
@@ -13,6 +14,7 @@
 using namespace nano;
 using namespace EACPModels;
 using namespace EACPModels::Render;
+using namespace RenderTestHelpers;
 using eacp::GPU::Device;
 using eacp::GPU::Frame;
 using eacp::GPU::GPUView;
@@ -22,7 +24,7 @@ namespace ParticleRenderTests
 {
 namespace
 {
-constexpr auto viewSize = 192;
+constexpr auto particleViewSize = 192;
 
 struct ParticleSceneView final : GPUView
 {
@@ -43,7 +45,7 @@ struct ParticleSceneView final : GPUView
 
     Image renderFrame()
     {
-        setBounds({0.f, 0.f, viewSize, viewSize});
+        setBounds({0.f, 0.f, particleViewSize, particleViewSize});
         return renderToImage(1.f);
     }
 
@@ -132,24 +134,6 @@ float meanBrightness(const Image& image, int firstX, int endX)
     return total / static_cast<float>(image.height() * (endX - firstX));
 }
 
-float largestDifference(const Image& a, const Image& b)
-{
-    auto largest = 0.f;
-
-    for (int y = 0; y < a.height(); ++y)
-        for (int x = 0; x < a.width(); ++x)
-        {
-            auto left = a.at(x, y);
-            auto right = b.at(x, y);
-            largest = std::max({largest,
-                                std::abs(left.r - right.r),
-                                std::abs(left.g - right.g),
-                                std::abs(left.b - right.b)});
-        }
-
-    return largest;
-}
-
 void saveImage(const Image& image, const std::string& name)
 {
     auto directory =
@@ -168,13 +152,13 @@ void checkParticlesAddTo(const RenderOptions& options, const std::string& name)
     auto with = fresh.renderFrame();
     saveImage(with, name);
 
-    check(meanBrightness(with, 0, viewSize)
-              > meanBrightness(without, 0, viewSize) + 0.02f,
+    check(meanBrightness(with, 0, particleViewSize)
+              > meanBrightness(without, 0, particleViewSize) + 0.02f,
           name + ": a field adds light");
 
     auto empty = ParticleSceneView {halfRoofedRoom(), options};
     empty.options.particles.add(Blocks::ParticleField {.count = 0});
-    check(largestDifference(empty.renderFrame(), without) == 0.f,
+    check(largestChannelDifference(empty.renderFrame(), without) == 0.f,
           name + ": an empty one changes nothing");
 }
 } // namespace
@@ -224,11 +208,11 @@ auto tDustInShafts = test("Particles/dustGlintsOnlyWhereTheSunReaches") = []
     view.options.particles.clear();
     auto bare = view.renderFrame();
 
-    auto margin = viewSize / 12;
+    auto margin = particleViewSize / 12;
     auto addedIn = [&](int first, int end)
     { return meanBrightness(image, first, end) - meanBrightness(bare, first, end); };
-    auto shaded = addedIn(0, viewSize / 2 - margin);
-    auto sunlit = addedIn(viewSize / 2 + margin, viewSize);
+    auto shaded = addedIn(0, particleViewSize / 2 - margin);
+    auto sunlit = addedIn(particleViewSize / 2 + margin, particleViewSize);
     check(sunlit > 0.02f, "motes in the sun glint");
     check(shaded < sunlit * 0.1f, "motes under the roof do not");
 };

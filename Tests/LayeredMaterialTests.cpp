@@ -1,3 +1,5 @@
+#include "TestHelpers.h"
+
 #include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
@@ -11,30 +13,11 @@
 
 using namespace nano;
 using namespace EACPModels;
+using namespace TestHelpers;
 
 namespace
 {
 constexpr auto pi = std::numbers::pi_v<float>;
-
-Span<const std::uint8_t> bytesOf(std::string_view data)
-{
-    return {reinterpret_cast<const std::uint8_t*>(data.data()), data.size()};
-}
-
-bool near(float actual, float expected, float tolerance = 1e-5f)
-{
-    return std::abs(actual - expected) < tolerance;
-}
-
-bool near(const Vec3& actual, const Vec3& expected)
-{
-    return length(actual - expected) < 1e-5f;
-}
-
-constexpr auto onePixelPng =
-    "data:image/png;base64,"
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
-    "+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
 constexpr auto layeredExtensionNames =
     R"("KHR_materials_sheen","KHR_materials_anisotropy",
@@ -55,15 +38,6 @@ std::string layeredDocument(std::string_view materials)
     json += R"("images":[{"uri":")";
     json += onePixelPng;
     return json + R"("}]})";
-}
-
-std::optional<Model> importDocument(const std::string& json)
-{
-    auto result = importGltf(bytesOf(json));
-    check(result.model.has_value(), result.error);
-    if (result.model)
-        check(result.model->warnings.empty(), "imports without warnings");
-    return result.model;
 }
 
 std::optional<Material> importMaterial(std::string_view material)

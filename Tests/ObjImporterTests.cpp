@@ -1,3 +1,5 @@
+#include "TestHelpers.h"
+
 #include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
@@ -11,6 +13,7 @@ using namespace nano;
 using eacp::TemporaryFile;
 namespace Files = eacp::Files;
 using namespace EACPModels;
+using namespace TestHelpers;
 
 namespace
 {
@@ -18,16 +21,6 @@ constexpr std::string_view unitQuad = "v 0 0 0\n"
                                       "v 1 0 0\n"
                                       "v 1 1 0\n"
                                       "v 0 1 0\n";
-
-bool near(float a, float b)
-{
-    return std::fabs(a - b) < 1e-5f;
-}
-
-bool nearVec3(const Vec3& a, const Vec3& b)
-{
-    return length(a - b) < 1e-5f;
-}
 
 const Primitive& onlyPrimitive(const Model& model)
 {
@@ -59,10 +52,10 @@ auto tObjQuad = test("ObjImporter/quadFansIntoTwoFlatTriangles") = []
     check(primitive.vertices.size() == 6, "faces without normals are not welded");
 
     for (const auto& vertex: primitive.vertices)
-        check(nearVec3(vertex.normal, {0.f, 0.f, 1.f}));
+        check(near(vertex.normal, {0.f, 0.f, 1.f}));
 
-    check(nearVec3(model.bounds.minimum, {0.f, 0.f, 0.f}));
-    check(nearVec3(model.bounds.maximum, {1.f, 1.f, 0.f}));
+    check(near(model.bounds.minimum, {0.f, 0.f, 0.f}));
+    check(near(model.bounds.maximum, {1.f, 1.f, 0.f}));
 };
 
 auto tObjWelded = test("ObjImporter/sharedCornersWithNormalsAreWelded") = []
@@ -84,8 +77,8 @@ auto tObjNegative = test("ObjImporter/negativeIndicesCountBackFromTheEnd") = []
 
     check(result.model.has_value(), result.error);
     const auto& primitive = onlyPrimitive(*result.model);
-    check(nearVec3(primitive.vertices[0].position, {0.f, 0.f, 0.f}));
-    check(nearVec3(primitive.vertices[2].position, {1.f, 1.f, 0.f}));
+    check(near(primitive.vertices[0].position, {0.f, 0.f, 0.f}));
+    check(near(primitive.vertices[2].position, {1.f, 1.f, 0.f}));
 };
 
 auto tObjUv = test("ObjImporter/uvsFlipToTheTopLeftOrigin") = []
@@ -152,7 +145,7 @@ auto tObjMtl = test("ObjImporter/mtlMaterialsMapToMetallicRoughness") = []
           && glass.alphaMode == AlphaMode::Blend);
     check(near(glass.roughnessFactor, 0.5f), "Ns 250 is Blender's roughness 0.5");
     check(near(glass.metallicFactor, 0.f));
-    check(nearVec3(glass.emissiveFactor, {1.f, 0.5f, 0.f}));
+    check(near(glass.emissiveFactor, {1.f, 0.5f, 0.f}));
 
     const auto& metal = materials[1];
     check(near(metal.roughnessFactor, 0.3f), "Pr wins over Ns");

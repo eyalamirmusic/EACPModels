@@ -1,3 +1,5 @@
+#include "TestHelpers.h"
+
 #include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
@@ -10,29 +12,10 @@
 
 using namespace nano;
 using namespace EACPModels;
+using namespace TestHelpers;
 
 namespace
 {
-Span<const std::uint8_t> bytesOf(std::string_view data)
-{
-    return {reinterpret_cast<const std::uint8_t*>(data.data()), data.size()};
-}
-
-bool near(float actual, float expected)
-{
-    return std::abs(actual - expected) < 1e-5f;
-}
-
-bool near(const Vec3& actual, const Vec3& expected)
-{
-    return length(actual - expected) < 1e-5f;
-}
-
-constexpr auto onePixelPng =
-    "data:image/png;base64,"
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk"
-    "+A8AAQUBAScY42YAAAAASUVORK5CYII=";
-
 constexpr auto materialExtensionNames =
     R"("KHR_materials_ior","KHR_materials_specular","KHR_materials_clearcoat",
        "KHR_materials_transmission","KHR_materials_volume",
@@ -52,15 +35,6 @@ std::string materialDocument(std::string_view materials)
     json += R"(],"textures":[{"source":0},{"source":0}],"images":[{"uri":")";
     json += onePixelPng;
     return json + R"("}]})";
-}
-
-std::optional<Model> importDocument(const std::string& json)
-{
-    auto result = importGltf(bytesOf(json));
-    check(result.model.has_value(), result.error);
-    if (result.model)
-        check(result.model->warnings.empty(), "imports without warnings");
-    return result.model;
 }
 
 constexpr auto everyExtension = R"({"name":"Everything",
@@ -215,22 +189,13 @@ auto tIorBelowOne = test("MaterialExtensions/iorBelowOneKeepsTheDefault") = []
 #ifdef EACP_MODELS_SAMPLE_DIRECTORY
 namespace
 {
-std::optional<Model> loadSample(std::string_view fileName)
+std::optional<Model> loadExtensionSample(std::string_view fileName)
 {
     auto result = importGltf(FilePath {EACP_MODELS_SAMPLE_DIRECTORY} / fileName);
     check(result.model.has_value(), result.error);
     if (result.model)
         check(result.model->warnings.empty(), "imports without warnings");
     return result.model;
-}
-
-const Material* materialNamed(const Model& model, std::string_view name)
-{
-    auto found = std::find_if(model.materials.begin(),
-                              model.materials.end(),
-                              [&](const Material& material)
-                              { return material.name == name; });
-    return found == model.materials.end() ? nullptr : &*found;
 }
 
 template <typename Checks>
@@ -245,7 +210,7 @@ void withMaterial(const Model& model, std::string_view name, Checks&& checks)
 
 auto tEmissiveStrengthSample = test("MaterialExtensions/EmissiveStrengthTest") = []
 {
-    auto model = loadSample("EmissiveStrengthTest.glb");
+    auto model = loadExtensionSample("EmissiveStrengthTest.glb");
     if (!model)
         return;
 
@@ -264,7 +229,7 @@ auto tEmissiveStrengthSample = test("MaterialExtensions/EmissiveStrengthTest") =
 
 auto tUnlitSample = test("MaterialExtensions/UnlitTest") = []
 {
-    auto model = loadSample("UnlitTest.glb");
+    auto model = loadExtensionSample("UnlitTest.glb");
     if (!model)
         return;
 
@@ -275,7 +240,7 @@ auto tUnlitSample = test("MaterialExtensions/UnlitTest") = []
 
 auto tClearcoatSample = test("MaterialExtensions/ClearCoatTest") = []
 {
-    auto model = loadSample("ClearCoatTest.glb");
+    auto model = loadExtensionSample("ClearCoatTest.glb");
     if (!model)
         return;
 
@@ -323,7 +288,7 @@ auto tClearcoatSample = test("MaterialExtensions/ClearCoatTest") = []
 
 auto tSpecularSample = test("MaterialExtensions/SpecularTest") = []
 {
-    auto model = loadSample("SpecularTest.glb");
+    auto model = loadExtensionSample("SpecularTest.glb");
     if (!model)
         return;
 
@@ -367,7 +332,7 @@ auto tSpecularSample = test("MaterialExtensions/SpecularTest") = []
 
 auto tTransmissionSample = test("MaterialExtensions/TransmissionTest") = []
 {
-    auto model = loadSample("TransmissionTest.glb");
+    auto model = loadExtensionSample("TransmissionTest.glb");
     if (!model)
         return;
 
@@ -394,7 +359,7 @@ auto tTransmissionSample = test("MaterialExtensions/TransmissionTest") = []
 
 auto tAttenuationSample = test("MaterialExtensions/AttenuationTest") = []
 {
-    auto model = loadSample("AttenuationTest.glb");
+    auto model = loadExtensionSample("AttenuationTest.glb");
     if (!model)
         return;
 
@@ -422,7 +387,7 @@ auto tAttenuationSample = test("MaterialExtensions/AttenuationTest") = []
 
 auto tIorSamples = test("MaterialExtensions/IORTestGrid") = []
 {
-    auto model = loadSample("IORTestGrid.glb");
+    auto model = loadExtensionSample("IORTestGrid.glb");
     if (!model)
         return;
 
@@ -441,7 +406,7 @@ auto tIorSamples = test("MaterialExtensions/IORTestGrid") = []
                  "IOR2.42_Black_R0_M0_T0_S1",
                  [](const Material& material) { check(near(material.ior, 2.42f)); });
 
-    auto roughness = loadSample("TransmissionRoughnessTest.glb");
+    auto roughness = loadExtensionSample("TransmissionRoughnessTest.glb");
     if (!roughness)
         return;
 

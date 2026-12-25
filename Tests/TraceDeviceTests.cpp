@@ -1,3 +1,4 @@
+#include "DeviceHelpers.h"
 #include "LargeShaderDevice.h"
 #include "TraceScenes.h"
 #include "TracedOverlayScene.h"
@@ -17,6 +18,7 @@
 // skips without a device.
 using namespace nano;
 using namespace TraceScenes;
+using namespace DeviceHelpers;
 using eacp::GPU::Buffer;
 using eacp::GPU::BufferUsage;
 using eacp::GPU::Device;
@@ -44,19 +46,6 @@ Vector<Vec4> filled(int count, const Vec4& value)
     auto values = Vector<Vec4> {};
     values.resize(count, value);
     return values;
-}
-
-template <typename Record>
-void recordAndWait(Record&& record)
-{
-    auto commands = Device::shared().makeCommandBuffer();
-
-    {
-        auto pass = commands.beginCompute();
-        record(pass);
-    }
-
-    commands.commit();
 }
 
 struct Traced

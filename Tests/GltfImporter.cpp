@@ -1,3 +1,5 @@
+#include "TestHelpers.h"
+
 #include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
@@ -13,14 +15,10 @@ using eacp::TemporaryFile;
 namespace Base64 = eacp::Base64;
 namespace Files = eacp::Files;
 using namespace EACPModels;
+using namespace TestHelpers;
 
 namespace
 {
-Span<const std::uint8_t> bytes(std::string_view data)
-{
-    return {reinterpret_cast<const std::uint8_t*>(data.data()), data.size()};
-}
-
 void appendWord(std::string& data, std::uint32_t value)
 {
     for (int shift = 0; shift < 32; shift += 8)
@@ -93,7 +91,7 @@ std::string glb()
 
 void checkRejected(std::string_view data)
 {
-    auto result = importGltf(bytes(data));
+    auto result = importGltf(asBytes(data));
     check(!result.model.has_value());
     check(!result.error.empty());
 }
@@ -101,7 +99,7 @@ void checkRejected(std::string_view data)
 
 auto tGlbGeometry = test("GltfImporter/glbGeometry") = []
 {
-    auto result = importGltf(bytes(glb()));
+    auto result = importGltf(asBytes(glb()));
     check(result.error.empty());
     check(result.model.has_value());
     if (!result.model)
@@ -144,7 +142,7 @@ auto tGltfDataUri = test("GltfImporter/dataUri") = []
 {
     auto json =
         document("data:application/octet-stream;base64," + Base64::encode(binary()));
-    auto result = importGltf(bytes(json));
+    auto result = importGltf(asBytes(json));
     check(result.model.has_value());
     if (!result.model)
         return;
@@ -186,13 +184,13 @@ auto tExternalDirectory = test("GltfImporter/externalDirectory") = []
     check(Files::createDirectories(models));
     Files::writeFile(root.path() / "mesh.bin", binary());
     auto json = document("%2e%2e/mesh.bin");
-    auto result = importGltf(bytes(json), models);
+    auto result = importGltf(asBytes(json), models);
     check(!result.model.has_value());
     check(!result.error.empty());
 
     Files::writeFile(models / "mesh data.bin", binary());
     json = document("mesh%20data.bin");
-    result = importGltf(bytes(json), models);
+    result = importGltf(asBytes(json), models);
     check(result.model.has_value(), result.error);
 };
 
@@ -212,7 +210,7 @@ auto tGltfMalformed = test("GltfImporter/malformed") = []
 
 auto tExtensions = test("GltfImporter/extensions") = []
 {
-    auto result = importGltf(bytes(R"({
+    auto result = importGltf(asBytes(R"({
         "asset":{"version":"2.0"},
         "extensionsUsed":["KHR_lights_punctual","VENDOR_optional"],
         "extensions":{"KHR_lights_punctual":{"lights":[{"type":"point","intensity":2}]}},

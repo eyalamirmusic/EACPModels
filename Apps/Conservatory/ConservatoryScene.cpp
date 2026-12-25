@@ -141,7 +141,7 @@ Vector<TourPoint> tourPoints()
     };
 }
 
-constexpr auto tourSeconds = 128.f;
+constexpr auto tourDurationSeconds = 128.f;
 
 Bounds grown(Bounds bounds, const Vec3& below, const Vec3& above)
 {
@@ -351,7 +351,7 @@ void placeWater(RenderOptions& options, const Model& model, Span<const Mat4> wor
 void Tour::reset(const Model& model, Span<const Mat4> worlds)
 {
     path = {};
-    path.duration = tourSeconds;
+    path.duration = tourDurationSeconds;
     stops.clear();
     subjects.clear();
     focusOffsets.clear();

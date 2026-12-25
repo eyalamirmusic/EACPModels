@@ -1,3 +1,5 @@
+#include "TestHelpers.h"
+
 #include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
@@ -7,24 +9,15 @@
 
 using namespace nano;
 using namespace EACPModels;
+using namespace TestHelpers;
 
 namespace
 {
 constexpr auto halfPi = std::numbers::pi_v<float> * 0.5f;
 
-bool near(float a, float b, float tolerance = 1e-5f)
-{
-    return std::fabs(a - b) < tolerance;
-}
-
 bool nearVec2(const Vec2& a, const Vec2& b)
 {
     return near(a.x, b.x) && near(a.y, b.y);
-}
-
-bool nearVec3(const Vec3& a, const Vec3& b)
-{
-    return length(a - b) < 1e-5f;
 }
 
 Model modelWithOneScene()
@@ -105,9 +98,9 @@ auto tLightsWorld = test("Lights/gatherAppliesWorldTransform") = []
 
     const auto& light = lights[0];
     check(light.type == LightType::Spot);
-    check(nearVec3(light.position, {1.f, 2.f, 0.f}));
-    check(nearVec3(light.direction, {-1.f, 0.f, 0.f}));
-    check(nearVec3(light.colour, {1.f, 0.5f, 0.25f}));
+    check(near(light.position, {1.f, 2.f, 0.f}));
+    check(near(light.direction, {-1.f, 0.f, 0.f}));
+    check(near(light.colour, {1.f, 0.5f, 0.25f}));
     check(near(light.intensity, 40.f));
     check(near(light.range, 5.f));
     check(near(light.innerConeAngle, 0.2f));
@@ -125,7 +118,7 @@ auto tLightsUntransformed = test("Lights/defaultDirectionIsMinusZ") = []
     check(lights.size() == 1);
     if (lights.size() == 1)
     {
-        check(nearVec3(lights[0].direction, {0.f, 0.f, -1.f}));
+        check(near(lights[0].direction, {0.f, 0.f, -1.f}));
         check(near(lights[0].range, 0.f));
     }
 };

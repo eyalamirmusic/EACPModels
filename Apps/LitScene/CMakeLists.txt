@@ -27,3 +27,4 @@ endif ()
 
 eacp_set_gui_subsystem(LitScene)
 set_default_target_setting(LitScene)
+eacp_enable_unity_build(LitScene)

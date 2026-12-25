@@ -1,5 +1,6 @@
 #include "GoldenImages.h"
 #include "LargeShaderDevice.h"
+#include "RenderTestHelpers.h"
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
@@ -15,6 +16,7 @@
 using namespace nano;
 using namespace EACPModels;
 using namespace EACPModels::Render;
+using namespace RenderTestHelpers;
 using eacp::GPU::Device;
 using eacp::GPU::Frame;
 using eacp::GPU::GPUView;
@@ -25,7 +27,6 @@ using eacp::Testing::isNearColor;
 
 namespace
 {
-constexpr auto imageSize = 128;
 constexpr auto instanceSpacing = 1.6f;
 
 struct InstancedView final : GPUView
@@ -97,13 +98,9 @@ Model instancedQuads(const Array<float, 3>& xScales = {1.f, 1.f, 1.f})
     return model;
 }
 
-OrbitCamera frontCamera()
+OrbitCamera instancesCamera()
 {
-    auto camera = OrbitCamera {};
-    camera.yaw = 0.f;
-    camera.pitch = 0.f;
-    camera.distance = 6.f;
-    return camera;
+    return frontCamera(6.f);
 }
 
 // The image pixel a world point lands on, rows counted from the top.
@@ -116,12 +113,12 @@ Color pixelAt(const Image& image, const OrbitCamera& camera, const Vec3& point)
     return image.at(static_cast<int>(x), static_cast<int>(y));
 }
 
-bool isLit(const Color& pixel)
+bool isNearWhite(const Color& pixel)
 {
     return isNearColor(pixel, {1.f, 1.f, 1.f, 1.f}, 0.05f);
 }
 
-bool isBlack(const Color& pixel)
+bool isNearBlack(const Color& pixel)
 {
     return isNearColor(pixel, {0.f, 0.f, 0.f, 1.f}, 0.05f);
 }
@@ -132,11 +129,12 @@ int checkInstancesAt(const Image& image, const OrbitCamera& camera, float y)
     for (auto x: {-instanceSpacing, 0.f, instanceSpacing})
     {
         auto pixel = pixelAt(image, camera, {x, y, 0.f});
-        check(isLit(pixel), "instance drawn");
-        lit += isLit(pixel) ? 1 : 0;
+        check(isNearWhite(pixel), "instance drawn");
+        lit += isNearWhite(pixel) ? 1 : 0;
     }
     for (auto x: {-instanceSpacing / 2, instanceSpacing / 2})
-        check(isBlack(pixelAt(image, camera, {x, y, 0.f})), "gap between instances");
+        check(isNearBlack(pixelAt(image, camera, {x, y, 0.f})),
+              "gap between instances");
     return lit;
 }
 } // namespace
@@ -147,7 +145,7 @@ auto tInstancesDrawn = test("Instancing/everyInstanceDrawn") = []
         return;
 
     auto model = instancedQuads();
-    auto view = InstancedView {model, frontCamera()};
+    auto view = InstancedView {model, instancesCamera()};
     check(view.gpuModel.instances.size() == 1);
     check(view.gpuModel.instances[0].instanceBatches.size() == 1);
     check(view.gpuModel.instances[0].instanceCount() == 3);
@@ -173,7 +171,7 @@ auto tMirroredInstances = test("Instancing/mirroredInstancesKeepTheirFrontFace")
         return;
 
     auto model = instancedQuads({1.f, -1.f, -1.f});
-    auto view = InstancedView {model, frontCamera()};
+    auto view = InstancedView {model, instancesCamera()};
     const auto& batches = view.gpuModel.instances[0].instanceBatches;
     check(batches.size() == 2);
     if (batches.size() != 2)
@@ -218,7 +216,7 @@ auto tInstancedMatchesExpanded =
 
     auto render = [](const Model& toRender, int expectedDraws)
     {
-        auto view = InstancedView {toRender, frontCamera()};
+        auto view = InstancedView {toRender, instancesCamera()};
         view.options.unlit = false;
         auto image = view.renderAt(imageSize);
         check(view.renderer.lastSceneDraws().draws == expectedDraws);
@@ -235,7 +233,8 @@ auto tInstancedMatchesExpanded =
     auto comparison = GoldenImages::compareImages(
         instanced, expanded, GoldenImages::Tolerance {}.pixelThreshold);
     check(comparison.passes(GoldenImages::Tolerance {}), comparison.describe());
-    check(countPixels(instanced, [](const Color& pixel) { return !isBlack(pixel); })
+    check(countPixels(instanced,
+                      [](const Color& pixel) { return !isNearBlack(pixel); })
           > 0);
 };
 
@@ -246,7 +245,7 @@ auto tInstancesFollowNode = test("Instancing/instancesFollowAnimatedNode") = []
         return;
 
     auto model = instancedQuads();
-    auto view = InstancedView {model, frontCamera()};
+    auto view = InstancedView {model, instancesCamera()};
     view.nodeWorldMatrices.add(Mat4::fromTRS({0.f, 1.f, 0.f}, {}, {1.f, 1.f, 1.f}));
 
     auto image = view.renderAt(imageSize);
@@ -255,7 +254,8 @@ auto tInstancesFollowNode = test("Instancing/instancesFollowAnimatedNode") = []
         return;
 
     check(checkInstancesAt(image, view.camera, 1.f) == 3);
-    check(isBlack(pixelAt(image, view.camera, {0.f, 0.f, 0.f})), "moved off origin");
+    check(isNearBlack(pixelAt(image, view.camera, {0.f, 0.f, 0.f})),
+          "moved off origin");
 };
 
 namespace
@@ -285,7 +285,7 @@ Mat4 squareView(const OrbitCamera& camera)
     return camera.viewProjectionMatrix(1.f);
 }
 
-// Two rows of instances, most of them off to the sides of frontCamera or
+// Two rows of instances, most of them off to the sides of instancesCamera or
 // behind it, one drawn blended, and a single quad on each side of the edge.
 Model wideScene()
 {
@@ -332,7 +332,7 @@ void checkCullingKeepsTheImage(const RenderOptions& options)
     auto model = wideScene();
     auto render = [&](bool culls)
     {
-        auto view = InstancedView {model, frontCamera()};
+        auto view = InstancedView {model, instancesCamera()};
         view.options = options;
         view.options.sampleCount = 1;
         view.options.frustumCulling = culls;
@@ -366,7 +366,7 @@ void checkCullingKeepsTheImage(const RenderOptions& options)
 auto tCullsInstances = test("DrawCulling/keepsOnlyInstancesInView") = []
 {
     auto primitive = unitCubeBounds();
-    auto frustum = localFrustum(squareView(frontCamera()), Mat4 {});
+    auto frustum = localFrustum(squareView(instancesCamera()), Mat4 {});
     auto gathered = GatheredTransforms {};
 
     auto batch = batchAlongX({-40.f, 0.5f, 40.f});
@@ -386,7 +386,7 @@ auto tCullsInNodeSpace = test("DrawCulling/followsTheNodesMatrix") = []
 {
     auto primitive = unitCubeBounds();
     auto world = Mat4::fromTRS({80.f, 0.f, 0.f}, {}, {2.f, 2.f, 2.f});
-    auto frustum = localFrustum(squareView(frontCamera()), world);
+    auto frustum = localFrustum(squareView(instancesCamera()), world);
     auto gathered = GatheredTransforms {};
 
     auto batch = batchAlongX({-40.f, 0.5f, 40.f});
@@ -397,13 +397,13 @@ auto tCullsInNodeSpace = test("DrawCulling/followsTheNodesMatrix") = []
 
     check(!isDrawInView(frustum, primitive, false));
     check(isDrawInView(
-        localFrustum(squareView(frontCamera()), Mat4 {}), primitive, false));
+        localFrustum(squareView(instancesCamera()), Mat4 {}), primitive, false));
 };
 
 auto tKeepsDeformed = test("DrawCulling/neverCullsWhatMayLeaveItsBounds") = []
 {
     auto behindCamera = Mat4::translation({0.f, 0.f, 100.f});
-    auto frustum = localFrustum(squareView(frontCamera()), behindCamera);
+    auto frustum = localFrustum(squareView(instancesCamera()), behindCamera);
     auto rigid = unitCubeBounds();
     auto morphed = unitCubeBounds();
     morphed.morphTargetCount = 1;
@@ -462,7 +462,7 @@ auto tVanishedDraws = test("DrawCulling/drawsNothingForAVanishedNode") = []
     auto model = wideScene();
     auto draw = [&](float instancedScale, float singleScale, bool culls)
     {
-        auto view = InstancedView {model, frontCamera()};
+        auto view = InstancedView {model, instancesCamera()};
         view.options.frustumCulling = culls;
 
         for (const auto& node: model.nodes)
@@ -546,7 +546,7 @@ auto tSimpleInstancingDraws =
         return;
 
     auto covered =
-        countPixels(image, [](const Color& pixel) { return !isBlack(pixel); });
+        countPixels(image, [](const Color& pixel) { return !isNearBlack(pixel); });
     check(covered > imageSize * imageSize / 10, "the instance grid covers the view");
 
     // One primitive, no mirrored instances: one draw for all 125.

@@ -1,6 +1,7 @@
 #include "GoldenImages.h"
 #include "GoldenScenes.h"
 #include "LargeShaderDevice.h"
+#include "RenderTestHelpers.h"
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
@@ -16,6 +17,7 @@
 using namespace nano;
 using namespace EACPModels;
 using namespace EACPModels::Render;
+using namespace RenderTestHelpers;
 using eacp::GPU::Device;
 using eacp::Graphics::Image;
 
@@ -49,11 +51,6 @@ Rendered renderShadowScene(const Model& model,
 int castersOffered(const ShadowFrame& frame)
 {
     return frame.counts.draws + frame.counts.culledDraws;
-}
-
-float brightnessAt(const Image& image, const SceneCamera& camera, const Vec3& point)
-{
-    return brightness(pixelAt(image, camera.viewProjection(1.f), point));
 }
 
 // Where the cube's centre throws its shadow onto the ground.

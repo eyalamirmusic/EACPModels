@@ -1,6 +1,7 @@
 #include "GoldenImages.h"
 #include "GoldenScenes.h"
 #include "LargeShaderDevice.h"
+#include "RenderTestHelpers.h"
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
@@ -23,8 +24,8 @@ namespace
 using GoldenScenes::overheadCamera;
 using GoldenScenes::shadowImageSize;
 using GoldenScenes::shadowOptions;
+using RenderTestHelpers::cubeNode;
 
-constexpr auto cubeNode = 1;
 constexpr auto sway = 0.8f;
 constexpr auto phase = 0.35f;
 

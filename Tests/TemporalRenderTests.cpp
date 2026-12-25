@@ -1,4 +1,5 @@
 #include "LargeShaderDevice.h"
+#include "RenderTestHelpers.h"
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
@@ -24,12 +25,13 @@ using eacp::GPU::GPUView;
 using eacp::Graphics::Color;
 using eacp::Graphics::Image;
 using eacp::Maths::nearlyEqual;
+using RenderTestHelpers::centreOf;
 
 namespace TemporalRenderTests
 {
 namespace
 {
-constexpr auto viewSize = 96;
+constexpr auto temporalViewSize = 96;
 
 struct TemporalView final : GPUView
 {
@@ -69,7 +71,7 @@ struct TemporalView final : GPUView
     OrbitCamera camera;
     RenderOptions options;
     Renderer renderer;
-    int size = viewSize;
+    int size = temporalViewSize;
 };
 
 RenderOptions flatOptions()
@@ -100,7 +102,7 @@ Material flatMaterial()
 
 // A 1.6 x 1.6 quad in the z = 0 plane facing +Z, turned about Z by roll so
 // its edges cross the pixel grid at a slant.
-Model quadModel(const Material& material, float roll = 0.f)
+Model rolledQuadModel(const Material& material, float roll = 0.f)
 {
     constexpr auto h = 0.8f;
     auto corners = Array<Vec3, 4> {
@@ -205,10 +207,6 @@ bool isNear(const Color& colour, const Vec3& expected, float allowed)
            && std::abs(colour.b - expected.z) <= allowed;
 }
 
-Color centreOf(const Image& image)
-{
-    return image.at(image.width() / 2, image.height() / 2);
-}
 } // namespace
 } // namespace TemporalRenderTests
 
@@ -222,7 +220,7 @@ auto tGBufferSurface =
 
     auto options = flatOptions();
     options.gBuffer = true;
-    auto view = TemporalView {quadModel(flatMaterial()), options};
+    auto view = TemporalView {rolledQuadModel(flatMaterial()), options};
     view.renderFrames(2);
 
     const auto& gBuffer = view.renderer.gBuffer();
@@ -230,14 +228,16 @@ auto tGBufferSurface =
     if (!gBuffer.isValid())
         return;
 
-    check(gBuffer.getWidth() == viewSize && gBuffer.getHeight() == viewSize);
+    check(gBuffer.getWidth() == temporalViewSize
+          && gBuffer.getHeight() == temporalViewSize);
 
     const auto& surface = *gBuffer.getSurface();
     const auto& motion = *gBuffer.getMotion();
     auto surfaces = readTexels(surface);
     auto motions = readTexels(motion);
 
-    auto centre = texelAt(surfaces, surface, viewSize / 2, viewSize / 2);
+    auto centre =
+        texelAt(surfaces, surface, temporalViewSize / 2, temporalViewSize / 2);
     check(nearlyEqual(centre.z, 1.f, 1e-2f), "the quad faces the camera");
     check(nearlyEqual(centre.w, 0.6f, 1e-2f), "its roughness");
 
@@ -245,7 +245,8 @@ auto tGBufferSurface =
     check(corner.x == 0.f && corner.y == 0.f && corner.z == 0.f,
           "nothing drawn has no normal");
 
-    auto centreMotion = texelAt(motions, motion, viewSize / 2, viewSize / 2);
+    auto centreMotion =
+        texelAt(motions, motion, temporalViewSize / 2, temporalViewSize / 2);
     check(std::abs(centreMotion.x) < 1e-4f && std::abs(centreMotion.y) < 1e-4f,
           "a still camera leaves no motion");
     check(nearlyEqual(
@@ -264,7 +265,7 @@ auto tGBufferMotion = test("GBuffer/motionIsHowFarTheCameraMovedThePoint") = []
 
     auto options = flatOptions();
     options.gBuffer = true;
-    auto view = TemporalView {quadModel(flatMaterial()), options};
+    auto view = TemporalView {rolledQuadModel(flatMaterial()), options};
     view.renderFrame();
 
     auto previous = view.camera.viewProjectionMatrix(1.f);
@@ -274,7 +275,8 @@ auto tGBufferMotion = test("GBuffer/motionIsHowFarTheCameraMovedThePoint") = []
 
     const auto& motion = *view.renderer.gBuffer().getMotion();
     auto motions = readTexels(motion);
-    auto measured = texelAt(motions, motion, viewSize / 2, viewSize / 2);
+    auto measured =
+        texelAt(motions, motion, temporalViewSize / 2, temporalViewSize / 2);
 
     auto point = Vec4 {view.camera.target.x, 0.f, 0.f, 1.f};
     auto expected = Blocks::getMotionInUv(current * point, previous * point);
@@ -290,7 +292,8 @@ auto tGBufferMotion = test("GBuffer/motionIsHowFarTheCameraMovedThePoint") = []
     view.renderer.resetTemporalHistory();
     view.renderFrame();
     motions = readTexels(motion);
-    auto afterReset = texelAt(motions, motion, viewSize / 2, viewSize / 2);
+    auto afterReset =
+        texelAt(motions, motion, temporalViewSize / 2, temporalViewSize / 2);
     check(std::abs(afterReset.x) < 1e-4f, "a reset forgets the last frame");
 };
 
@@ -301,10 +304,10 @@ auto tReappearingMotion = test("GBuffer/whatReappearsHasNoMotionOfItsOwn") = []
 
     auto options = flatOptions();
     options.gBuffer = true;
-    auto view = TemporalView {quadModel(flatMaterial()), options};
+    auto view = TemporalView {rolledQuadModel(flatMaterial()), options};
     auto& world = view.gpuModel.instances[0].worldMatrix;
     auto shown = world;
-    auto offCentre = viewSize / 2 + viewSize / 8;
+    auto offCentre = temporalViewSize / 2 + temporalViewSize / 8;
 
     auto offCentreMotion = [&]
     {
@@ -330,7 +333,7 @@ auto tTemporalEdges = test("Temporal/antialiasesEdgesOverFrames") = []
     if (!drawsLargeShaders())
         return;
 
-    auto model = quadModel(flatMaterial(), 0.3f);
+    auto model = rolledQuadModel(flatMaterial(), 0.3f);
     auto plainView = TemporalView {model, flatOptions()};
     auto plain = plainView.renderFrame();
     auto temporalView = TemporalView {model, withTemporal(flatOptions())};
@@ -376,7 +379,7 @@ auto tTemporalSharpen = test("Temporal/sharpeningSteepensEdgesWithoutHalos") = [
     if (!drawsLargeShaders())
         return;
 
-    auto model = quadModel(flatMaterial(), 0.3f);
+    auto model = rolledQuadModel(flatMaterial(), 0.3f);
     auto softView = TemporalView {model, withTemporal(flatOptions())};
     auto soft = softView.renderFrames(24);
     auto sharpOptions = withTemporal(flatOptions());
@@ -435,7 +438,7 @@ auto tTemporalWithBloom = test("Temporal/worksBesideBloomMsaaAndExposure") = []
     options.colourGrading.enabled = true;
     options.colourGrading.saturation = 0.8f;
 
-    auto view = TemporalView {quadModel(material, 0.2f), options};
+    auto view = TemporalView {rolledQuadModel(material, 0.2f), options};
     auto image = view.renderFrames(6);
     check(image.isValid());
     check(view.renderer.temporalAntialiasing().getResult() != nullptr);
@@ -528,7 +531,7 @@ auto tFogOnSurfaces = test("Fog/surfacesFadeIntoTheFogWithDistance") = []
     if (!Device::shared().isValid())
         return;
 
-    auto view = TemporalView {quadModel(flatMaterial()), flatOptions()};
+    auto view = TemporalView {rolledQuadModel(flatMaterial()), flatOptions()};
     auto plain = view.renderFrame();
     auto grey = linearToSrgb(0.8f);
     check(isNear(centreOf(plain), {grey, grey, grey}, 2.5f / 255.f));
@@ -671,7 +674,7 @@ using namespace UpscalingRenderTests;
 auto tUpscalingConverges =
     test("Upscaling/halfScaleConvergesToTheFullResolutionImage") = []
 {
-    auto model = quadModel(flatMaterial(), 0.3f);
+    auto model = rolledQuadModel(flatMaterial(), 0.3f);
 
     for (auto path: {UpscalePath::fallback, UpscalePath::native})
     {
@@ -684,7 +687,7 @@ auto tUpscalingConverges =
         auto upscaledView = TemporalView {model, atHalfScale(flatOptions())};
         auto upscaled = upscaledView.renderFrames(24);
         auto halfView = TemporalView {model, flatOptions()};
-        halfView.size = viewSize / 2;
+        halfView.size = temporalViewSize / 2;
         auto half = halfView.renderFrame();
 
         check(reference.isValid() && upscaled.isValid() && half.isValid());
@@ -700,7 +703,7 @@ auto tUpscalingConverges =
         const auto& upscaling = upscaledView.renderer.temporalUpscaling();
         check(upscaling.getResult() != nullptr);
         check(upscaling.getInputSize()
-              == Blocks::UpscaleSize {viewSize / 2, viewSize / 2});
+              == Blocks::UpscaleSize {temporalViewSize / 2, temporalViewSize / 2});
         check(upscaling.isNative() == (path == UpscalePath::native));
         check(upscaledView.renderer.temporalAntialiasing().getResult() == nullptr,
               "upscaling takes temporal antialiasing's place");
@@ -718,7 +721,7 @@ auto tUpscalingConverges =
 auto tUpscalingMultisampled =
     test("Upscaling/takesMultisamplingsPlaceUntilFullScale") = []
 {
-    auto model = quadModel(flatMaterial(), 0.3f);
+    auto model = rolledQuadModel(flatMaterial(), 0.3f);
     auto multisampled = flatOptions();
     multisampled.sampleCount = 4;
 
@@ -776,7 +779,7 @@ auto tUpscalingEverything =
     options.depthOfField.enabled = true;
     options.bloom.enabled = true;
 
-    auto view = TemporalView {quadModel(material, 0.2f), options};
+    auto view = TemporalView {rolledQuadModel(material, 0.2f), options};
     auto image = view.renderFrames(6);
 
     check(image.isValid());
@@ -785,12 +788,12 @@ auto tUpscalingEverything =
 
     saveForInspection(image, "UpscaledEverythingOn");
 
-    check(image.width() == viewSize);
+    check(image.width() == temporalViewSize);
     check(view.renderer.temporalUpscaling().getResult() != nullptr);
     check(view.renderer.depthOfField().getResult() != nullptr);
 
     const auto* motion = view.renderer.gBuffer().getMotion();
-    check(motion != nullptr && motion->width() == viewSize / 2,
+    check(motion != nullptr && motion->width() == temporalViewSize / 2,
           "the G-buffer is drawn at the input size");
 
     auto centre = brightnessOf(centreOf(image));

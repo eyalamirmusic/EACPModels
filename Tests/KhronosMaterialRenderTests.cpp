@@ -1,5 +1,6 @@
 #include "GoldenImages.h"
 #include "LargeShaderDevice.h"
+#include "RenderTestHelpers.h"
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
@@ -17,6 +18,7 @@
 using namespace nano;
 using namespace EACPModels;
 using namespace EACPModels::Render;
+using namespace RenderTestHelpers;
 using eacp::GPU::Frame;
 using eacp::GPU::GPUView;
 using eacp::Graphics::Color;
@@ -71,11 +73,6 @@ struct PixelPosition
     int x = 0;
     int y = 0;
 };
-
-float luminance(const Color& colour)
-{
-    return 0.2126f * colour.r + 0.7152f * colour.g + 0.0722f * colour.b;
-}
 
 float saturation(const Color& colour)
 {
@@ -193,13 +190,6 @@ float luminanceRange(const Vector<Color>& pixels)
     return highest - lowest;
 }
 
-std::optional<Model> loadSample(std::string_view relativePath)
-{
-    auto result = importGltf(FilePath {EACP_MODELS_SAMPLE_DIRECTORY} / relativePath);
-    check(result.model.has_value(), result.error);
-    return result.model;
-}
-
 std::optional<SampleRender> renderSample(std::string_view relativePath,
                                          std::string_view name,
                                          const SampleShot& shot = {})
@@ -227,18 +217,18 @@ std::optional<SampleRender> renderSample(std::string_view relativePath,
     return render;
 }
 
-bool isRed(const Color& colour)
+bool isSampleRed(const Color& colour)
 {
     return colour.r > 0.5f && colour.g < 0.35f && colour.b < 0.35f;
 }
 
-bool isGreen(const Color& colour)
+bool isSampleGreen(const Color& colour)
 {
     return colour.g > 0.4f && colour.g > colour.r + 0.15f
            && colour.g > colour.b + 0.15f;
 }
 
-bool isBlue(const Color& colour)
+bool isSampleBlue(const Color& colour)
 {
     return colour.b > 0.4f && colour.b > colour.r + 0.15f
            && colour.b > colour.g + 0.15f;
@@ -397,8 +387,8 @@ auto tAlphaBlendModeRenders = test("KhronosRender/AlphaBlendModeTest") = []
                                         {3.29f, 0.095f, 0.285f},
                                         {-3.29f, -0.078f, 0.544f},
                                         {3.29f, -0.078f, 0.544f}});
-    check(countMatching(labels, isRed) < 5, "no red cross shows");
-    check(countMatching(labels, isGreen) > 40, "both green ticks show");
+    check(countMatching(labels, isSampleRed) < 5, "no red cross shows");
+    check(countMatching(labels, isSampleGreen) > 40, "both green ticks show");
 };
 
 // The top row is offset into the green, blue and cyan quarters of the UV
@@ -414,8 +404,8 @@ auto tTextureTransformRenders = test("KhronosRender/TextureTransformTest") = []
         return;
 
     auto tileCorner = [&](float x) { return render->at({x - 0.3f, 0.85f, 0.f}, 2); };
-    check(isGreen(tileCorner(-1.1f)), "offset U shows the green quarter");
-    check(isBlue(tileCorner(0.f)), "offset V shows the blue quarter");
+    check(isSampleGreen(tileCorner(-1.1f)), "offset U shows the green quarter");
+    check(isSampleBlue(tileCorner(0.f)), "offset V shows the blue quarter");
     check(isCyan(tileCorner(1.1f)), "offset UV shows the cyan quarter");
 
     auto arrowInkNear = [&](const Vec3& marker)

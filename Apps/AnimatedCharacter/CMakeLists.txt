@@ -22,3 +22,4 @@ endif ()
 
 eacp_set_gui_subsystem(AnimatedCharacter)
 set_default_target_setting(AnimatedCharacter)
+eacp_enable_unity_build(AnimatedCharacter)

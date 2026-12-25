@@ -21,6 +21,7 @@ set_target_properties(BlocksScene PROPERTIES MACOSX_BUNDLE TRUE)
 
 eacp_set_gui_subsystem(BlocksScene)
 set_default_target_setting(BlocksScene)
+eacp_enable_unity_build(BlocksScene)
 
 # The app's own program, composed from the blocks' functions, compiled at
 # build time as a game's would be; the tool links the blocks library for them.

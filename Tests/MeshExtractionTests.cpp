@@ -1,3 +1,5 @@
+#include "TestHelpers.h"
+
 #include <EACPModels/EACPModels.h>
 
 #include <NanoTest/NanoTest.h>
@@ -7,23 +9,13 @@
 
 using namespace nano;
 using namespace EACPModels;
+using namespace TestHelpers;
 using eacp::Maths::nearlyEqual;
 
 namespace
 {
 const auto red = Vec4 {0.8f, 0.1f, 0.1f, 1.f};
 const auto blue = Vec4 {0.1f, 0.2f, 0.9f, 1.f};
-
-bool nearVec3(const Vec3& a, const Vec3& b, float allowed = 1e-5f)
-{
-    return nearlyEqual(a.x, b.x, allowed) && nearlyEqual(a.y, b.y, allowed)
-           && nearlyEqual(a.z, b.z, allowed);
-}
-
-bool nearVec4(const Vec4& a, const Vec4& b, float allowed = 1e-5f)
-{
-    return nearVec3(a.xyz(), b.xyz(), allowed) && nearlyEqual(a.w, b.w, allowed);
-}
 
 Material makeMaterial(const std::string& name, const Vec4& colour)
 {
@@ -109,7 +101,7 @@ auto tSrgbRoundTrip = test("MaterialColours/srgbAndLinearRoundTrip") = []
             convertLinearToSrgb(convertSrgbToLinear(channel)), channel, 1e-5f));
 
     auto colour = convertSrgbToLinear(Vec4 {0.5f, 0.f, 1.f, 0.25f});
-    check(nearVec4(colour, {0.21404f, 0.f, 1.f, 0.25f}, 1e-4f));
+    check(nearPerAxis(colour, {0.21404f, 0.f, 1.f, 0.25f}, 1e-4f));
 };
 
 auto tMaterialColourList = test("MaterialColours/listsNamesAndBothSpaces") = []
@@ -120,9 +112,9 @@ auto tMaterialColourList = test("MaterialColours/listsNamesAndBothSpaces") = []
     check(colours.size() == 2);
     check(colours[1].materialIndex == 1 && colours[1].name == "Blue");
     check(colours[1].linear == blue);
-    check(nearVec4(colours[1].srgb, convertLinearToSrgb(blue)));
-    check(
-        nearVec4(getBaseColourInSrgb(model.materials[0]), convertLinearToSrgb(red)));
+    check(nearPerAxis(colours[1].srgb, convertLinearToSrgb(blue)));
+    check(nearPerAxis(getBaseColourInSrgb(model.materials[0]),
+                      convertLinearToSrgb(red)));
     check(findMaterialIndex(model, "Blue") == 1);
     check(findMaterialIndex(model, "Green") == -1);
 };
@@ -138,10 +130,10 @@ auto tPalette = test("MaterialColours/paletteOverridesByName") = []
     check(palette.entries.size() == 1);
 
     auto grey = convertSrgbToLinear(0.5f);
-    check(nearVec4(*palette.findLinearColour("Red"), {grey, grey, grey, 1.f}));
+    check(nearPerAxis(*palette.findLinearColour("Red"), {grey, grey, grey, 1.f}));
     check(!palette.findLinearColour("Blue").has_value());
-    check(nearVec4(palette.getLinearColourFor(model.materials[0]),
-                   {grey, grey, grey, 1.f}));
+    check(nearPerAxis(palette.getLinearColourFor(model.materials[0]),
+                      {grey, grey, grey, 1.f}));
     check(palette.getLinearColourFor(model.materials[1]) == blue);
     check(palette.getLinearColourFor(model, -1) == Vec4 {1.f, 1.f, 1.f, 1.f});
     check(palette.getLinearColourFor(model, 7) == Vec4 {1.f, 1.f, 1.f, 1.f});
@@ -272,8 +264,8 @@ auto tMeshColours = test("MeshExtraction/vertexColoursFromMeshAndMaterial") = []
 
     if (redMesh != nullptr)
     {
-        check(nearVec4(redMesh->materialColour, {1.f, 1.f, 1.f, 0.5f}));
-        check(nearVec4(redMesh->colours[0], {0.5f, 1.f, 1.f, 0.5f}));
+        check(nearPerAxis(redMesh->materialColour, {1.f, 1.f, 1.f, 0.5f}));
+        check(nearPerAxis(redMesh->colours[0], {0.5f, 1.f, 1.f, 0.5f}));
     }
 };
 
@@ -303,17 +295,17 @@ auto tMirroredBake = test("MeshExtraction/mirroredNodeKeepsFrontFaces") = []
     check(meshes[0].uv0.size() == 4 && meshes[0].tangents.size() == 4);
 
     for (int triangle = 0; triangle < meshes[0].getNumTriangles(); ++triangle)
-        check(nearVec3(getTriangleFacing(meshes[0], triangle), {0.f, 1.f, 0.f}));
+        check(nearPerAxis(getTriangleFacing(meshes[0], triangle), {0.f, 1.f, 0.f}));
 
-    check(nearVec3(meshes[0].normals[0], {0.f, 1.f, 0.f}));
-    check(nearVec4(meshes[0].tangents[0], {-1.f, 0.f, 0.f, -1.f}));
+    check(nearPerAxis(meshes[0].normals[0], {0.f, 1.f, 0.f}));
+    check(nearPerAxis(meshes[0].tangents[0], {-1.f, 0.f, 0.f, -1.f}));
     check(meshes[0].bounds.minimum == Vec3 {-2.f, 0.f, -3.f});
 
     options.transforms = NodeTransforms::KeepAsPlacements;
     auto kept = extractMeshes(model, options);
     check(kept.size() == 1 && kept[0].placements.size() == 1);
     check(kept[0].placements[0].mirrored);
-    check(nearVec4(kept[0].tangents[0], {1.f, 0.f, 0.f, 1.f}));
+    check(nearPerAxis(kept[0].tangents[0], {1.f, 0.f, 0.f, 1.f}));
 };
 
 auto tNonUniformScaleNormals =
@@ -339,7 +331,7 @@ auto tNonUniformScaleNormals =
     check(meshes.size() == 1);
 
     auto facing = getTriangleFacing(meshes[0], 0);
-    check(nearVec3(meshes[0].normals[0], facing));
+    check(nearPerAxis(meshes[0].normals[0], facing));
     check(nearlyEqual(length(meshes[0].normals[0]), 1.f));
 };
 
@@ -412,7 +404,7 @@ auto tMultiMaterialAsset = test("MeshExtraction/multiMaterialAssetByName") = []
         return;
 
     check(left->getNumVertices() == 24 && left->indices.size() == 36);
-    check(nearVec4(left->materialColour, {0.9f, 0.15f, 0.15f, 1.f}));
+    check(nearPerAxis(left->materialColour, {0.9f, 0.15f, 0.15f, 1.f}));
     check(nearlyEqual(left->bounds.minimum.x, -1.2f));
     check(nearlyEqual(left->bounds.maximum.x, -0.2f));
     check(nearlyEqual(right->bounds.maximum.x, 1.2f));
@@ -423,6 +415,6 @@ auto tMultiMaterialAsset = test("MeshExtraction/multiMaterialAssetByName") = []
 
     auto colours = listMaterialColours(*result.model);
     check(colours.size() == 2 && colours[0].name == "LeftRed");
-    check(nearVec4(colours[0].srgb,
-                   convertLinearToSrgb(Vec4 {0.9f, 0.15f, 0.15f, 1.f})));
+    check(nearPerAxis(colours[0].srgb,
+                      convertLinearToSrgb(Vec4 {0.9f, 0.15f, 0.15f, 1.f})));
 };

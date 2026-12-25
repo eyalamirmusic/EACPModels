@@ -1,4 +1,5 @@
 #include "LargeShaderDevice.h"
+#include "RenderTestHelpers.h"
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
@@ -19,6 +20,7 @@
 using namespace nano;
 using namespace EACPModels;
 using namespace EACPModels::Render;
+using namespace RenderTestHelpers;
 using eacp::GPU::Device;
 using eacp::GPU::Frame;
 using eacp::GPU::GPUView;
@@ -26,12 +28,9 @@ using eacp::Graphics::Color;
 using eacp::Graphics::Image;
 using eacp::Testing::countPixels;
 using eacp::Testing::imagesNear;
-using eacp::Testing::isNearColor;
 
 namespace
 {
-constexpr auto imageSize = 128;
-
 struct DeformedModelView final : GPUView
 {
     DeformedModelView(const Model& model,
@@ -75,25 +74,6 @@ struct DeformedModelView final : GPUView
     Vector<Vector<Mat4>> palettes;
     Vector<Vector<float>> morphWeights;
 };
-
-OrbitCamera frontCamera()
-{
-    auto camera = OrbitCamera {};
-    camera.yaw = 0.f;
-    camera.pitch = 0.f;
-    camera.distance = 3.f;
-    return camera;
-}
-
-RenderOptions flatUnlitOptions()
-{
-    auto options = RenderOptions {};
-    options.sampleCount = 1;
-    options.unlit = true;
-    options.tonemapper = Tonemapper::Clamp;
-    options.clearColor = {0.f, 0.f, 0.f, 1.f};
-    return options;
-}
 
 RenderOptions directLightOnlyOptions()
 {
@@ -316,20 +296,7 @@ Vector<Vector<Mat4>> restPalettes(const Model& model)
     return palettes;
 }
 
-bool isLit(const Color& pixel)
-{
-    return !isNearColor(pixel, {0.f, 0.f, 0.f, 1.f}, 0.03f);
-}
-
 #ifdef EACP_MODELS_SAMPLE_DIRECTORY
-std::optional<Model> loadSample(std::string_view fileName)
-{
-    auto path = FilePath {EACP_MODELS_SAMPLE_DIRECTORY} / fileName;
-    auto result = importGltf(path);
-    check(result.model.has_value(), result.error);
-    return result.model;
-}
-
 void checkSampleRendersInRestPose(std::string_view fileName)
 {
     if (!Device::shared().isValid())
@@ -350,7 +317,7 @@ void checkSampleRendersInRestPose(std::string_view fileName)
     if (!rest.isValid())
         return;
 
-    auto litPixels = countPixels(rest, isLit);
+    auto litPixels = countPixels(rest, isLitPixel);
     check(litPixels > imageSize * imageSize / 20, std::to_string(litPixels));
 
     view.palettes = restPalettes(*model);

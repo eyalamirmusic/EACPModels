@@ -1,4 +1,5 @@
 #include "LargeShaderDevice.h"
+#include "RenderTestHelpers.h"
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
@@ -17,8 +18,10 @@ using namespace nano;
 using namespace EACPModels;
 using namespace EACPModels::Render;
 using namespace eacp::GPU;
-using namespace eacp::Graphics;
-using namespace eacp::Testing;
+using namespace RenderTestHelpers;
+using eacp::Graphics::Color;
+using eacp::Graphics::Image;
+using eacp::Testing::isNearColor;
 
 namespace
 {
@@ -153,24 +156,6 @@ void addDarkLight(Model& model)
     node.lightIndex = model.lights.size() - 1;
     model.nodes.add(std::move(node));
     model.scenes[0].roots.add(model.nodes.size() - 1);
-}
-
-OrbitCamera frontCamera()
-{
-    auto camera = OrbitCamera {};
-    camera.yaw = 0.f;
-    camera.pitch = 0.f;
-    camera.distance = 3.f;
-    return camera;
-}
-
-RenderOptions flatUnlitOptions()
-{
-    auto options = singleSampleOptions();
-    options.unlit = true;
-    options.tonemapper = Tonemapper::Clamp;
-    options.clearColor = {0.f, 0.f, 0.f, 1.f};
-    return options;
 }
 
 RenderOptions linearReadbackOptions()
