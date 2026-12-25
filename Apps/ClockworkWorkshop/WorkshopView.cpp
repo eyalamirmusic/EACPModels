@@ -232,7 +232,6 @@ void WorkshopView::setRayTracing(bool on)
     setRayTracedLighting(options, on);
     options.temporalAntialiasing.enabled = on;
     options.sampleCount = on ? 1 : RenderOptions {}.sampleCount;
-    options.sampleShading = !on && !drawsOnSoftwareRasteriser();
 }
 
 void WorkshopView::flickerCandles()
