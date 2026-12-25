@@ -6,30 +6,102 @@ file(WRITE "${sample_directory}/ATTRIBUTION.md" "# Khronos glTF sample assets\n\
 
 # An optional fifth argument names the variant file when there is no glTF-Binary.
 function(fetch_sample name credit hash license_hash)
-    set(url "${sample_root}/${name}")
     set(variant "glTF-Binary/${name}.glb")
     if (ARGC GREATER 4)
         set(variant "${ARGV4}")
     endif ()
     get_filename_component(variant_name "${variant}" NAME)
-    file(DOWNLOAD "${url}/${variant}" "${sample_directory}/${variant_name}"
-            EXPECTED_HASH "SHA256=${hash}")
+    download_sample("${name}/${variant}" "${variant_name}" ${hash})
     attribute_sample(${name} "${credit}" ${license_hash})
 endfunction()
 
 function(attribute_sample name credit license_hash)
     set(url "${sample_root}/${name}")
     set(license "${sample_directory}/${name}.md")
-    file(DOWNLOAD "${url}/LICENSE.md" "${license}"
-            EXPECTED_HASH "SHA256=${license_hash}")
+    download_sample("${name}/LICENSE.md" "${name}.md" ${license_hash})
     file(READ "${license}" terms)
     file(APPEND "${sample_directory}/ATTRIBUTION.md"
             "## [${name}](${url}/README.md) — ${credit}\n\n${terms}\n\n")
 endfunction()
 
+function(sample_file_matches path hash result)
+    set(matches FALSE)
+    if (EXISTS "${path}")
+        file(SHA256 "${path}" actual_hash)
+        if (actual_hash STREQUAL hash)
+            set(matches TRUE)
+        endif ()
+    endif ()
+    set(${result} ${matches} PARENT_SCOPE)
+endfunction()
+
+# Puts one file of the sample repository in the test assets: the copy already
+# there, one from the shared cache under CPM_SOURCE_CACHE, or a download, tried
+# again after each pause, as GitHub refuses some of a burst of requests.
 function(download_sample source target hash)
-    file(DOWNLOAD "${sample_root}/${source}" "${sample_directory}/${target}"
-            EXPECTED_HASH "SHA256=${hash}")
+    set(path "${sample_directory}/${target}")
+    sample_file_matches("${path}" ${hash} present)
+    if (present)
+        return()
+    endif ()
+
+    get_filename_component(parent "${path}" DIRECTORY)
+    file(MAKE_DIRECTORY "${parent}")
+
+    if (CPM_SOURCE_CACHE)
+        set(cached "${CPM_SOURCE_CACHE}/khronos-samples/${hash}")
+        sample_file_matches("${cached}" ${hash} in_cache)
+        if (in_cache)
+            file(COPY_FILE "${cached}" "${path}")
+            return()
+        endif ()
+    endif ()
+
+    # Not EXPECTED_HASH, whose failure would end the configure at once.
+    set(partial "${path}.partial")
+    foreach (pause 2 5 15 30 60 0)
+        file(DOWNLOAD "${sample_root}/${source}" "${partial}"
+                INACTIVITY_TIMEOUT 30 STATUS status LOG log)
+        sample_file_matches("${partial}" ${hash} downloaded)
+        if (downloaded)
+            break()
+        endif ()
+        file(REMOVE "${partial}")
+
+        list(GET status 0 error_code)
+        list(GET status 1 problem)
+        if (error_code EQUAL 0)
+            set(problem "its SHA256 is not ${hash}")
+        endif ()
+        string(REGEX MATCHALL "HTTP/[0-9.]+ [0-9][0-9][0-9]" responses "${log}")
+        if (responses)
+            list(GET responses -1 response)
+        else ()
+            set(response "no HTTP response")
+        endif ()
+
+        if (pause)
+            message(STATUS "Sample ${source}: ${response}, ${problem}; "
+                    "trying again in ${pause} s")
+            execute_process(COMMAND "${CMAKE_COMMAND}" -E sleep ${pause})
+        endif ()
+    endforeach ()
+
+    if (NOT downloaded)
+        message(FATAL_ERROR "Could not download the sample ${source}: "
+                "${response}, ${problem}\n${sample_root}/${source}")
+    endif ()
+    file(RENAME "${partial}" "${path}")
+
+    # Renamed into place, so another configure never reads half a file. The
+    # cache only saves downloads: failing to write it is not an error.
+    if (CPM_SOURCE_CACHE)
+        string(RANDOM LENGTH 12 suffix)
+        file(MAKE_DIRECTORY "${CPM_SOURCE_CACHE}/khronos-samples" RESULT ignored)
+        file(COPY_FILE "${path}" "${cached}.${suffix}" RESULT ignored)
+        file(RENAME "${cached}.${suffix}" "${cached}" RESULT ignored)
+        file(REMOVE "${cached}.${suffix}")
+    endif ()
 endfunction()
 
 # Files of one variant of a model, fetched into the given directory of the
