@@ -6,14 +6,12 @@ bounce light, draws its sun shadow once and reuses its reflections. We never
 timed that demo ourselves.
 
 ## Current state (2026-12-24)
-- Everything is on branch `web-performance`, in a pull request against `main`, on
-  top of 471b2c3 (Raceway).
-- **Tested: tree cdb25e4e** (all but later edits to this file). Full ctest on
-  linux, win and studio: 183 of 184 passed on each,
-  `BlenderExport.exportWithBlender` skipped. All 11 web pages build.
-- **Left before merging:** the Chrome checks under "Next". On 2026-12-24
-  `studio`'s screen was locked and other jobs kept it busy, so none ran.
-- Before the merge: `refs/backup/web-performance-before-main` and the top stash.
+- **Merged to `main`** as 672d514 (PR #28), and the web pages are deployed.
+- **Tested: tree cdb25e4e.** Full ctest on linux, win and studio: 183 of 184
+  passed on each, `BlenderExport.exportWithBlender` skipped. All 11 web pages
+  build. The Chrome checks ran after the merge and found no errors.
+- Before merging 471b2c3 in: `refs/backup/web-performance-before-main` and the
+  top stash.
 - eacp `develop` 40475a94 or later has all we need; no eacp change is needed.
 - This file used to hold the Vault demo's plan; `git show f2691a2:plan.md` has
   it. The Raceway demo's plan is at `git show 471b2c3:plan.md`.
@@ -32,7 +30,7 @@ timed that demo ourselves.
   `cascadeMargin` and `windInterval` are off, and no demo sets them.
 - **Conservatory's lantern shadow** refreshes every 2 frames at Reduced, not
   every 6 (`pointFacesPerFrame` 3, was 1). At 6 it visibly jumped, worst at 75 s
-  of the tour. Costs 2 more 256 px maps a frame; not timed yet.
+  of the tour. Costs 2 more 256 px maps a frame: about 0.4 ms in Chrome.
 - **Reflection probe**: captures a room once and reflects it with box
   projection. Vault uses it only while ray tracing is off.
 - **Exposure and glass**: 3 reduce passes instead of 6, and no glass work when
@@ -43,13 +41,15 @@ timed that demo ourselves.
 - **Ray tracing switch without a freeze** (`Tracing/TracingSwitch`): on the web
   the old picture keeps drawing while the new pipelines compile.
 
-## Fixed on 2026-12-24: tests pass, not yet seen in a browser
+## Fixed on 2026-12-24
 - **Vault's probe capture is spread over frames**, to shorten the pause when ray
   tracing goes off.
 - **How adaptation drops ray tracing**: a drop that did not help, or a try that
   was interrupted (slow CPU, a new resolution, `T`, adaptive quality turned
   off), is taken back and never counts as a success. After `T` during a scale
-  try, expect a few seconds at full scale.
+  try, expect a few seconds at full scale. This is for lateness of unknown cause:
+  when GPU times show the GPU is the limit, the lowest level is kept on purpose
+  (`QualityGovernor/aHopelessGpuEndsAtTheLowest`).
 - **RallyCockpit, `T` at 100% scale**: the wait drew a single-sample depth pass
   inside a 4x scene pass, so frames were rejected.
 - **Probe capture's sun shadows** came from the wrong cascade. No demo showed it:
@@ -61,7 +61,8 @@ timed that demo ourselves.
 ## Browser results
 Chrome 159 on `studio` (M4 Max), pixel ratio 2, output about 2560 wide,
 uncapped, average frame ms (GPU ms, CPU ms), from snapshot 2b576abf, before
-adaptive quality and the lantern shadow change.
+adaptive quality and the lantern shadow change. These are at the web's default
+render scale: 54% in RallyCockpit (1390x663) and 55% in Conservatory.
 
 | Demo | Old, no RT | New, no RT | New, RT |
 |---|---|---|---|
@@ -77,8 +78,17 @@ adaptive quality and the lantern shadow change.
 - Whole-frame GPU times are reliable. Per-pass times are not on Metal.
 - **Adaptive quality**, under a simulated GPU load, before the 54 fps fix: steps
   down 75, 67, 50%, then RT off, and climbs back. No flashes. A hidden tab and a
-  slow CPU change nothing, and `U` and `T` choices stick. The path without GPU
-  times has not run in a browser.
+  slow CPU change nothing, and `U` and `T` choices stick.
+- **Checked on tree cdb25e4e**, all with no console or WebGPU errors:
+  - Raceway loads and draws. RallyCockpit's `T` works at 100% scale.
+  - Vault's longest pause at the first switch, 6 loads each way: 20-32 ms off,
+    31-45 ms on. No 4 s pause.
+  - Conservatory without RT: 10.3 ms (8.0, 8.2), 3 clean runs.
+  - Conservatory held at 53 fps steps down to 75, then 67%, and reaches 60 fps.
+  - Vault under a hopeless load: without GPU times, ray tracing comes back after
+    its drop fails to help; with them it stays off, as intended.
+- **RallyCockpit at 100% scale without RT is slow**: about 45 ms (GPU 44), against
+  18 with RT. Snapshot `pages-new` is the same, so it is not a regression.
 - **Longest pause when switching ray tracing** (first press, before to after,
   ms, tree 46d0d8ae):
 
@@ -90,20 +100,18 @@ adaptive quality and the lantern shadow change.
 | Vault | 723 to 245-306 | 240 to 32 |
 
 ## Next
-1. In Chrome on `studio`, with its screen unlocked and nothing heavy running. The
-   pages of tree cdb25e4e are in `/tmp/ft-studio/pages-cdb25e4e`.
-   - Vault's switch, first press on a fresh page, 6 loads each way (goal: under
-     100 ms; it was 245-306 ms off, and once an unexplained 4 s). For off:
-     `node switch.mjs <new log name> <pages> Vault "--no-adaptive-quality --rt"`
-     in `/tmp/ft-switch`; for on, the same with `--no-rt`.
-   - RallyCockpit's `T` at 100% scale: no console errors.
-   - Raceway loads and draws (never tried in a browser).
-   - The slowed-GPU Conservatory run that used to read "on time" at 54 fps, and
-     ray tracing coming back when dropping it did not help.
-   - Conservatory's time with the new lantern shadow.
-2. CI on the pull request, then review and merge.
-3. Try the pages on a slower laptop and a phone; every browser number so far is
+1. Try the pages on a phone and a slower laptop; every browser number so far is
    from an M4 Max. Raceway's page is 40 MB and Conservatory's 35 MB.
+   - iPhone: a throwaway app with a web view that opens each page and logs its
+     frame times and errors. Web views run at 60 fps by default.
+   - The iOS 27.0 simulator can't run the pages: `navigator.gpu` exists, but
+     `requestAdapter()` returns null. WebKit added support on 2026-12-11.
+2. RallyCockpit without RT at 100% scale. Likely cause, from reading only:
+   `CockpitView::setRayTracing` uses 4x MSAA when ray tracing is off and one
+   sample when it is on.
+
+3. Without a WebGPU adapter a page says it is running and shows an empty box (seen
+   with LitScene): show a message instead.
 
 ## Later
 - Raceway accepts `--rt`, `--frame-times` and `--adaptive-quality` but ignores
@@ -131,10 +139,10 @@ adaptive quality and the lantern shadow change.
 
 ## To clean up
 - Worktrees `~/Code/eacpmodels-shadows`, `-conservatory`, `-probes` and `-rally`
-  (branches `web-perf-*`): their changes are merged into `web-performance`, but
-  they are staged there too, so remove them once this is committed.
-- Once this is committed: the backup ref and top stash above,
-  `linux:~/Code/tmp-webperf-merge` and `win:C:/Code/tmp-webperf-win`.
-- On `studio`, once the checks above are done: `/tmp/ft-studio` (pages and
-  timing scripts), `/tmp/ft-adaptive` (`run.mjs`, slowed-GPU runs) and
-  `/tmp/ft-switch` (`switch.mjs`, switch pauses).
+  (branches `web-perf-*`): their changes are staged there too. Confirm they are in
+  `main`, then remove them.
+- The backup ref and top stash above, `linux:~/Code/tmp-webperf-merge` and
+  `win:C:/Code/tmp-webperf-win`.
+- On `studio`, after the phone and RallyCockpit work: `/tmp/ft-studio` (pages and
+  timing scripts), `/tmp/ft-adaptive` (`run.mjs`, slowed-GPU runs),
+  `/tmp/ft-switch` (`switch.mjs`, switch pauses) and `/tmp/ft-final`.
