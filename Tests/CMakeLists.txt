@@ -32,6 +32,14 @@ function(eacp_models_add_ios_test_bundle target bundle_id)
     endif ()
 endfunction()
 
+# Each suite's groups labelled `nightly`, which CI runs only on its nightly
+# schedule: those that take over 2 s on a CI runner. A pattern matches whole
+# groups, as NanoTest splits a partly labelled one into an entry per case.
+# Each suite's entries have a prefix, so that group names shared between suites
+# stay distinct and a label on one never reaches another.
+set(models_nightly_groups LiveModel)
+list(JOIN models_nightly_groups "|" models_nightly_alternatives)
+
 nano_add_executable(EACPModelsTests
         SOURCES
             AnimationTests.cpp
@@ -64,7 +72,9 @@ nano_add_executable(EACPModelsTests
             ProceduralTests.cpp
             ShadowMathsTests.cpp
             TextureTests.cpp
-        TARGETS eacp-models)
+        TARGETS eacp-models
+        TEST_PREFIX "Models."
+        NIGHTLY_MATCHING "^(${models_nightly_alternatives})/")
 
 target_compile_definitions(EACPModelsTests PRIVATE
         EACP_MODELS_OWN_ASSET_DIRECTORY="${test_asset_directory}")
@@ -173,6 +183,10 @@ if (NOT CMAKE_CROSSCOMPILING)
     set_tests_properties(BlenderExport.exportWithBlender PROPERTIES
             SKIP_RETURN_CODE 77
             TIMEOUT 600)
+
+    # Nightly for the same reason: it configures and builds a whole project.
+    set_property(TEST BlenderExport.committedWithoutBlender
+            APPEND PROPERTY LABELS nightly)
 endif ()
 
 option(EACP_MODELS_FETCH_SAMPLE_ASSETS "Test pinned Khronos glTF samples" ON)
@@ -181,6 +195,17 @@ if (EACP_MODELS_FETCH_SAMPLE_ASSETS)
 endif ()
 
 if (TARGET eacp-models-render)
+    # The groups CI runs only on its nightly schedule: over 2 s on a CI runner.
+    set(render_nightly_groups AnimatedRender AreaLightGolden Culling
+            DrawCulling EnvironmentDevice Exposure ExtensionGolden Fog GBuffer
+            Golden Grading Instancing KhronosRender LayeredGolden Lens LiveSky
+            MaterialExtensionRender ModelImageView Particles PbrRender
+            RainOnGlass ReflectionProbe Render ScenePass ShadowCulling
+            ShadowReuse Shadows Skinning Temporal TracedRender TracingSwitch
+            Transmission Upscaling Water WaterFloor WaterMotion WaterSurface
+            Weather WeatherMotion WeatherWater Wind)
+    list(JOIN render_nightly_groups "|" render_nightly_alternatives)
+
     nano_add_executable(EACPModelsRenderTests
             SOURCES
                 AdaptiveQualityTests.cpp
@@ -217,7 +242,9 @@ if (TARGET eacp-models-render)
                 WaterSurfaceRenderTests.cpp
                 WeatherRenderTests.cpp
                 WindRenderTests.cpp
-            TARGETS eacp-models-render eacp-test-support)
+            TARGETS eacp-models-render eacp-test-support
+            TEST_PREFIX "Render."
+            NIGHTLY_MATCHING "^(${render_nightly_alternatives})/")
 
     if (EACP_MODELS_FETCH_SAMPLE_ASSETS)
         target_compile_definitions(EACPModelsRenderTests PRIVATE
@@ -249,6 +276,13 @@ endif ()
 # shadow fitting and the governor, and renders of the BlocksScene demo's
 # scene, which assembles them as a game would. The renders skip without a GPU.
 if (TARGET eacp-models-blocks)
+    # The groups CI runs only on its nightly schedule: over 2 s on a CI runner.
+    set(blocks_nightly_groups Atmosphere AtmosphereRender BlocksBloom
+            BlocksMotionBlur BlocksParticles BlocksRender BlocksScaledTarget
+            BlocksUpscaling Caustics Effects Exposure GlobalIllumination
+            ParticleSystemRender RippleRender SurfaceMarks TraceDevice)
+    list(JOIN blocks_nightly_groups "|" blocks_nightly_alternatives)
+
     nano_add_executable(EACPModelsBlocksTests
             SOURCES
                 AtmosphereRenderTests.cpp
@@ -271,7 +305,9 @@ if (TARGET eacp-models-blocks)
                 WaterTests.cpp
                 "${PROJECT_SOURCE_DIR}/Apps/BlocksScene/BlocksSceneView.cpp"
                 "${PROJECT_SOURCE_DIR}/Apps/BlocksScene/SceneSurfaceProgram.cpp"
-            TARGETS eacp-models-blocks)
+            TARGETS eacp-models-blocks
+            TEST_PREFIX "Blocks."
+            NIGHTLY_MATCHING "^(${blocks_nightly_alternatives})/")
 
     target_compile_definitions(EACPModelsBlocksTests PRIVATE
             EACP_MODELS_GOLDEN_OUTPUT_DIRECTORY="${test_golden_output_directory}")
@@ -327,18 +363,20 @@ endif ()
 # The web runs the suites under node on the host's file system, so the asset
 # paths above resolve, with one ctest entry per group, as eacp registers its
 # own; the render suite stands down there, node having no WebGPU device.
+#
+# The groups CI runs only on its nightly schedule: over 2 s on a CI runner.
+# They differ from the native lists, being what is slow on the web.
+#
+# The Chrome suites register ahead of the node ones: web entries have no suite
+# prefix, and ctest labels every entry of a name registered so far, so a label
+# on a Chrome entry would otherwise reach its fast node namesake.
 if (EMSCRIPTEN)
-    eacp_web_link_options(node_link_options NODE_FILESYSTEM)
+    set(EACPModelsTests_web_nightly_groups Khronos KhronosMaterials Quantization)
+    set(EACPModelsBlocksTests_web_nightly_groups Atmosphere BlocksWater
+            QualityGovernor)
+    set(trace_web_nightly_groups TraceDevice)
+    set(probe_web_nightly_groups EnvironmentDevice ReflectionProbe)
     set(web_suites "")
-
-    foreach (suite EACPModelsTests EACPModelsRenderTests
-            EACPModelsBlocksTests)
-        if (TARGET ${suite})
-            target_link_options(${suite} PRIVATE ${node_link_options})
-            eacp_web_discover_tests(${suite})
-            list(APPEND web_suites ${suite})
-        endif ()
-    endforeach ()
 
     # The trace kernels on WebGPU: the tracer's device cases, on eacp's
     # compute fallback, as pages in headless Chrome, which is what shows they
@@ -352,7 +390,8 @@ if (EMSCRIPTEN)
         target_link_options(EACPModelsTraceWebTests PRIVATE ${trace_web_link_options})
         target_link_libraries(EACPModelsTraceWebTests PRIVATE eacp-core-nested-pump)
         set_target_properties(EACPModelsTraceWebTests PROPERTIES
-                EACP_WEB_NESTED_PUMP TRUE)
+                EACP_WEB_NESTED_PUMP TRUE
+                EACP_WEB_NIGHTLY_GROUPS "${trace_web_nightly_groups}")
         eacp_web_discover_tests(EACPModelsTraceWebTests HEADLESS)
         list(APPEND web_suites EACPModelsTraceWebTests)
     endif ()
@@ -367,10 +406,24 @@ if (EMSCRIPTEN)
         target_link_options(EACPModelsProbeWebTests PRIVATE ${probe_web_link_options})
         target_link_libraries(EACPModelsProbeWebTests PRIVATE eacp-core-nested-pump)
         set_target_properties(EACPModelsProbeWebTests PROPERTIES
-                EACP_WEB_NESTED_PUMP TRUE)
+                EACP_WEB_NESTED_PUMP TRUE
+                EACP_WEB_NIGHTLY_GROUPS "${probe_web_nightly_groups}")
         eacp_web_discover_tests(EACPModelsProbeWebTests HEADLESS)
         list(APPEND web_suites EACPModelsProbeWebTests)
     endif ()
+
+    eacp_web_link_options(node_link_options NODE_FILESYSTEM)
+
+    foreach (suite EACPModelsTests EACPModelsRenderTests
+            EACPModelsBlocksTests)
+        if (TARGET ${suite})
+            target_link_options(${suite} PRIVATE ${node_link_options})
+            set_target_properties(${suite} PROPERTIES
+                    EACP_WEB_NIGHTLY_GROUPS "${${suite}_web_nightly_groups}")
+            eacp_web_discover_tests(${suite})
+            list(APPEND web_suites ${suite})
+        endif ()
+    endforeach ()
 
     file(WRITE "${CMAKE_BINARY_DIR}/CTestCustom.cmake"
             "set(CTEST_CUSTOM_TESTS_IGNORE ${web_suites})\n")
@@ -454,7 +507,8 @@ if (EMSCRIPTEN)
                 set_tests_properties(WebGolden.${name} PROPERTIES
                         FAIL_REGULAR_EXPRESSION "Aborted;aborted:;Assertion failed;WebGPU: ;page error: ;unhandled rejection: "
                         TIMEOUT 150
-                        PROCESSORS 3)
+                        PROCESSORS 3
+                        LABELS nightly)
             endforeach ()
         endif ()
     endif ()

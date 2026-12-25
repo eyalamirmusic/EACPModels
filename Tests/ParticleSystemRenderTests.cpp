@@ -1093,7 +1093,7 @@ auto tPictures = test("ParticleSystemRender/savesAPictureOfEachPreset") = []
           "a firefly is bright enough to bloom");
 };
 
-auto tCost = test("ParticleSystemRender/printsWhatTheyCost") = []
+auto tCost = test("ParticleSystemRender/printsWhatTheyCost", Tags::nightly()) = []
 {
     if (!Device::shared().isValid())
         return;

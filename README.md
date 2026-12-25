@@ -1184,6 +1184,14 @@ default. CMake verifies their hashes and writes the credits and licenses to
 With `CPM_SOURCE_CACHE` set, the files are also kept there, in
 `khronos-samples`, so another build tree does not download them again.
 
+The slow tests, mostly the ones that render, are labelled `nightly`. CI
+leaves them out of pushes and pull requests and runs them every night:
+
+```bash
+ctest --test-dir build -LE nightly   # what a push or pull request runs
+ctest --test-dir build -L nightly    # only the nightly tests
+```
+
 A game that draws with `eacp-models-blocks` or a renderer of its own can
 pass `-DEACP_MODELS_BUILD_RENDER=OFF` to leave out
 `eacp-models-render`, the PBR renderer, with the demos and the test suite

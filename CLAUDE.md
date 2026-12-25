@@ -79,6 +79,21 @@ sections have the configure lines, the simulator test run and the
 Keep `EACP_UNITY_BUILD` off and pass it explicitly, as eacp's own CLAUDE.md
 says, so `compile_commands.json` keeps one entry per file.
 
+## Nightly tests
+
+CI runs `ctest -LE nightly` on pushes and pull requests, and every test on its
+nightly schedule and on a manual run. A ctest entry must stay under 5 s on
+every CI runner and should stay under 2 s: the `Report slow tests` step lists
+the ones over 2 s and 5 s in each job's summary.
+
+- A group over 2 s on any CI runner goes in its suite's `*_nightly_groups` list
+  in `Tests/CMakeLists.txt` (`*_web_nightly_groups` for the web build). List
+  whole groups only.
+- The iOS simulator runs the suites whole and skips only cases tagged in C++:
+  a case that is slow there takes `Tags::nightly()` in its `test(...)` call.
+  In a group that is not nightly, that registers the group one ctest entry
+  per case.
+
 ## Changing eacp
 
 eacp is read-only from this repo. When a change here needs a change in eacp,
