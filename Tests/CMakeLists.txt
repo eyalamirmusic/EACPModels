@@ -421,7 +421,9 @@ if (EMSCRIPTEN)
             EACPModelsBlocksTests)
         if (TARGET ${suite})
             target_link_options(${suite} PRIVATE ${node_link_options})
+            target_link_libraries(${suite} PRIVATE eacp-core-nested-pump)
             set_target_properties(${suite} PROPERTIES
+                    EACP_WEB_NESTED_PUMP TRUE
                     EACP_WEB_NIGHTLY_GROUPS "${${suite}_web_nightly_groups}")
             eacp_web_discover_tests(${suite})
             list(APPEND web_suites ${suite})
