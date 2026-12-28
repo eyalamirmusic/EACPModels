@@ -66,6 +66,10 @@ int main(int argc, char** argv)
         sized->withControls = settingsOpen;
         auto view = ConservatoryView {file, drawnQuality, settings};
         view.settings.setOpen(settingsOpen);
+
+        if (!view.loading.finishNow())
+            return 1;
+
         view.startTourAt(tourTime - sized->seconds());
         auto code = renderStill(view, *sized, "Conservatory");
         Console::print("Conservatory --still: "
@@ -79,6 +83,10 @@ int main(int argc, char** argv)
             settings.renderScale = 1.f;
 
         auto view = ConservatoryView {file, drawnQuality, settings, sequence.from};
+
+        if (!view.loading.finishNow())
+            return 1;
+
         sequence.to = sequence.to.value_or(view.tour.duration());
         sequence.width = sized->width;
         sequence.height = sized->height;
@@ -92,12 +100,14 @@ int main(int argc, char** argv)
                                             .minWidth = 480,
                                             .minHeight = 270};
 
-    return runBenchedApp<ConservatoryView>(options,
-                                           settings,
-                                           file,
-                                           drawnQuality,
-                                           settings,
-                                           tourTime,
-                                           holdTour,
-                                           settingsOpen);
+    return runBenchedAppIfReady<ConservatoryView>(
+        options,
+        settings,
+        [](const ConservatoryView& view) { return view.loading.isLoaded(); },
+        file,
+        drawnQuality,
+        settings,
+        tourTime,
+        holdTour,
+        settingsOpen);
 }

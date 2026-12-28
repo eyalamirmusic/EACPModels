@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CoverableOverlay.h"
 #include "SettingsPanel.h"
 
 #include <eacp/Core/Threads/AsyncScope.h>
@@ -12,7 +13,9 @@ namespace EACPModels::Controls
 // The transparent view the panel is drawn in. Presses beside the panel go to
 // the view behind it, and once one on the panel is answered the keyboard goes
 // back to that view.
-class SettingsHost final : public UI::HostFor<SettingsPanel>
+class SettingsHost final
+    : public UI::HostFor<SettingsPanel>
+    , public CoverableOverlay
 {
 public:
     explicit SettingsHost(Blocks::ResolutionSetting& resolution);

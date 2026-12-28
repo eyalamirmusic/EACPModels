@@ -2,21 +2,23 @@
 
 #include "RaceLook.h"
 
-#include <string>
+#include <optional>
 
 namespace RacewayDemo
 {
-// The circuit and the cars the app carries, as one model with the race's track.
+// Those the app carries.
+ImportResult importCircuit();
+ImportResult importCars();
+
+// The circuit and the cars as one model, and the race they run.
 struct RaceModel
 {
     Model model;
-    std::optional<RaceTrack> track;
-    Vector<CarShape> cars;
-    // Why there is no race, when track is empty.
-    std::string error;
+    // Empty when the circuit has no layout.
+    std::optional<Race> race {};
 };
 
-RaceModel importRace();
+RaceModel lineUpRace(Model circuit, Model cars);
 
 // The cars' lamps and brake discs, by the materials BrakeLamp_NN, BrakeDisc_NN
 // and HeadLamp_NN; a car without them goes dark.
@@ -43,6 +45,7 @@ private:
 class RaceScene
 {
 public:
+    // A model that has a race.
     explicit RaceScene(RaceModel loaded);
 
     // Poses the cars and their lamps.

@@ -157,25 +157,44 @@ CockpitView::CockpitView(const std::optional<FilePath>& file,
         makeRayTracingSwitch(
             renderer, options, [this](bool on) { setRayTracing(on); }));
 
-    auto loaded = file ? loadScene(importModel(*file), file->fileName())
-                       : loadScene(importCockpit(), "RallyCockpit.glb");
-
-    if (!loaded)
-    {
-        cockpit.setModel(makeMaterialGrid());
-        camera.reset(cockpit.getModel(), cockpit.getGpuModel().bounds);
-        sceneName = "Material grid (the cockpit did not load)";
-        useOvercastSky();
-    }
+    addLoading(file);
+    loading.applyBenchSettings(benchSettings);
 }
 
-bool CockpitView::loadScene(ImportResult result, const std::string& name)
+void CockpitView::addLoading(const std::optional<FilePath>& file)
+{
+    auto name = file ? file->fileName() : std::string {"RallyCockpit.glb"};
+
+    loading.addWork(
+        "Climbing into the car",
+        [file] { return file ? importModel(*file) : importCockpit(); },
+        [this, name](ImportResult result) { showModel(std::move(result), name); },
+        3.f);
+
+    // The sun is read on the worker, and nothing changes it meanwhile.
+    loading.addWork(
+        "Clouding the sky",
+        [this]
+        {
+            return makeOvercastEnvironment(towardsSun(cockpit.getGpuModel().lights));
+        },
+        [this](const HdrImage& sky)
+        {
+            renderer.setEnvironment(EnvironmentLighting::fromHdr(sky));
+            startScene();
+        });
+}
+
+void CockpitView::showModel(ImportResult result, const std::string& name)
 {
     if (!result.model)
     {
         Console::print(Strings::format(
             "RallyCockpit: failed to load {}: {}", name, result.error));
-        return false;
+        sceneName = "Material grid (the cockpit did not load)";
+        cockpit.setModel(makeMaterialGrid());
+        camera.reset(cockpit.getModel(), cockpit.getGpuModel().bounds);
+        return;
     }
 
     sceneName = name;
@@ -191,25 +210,23 @@ bool CockpitView::loadScene(ImportResult result, const std::string& name)
     camera.reset(cockpit.getModel(), cockpit.getGpuModel().bounds);
     headLook.reset();
     headLook.anchorAtSceneCamera(cockpit.getModel(), cockpit.nodeWorlds());
-    useOvercastSky();
+    printScene();
+}
 
+void CockpitView::startScene()
+{
+    options.fog = cockpitFog(cockpit.getGpuModel().lights);
+    updateTitle();
+    repaint();
+}
+
+void CockpitView::printScene() const
+{
     Console::print(Strings::format("RallyCockpit: {} with {} light(s), {} clip(s){}",
                                    sceneName,
                                    cockpit.getGpuModel().lights.size(),
                                    cockpit.clipCount(),
                                    camera.hasSceneCamera() ? " and a camera" : ""));
-
-    updateTitle();
-    repaint();
-    return true;
-}
-
-void CockpitView::useOvercastSky()
-{
-    const auto& lights = cockpit.getGpuModel().lights;
-    renderer.setEnvironment(
-        EnvironmentLighting::fromHdr(makeOvercastEnvironment(towardsSun(lights))));
-    options.fog = cockpitFog(lights);
 }
 
 void CockpitView::toggleMist()
@@ -292,6 +309,9 @@ void CockpitView::useOnboardCamera()
 
 void CockpitView::update(Threads::FrameTime time)
 {
+    if (!loading.canUpdate())
+        return;
+
     auto timing = readout.timeUpdate();
     auto seconds = static_cast<float>(time.delta);
     auto playing = !cockpit.hasAnimations() || cockpit.getPlayer().isPlaying();
@@ -310,6 +330,9 @@ void CockpitView::update(Threads::FrameTime time)
 
 void CockpitView::render(GPU::Frame& frame)
 {
+    if (!loading.canRender(frame))
+        return;
+
     auto timing = readout.timeRender();
     resolution.apply(options, frame.pixelSize());
     renderer.render(frame,
@@ -367,6 +390,9 @@ void CockpitView::mouseMagnify(const Graphics::MouseEvent& event)
 void CockpitView::keyDown(const Graphics::KeyEvent& event)
 {
     using namespace Graphics::KeyCode;
+
+    if (!loading.isLoaded())
+        return passKeyOn();
 
     if (event.keyCode == Space && cockpit.hasAnimations())
         cockpit.getPlayer().togglePlaying();

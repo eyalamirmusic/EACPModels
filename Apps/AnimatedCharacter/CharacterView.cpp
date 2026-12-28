@@ -43,10 +43,19 @@ CharacterView::CharacterView(const std::optional<FilePath>& file, int startClip)
         [this] { return showSkeleton; },
         [this](bool on) { showSkeleton = on; });
 
-    auto chosen = file ? file : defaultCharacterFile();
+    addLoading(file ? file : defaultCharacterFile());
+}
 
-    if (!chosen || !loadModelFile(*chosen))
-        loadModel(makeSkinnedStrip(), "Fallback strip");
+void CharacterView::addLoading(const std::optional<FilePath>& file)
+{
+    loading.addWork(
+        "Reading the character",
+        [file] { return file ? importModel(*file) : ImportResult {}; },
+        [this, file](ImportResult result)
+        {
+            if (!file || !showImported(std::move(result), *file))
+                loadModel(makeSkinnedStrip(), "Fallback strip");
+        });
 }
 
 void CharacterView::loadModel(Model newModel, const std::string& name)
@@ -79,8 +88,11 @@ void CharacterView::updateContinuous()
 
 bool CharacterView::loadModelFile(const FilePath& path)
 {
-    auto result = importModel(path);
+    return showImported(importModel(path), path);
+}
 
+bool CharacterView::showImported(ImportResult result, const FilePath& path)
+{
     if (!result.model)
     {
         Console::print(Strings::format(
@@ -190,12 +202,18 @@ void CharacterView::updateTitle()
 
 void CharacterView::update(Threads::FrameTime time)
 {
+    if (!loading.canUpdate())
+        return;
+
     character.update(static_cast<float>(time.delta));
     updateTitle();
 }
 
 void CharacterView::render(GPU::Frame& frame)
 {
+    if (!loading.canRender(frame))
+        return;
+
     resolution.apply(options, frame.pixelSize());
     renderer.render(
         frame, character.getGpuModel(), camera, options, character.deformation());
@@ -255,6 +273,9 @@ void CharacterView::keyDown(const Graphics::KeyEvent& event)
 {
     using namespace Graphics::KeyCode;
 
+    if (!loading.isLoaded())
+        return passKeyOn();
+
     auto coarse = event.modifiers.shift ? 10.f : 1.f;
     auto digitClip = digitKeyIndex(event.keyCode);
     auto current = player().getClip();
@@ -308,6 +329,9 @@ bool CharacterView::fileDragMove(const Vector<std::string>& files, Graphics::Poi
 
 void CharacterView::filesDropped(const Vector<std::string>& files, Graphics::Point)
 {
+    if (!loading.finishNow())
+        return;
+
     if (auto path = sortAssetFiles(files).firstModel())
         loadModelFile(*path);
 }

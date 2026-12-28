@@ -28,27 +28,26 @@ constexpr auto carsAsset = "RacewayCars.glb";
 #endif
 } // namespace
 
-RaceModel importRace()
+ImportResult importCircuit()
 {
-    auto circuit = importBundledGltf(circuitAsset);
-    auto cars = importBundledGltf(carsAsset);
-    auto loaded = RaceModel {};
+    return importBundledGltf(circuitAsset);
+}
 
-    if (!circuit.model || !cars.model)
-    {
-        loaded.error = circuit.model ? cars.error : circuit.error;
-        return loaded;
-    }
+ImportResult importCars()
+{
+    return importBundledGltf(carsAsset);
+}
 
-    loaded.cars = findCarShapes(*cars.model);
-    loaded.model = std::move(*circuit.model);
-    appendModel(loaded.model, std::move(*cars.model));
-    loaded.track = findRaceTrack(loaded.model);
+RaceModel lineUpRace(Model circuit, Model cars)
+{
+    auto settings = RaceSettings {.cars = findCarShapes(cars)};
+    auto lined = RaceModel {.model = std::move(circuit)};
+    appendModel(lined.model, std::move(cars));
 
-    if (!loaded.track)
-        loaded.error = "the circuit has no layout";
+    if (auto track = findRaceTrack(lined.model))
+        lined.race.emplace(std::move(*track), settings);
 
-    return loaded;
+    return lined;
 }
 
 CarGlow::CarGlow(const Model& model, int carCount)
@@ -94,7 +93,7 @@ void CarGlow::apply(GpuModel& gpuModel, const RaceMoment& moment) const
 
 RaceScene::RaceScene(RaceModel loaded)
     : gpuModel(GpuModel::upload(loaded.model, distantDetail()))
-    , race(std::move(*loaded.track), RaceSettings {.cars = loaded.cars})
+    , race(std::move(*loaded.race))
     , carNodes(loaded.model)
     , glow(loaded.model, race.getCarCount())
     , nodeMatrices(worldMatrices(loaded.model))

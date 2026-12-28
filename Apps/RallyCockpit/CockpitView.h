@@ -32,13 +32,11 @@ ImportResult importCockpit();
 // off at Reduced quality.
 struct CockpitView final : TouchNavigable<GPU::GPUView>
 {
-    // Opens file, or the cockpit the app carries when none is given. Of the
-    // bench settings it takes the ray tracing, render scale and frame times.
+    // Opens file, or the cockpit the app carries when none is given, once
+    // loading runs its steps. Of the bench settings it takes the ray tracing,
+    // render scale and frame times.
     explicit CockpitView(const std::optional<FilePath>& file = {},
                          const BenchSettings& benchSettings = {});
-
-    // False, with the reason printed, when the import failed.
-    bool loadScene(ImportResult result, const std::string& name);
 
     SceneCamera currentCamera() const;
     std::string statusLine() const;
@@ -70,9 +68,12 @@ struct CockpitView final : TouchNavigable<GPU::GPUView>
     Controls::FrameReadout readout {*this, resolution, settings};
 
 private:
+    void addLoading(const std::optional<FilePath>& file);
+    void showModel(ImportResult result, const std::string& name);
+    void startScene();
+    void printScene() const;
     void chooseRayTracing(bool on);
     void cut();
-    void useOvercastSky();
     void reframe();
     void useOrbitCamera();
     void useOnboardCamera();
@@ -80,5 +81,9 @@ private:
     void updateTitle();
 
     std::string shownTitle;
+
+public:
+    // Last, over everything its steps use.
+    Controls::LoadingScreen loading {*this, "Rally Cockpit"};
 };
 } // namespace RallyCockpitDemo

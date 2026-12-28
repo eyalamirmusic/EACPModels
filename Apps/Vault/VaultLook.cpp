@@ -128,10 +128,10 @@ RenderOptions makeStillVaultOptions(VaultQuality quality)
     return options;
 }
 
-EnvironmentLighting makeVaultEnvironment(const EnvironmentSettings& settings)
+HdrImage makeVaultNight()
 {
     constexpr auto towardsMoon = Vec3 {0.3f, 0.6f, 0.75f};
-    return EnvironmentLighting::fromHdr(makeNightEnvironment(towardsMoon), settings);
+    return makeNightEnvironment(towardsMoon);
 }
 
 Bounds vaultRoom()

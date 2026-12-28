@@ -24,6 +24,7 @@ UI::Theme overlayTheme(bool open)
 SettingsHost::SettingsHost(Blocks::ResolutionSetting& resolution)
     : HostFor(UI::HostOptions {.background = Graphics::Color::transparent()},
               resolution)
+    , CoverableOverlay(static_cast<Graphics::View&>(*this))
 {
     setTransparent(true);
     setRespectsSafeArea(false);
@@ -32,7 +33,7 @@ SettingsHost::SettingsHost(Blocks::ResolutionSetting& resolution)
 
 Graphics::View* SettingsHost::hitTest(const Graphics::Point& point)
 {
-    return root.covers(point) ? HostFor::hitTest(point) : nullptr;
+    return isVisible() && root.covers(point) ? HostFor::hitTest(point) : nullptr;
 }
 
 void SettingsHost::mouseDown(const Graphics::MouseEvent& event)
@@ -104,7 +105,7 @@ bool SettingsOverlay::isOpen() const
 
 void SettingsOverlay::setVisible(bool shouldBeVisible)
 {
-    host.setVisible(shouldBeVisible);
+    host.setShown(shouldBeVisible);
 }
 
 void SettingsOverlay::refresh()

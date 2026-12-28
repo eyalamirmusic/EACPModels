@@ -25,11 +25,26 @@ struct CaptureOptions
 // --still, --frames, --size, --render-scale and --settings-open.
 void addCaptureOptions(eacp::Args::Parser& cli, CaptureOptions& capture);
 
+int renderLoadedCapture(eacp::GPU::GPUView& view,
+                        SettingsOverlay& settings,
+                        Blocks::ResolutionSetting& resolution,
+                        const CaptureOptions& capture,
+                        const std::string& appName);
+
 // Render::renderStill at the render scale asked for, with the settings panel
-// open in the picture where that was asked for too. Returns the exit code.
-int renderCapture(eacp::GPU::GPUView& view,
+// open in the picture where that was asked for too, once the view's
+// LoadingScreen, its loading member, has loaded the scene. Returns the exit
+// code: 1 where it did not load.
+template <typename View>
+int renderCapture(View& view,
                   SettingsOverlay& settings,
                   Blocks::ResolutionSetting& resolution,
                   const CaptureOptions& capture,
-                  const std::string& appName);
+                  const std::string& appName)
+{
+    if (!view.loading.finishNow())
+        return 1;
+
+    return renderLoadedCapture(view, settings, resolution, capture, appName);
+}
 } // namespace EACPModels::Controls

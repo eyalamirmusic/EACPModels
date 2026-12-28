@@ -74,16 +74,31 @@ struct ViewerView final : TouchNavigable<GPU::GPUView>
         { modelUpdated(update); };
         live.onError = [this](const std::string& error) { reportError(error); };
 
-        if (initialFiles.watch)
-            watch(*initialFiles.watch);
-        else if (initialFiles.model)
-            openModelFile(*initialFiles.model);
+        addLoading(initialFiles);
+    }
+
+    void addLoading(const ViewerFiles& files)
+    {
+        loading.add("Opening the model", [this, files] { showInitialModel(files); });
+
+        if (files.environment)
+            loading.addWork(
+                "Reading the environment",
+                [path = *files.environment] { return loadHdr(path); },
+                [this,
+                 path = *files.environment](const std::optional<HdrImage>& image)
+                { showEnvironment(image, path); });
+    }
+
+    void showInitialModel(const ViewerFiles& files)
+    {
+        if (files.watch)
+            watch(*files.watch);
+        else if (files.model)
+            openModelFile(*files.model);
 
         if (live.getShownPath().empty())
             showModel(makeColouredCube(), false);
-
-        if (initialFiles.environment)
-            loadEnvironmentFile(*initialFiles.environment);
     }
 
     void addSettings()
@@ -203,6 +218,9 @@ struct ViewerView final : TouchNavigable<GPU::GPUView>
 
     void update(Threads::FrameTime time) override
     {
+        if (!loading.canUpdate())
+            return;
+
         shown.update(static_cast<float>(time.delta));
 
         if (time.delta > 0.0)
@@ -220,8 +238,11 @@ struct ViewerView final : TouchNavigable<GPU::GPUView>
 
     bool loadEnvironmentFile(const FilePath& path)
     {
-        auto image = loadHdr(path);
+        return showEnvironment(loadHdr(path), path);
+    }
 
+    bool showEnvironment(const std::optional<HdrImage>& image, const FilePath& path)
+    {
         if (!image)
         {
             Console::print(Strings::format("Viewer: failed to load environment {}",
@@ -277,6 +298,9 @@ struct ViewerView final : TouchNavigable<GPU::GPUView>
 
     void keyDown(const Graphics::KeyEvent& event) override
     {
+        if (!loading.isLoaded())
+            return passKeyOn();
+
         if (event.keyCode == Graphics::KeyCode::R)
         {
             camera.frame(gpuModel().bounds);
@@ -380,7 +404,8 @@ struct ViewerView final : TouchNavigable<GPU::GPUView>
 
     void filesDropped(const Vector<std::string>& files, Graphics::Point) override
     {
-        loadFiles(sortFiles(files));
+        if (loading.finishNow())
+            loadFiles(sortFiles(files));
     }
 
     void changeExposure(float stops)
@@ -392,6 +417,9 @@ struct ViewerView final : TouchNavigable<GPU::GPUView>
 
     void render(GPU::Frame& frame) override
     {
+        if (!loading.canRender(frame))
+            return;
+
         resolution.apply(options, frame.pixelSize());
         renderer.render(frame, gpuModel(), camera, options, shown.deformation());
     }
@@ -405,6 +433,9 @@ struct ViewerView final : TouchNavigable<GPU::GPUView>
     Controls::SettingsOverlay settings {*this, resolution};
     int reloadCount = 0;
     int errorCount = 0;
+
+    // Last, over everything its steps use.
+    Controls::LoadingScreen loading {*this, "Blender Model Viewer"};
 };
 
 float coverageOf(const Graphics::Image& image, const RenderOptions& options)
@@ -442,6 +473,10 @@ int runCheckLiveLink(const FilePath& folder, int reloads)
     auto files = ViewerFiles {};
     files.watch = folder;
     auto view = ViewerView {files, 1};
+
+    if (!view.loading.finishNow())
+        return 1;
+
     view.options.showSky = false;
     removeSubviews(view);
     view.setBounds({0.f, 0.f, 256.f, 256.f});

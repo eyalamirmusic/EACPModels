@@ -29,7 +29,8 @@ namespace ConservatoryDemo
 // at Reduced quality.
 struct ConservatoryView final : TouchNavigable<GPU::GPUView>
 {
-    // Opens file, or the palm house the app carries when none is given.
+    // Opens file, or the palm house the app carries when none is given, once
+    // loading runs its steps.
     explicit ConservatoryView(const std::optional<FilePath>& file = {},
                               DeviceQuality qualityToUse = qualityForThisDevice(),
                               const BenchSettings& benchSettings = {},
@@ -37,11 +38,9 @@ struct ConservatoryView final : TouchNavigable<GPU::GPUView>
                               bool holdTour = false,
                               bool settingsOpen = false);
 
-    // False, with the reason printed, when the import failed.
-    bool loadScene(ImportResult result, const std::string& name);
-
     // Tours from here on, the clip where the tour has it. Only the palm house
-    // is toured: another file keeps its own camera.
+    // is toured: another file keeps its own camera. Needs the scene loaded, as
+    // tour does.
     void startTourAt(float seconds);
 
     // The file's camera, or the framed scene without one.
@@ -72,13 +71,19 @@ struct ConservatoryView final : TouchNavigable<GPU::GPUView>
     Controls::FrameReadout readout {*this, resolution, settings};
 
 private:
+    void addLoading(const std::optional<FilePath>& file,
+                    float tourSeconds,
+                    bool holdTour);
+    void showModel(ImportResult result, const std::string& name);
+    void furnishScene();
     void useOrbitCamera();
     void toggleTour();
     void cut();
     float sceneSeconds() const { return static_cast<float>(seconds); }
     void updateTitle();
     void updateScene(Threads::FrameTime time);
-    void renderScene(GPU::Frame& frame);
+    void renderScene(GPU::Frame& frame, Renderer& rendererToUse);
+    void buildPipelines(GPU::Frame& frame);
     void focusOn(const SceneCamera& shown);
     void applySettings(const BenchSettings& benchSettings);
     void setRayTracing(bool on);
@@ -97,11 +102,21 @@ private:
 
     // Where the tour's camera stays while the scene moves on, to time one view.
     std::optional<float> heldTourSeconds;
-    bool touring = true;
+    bool modelLoaded = false;
+    bool touring = false;
     bool playing = true;
     bool wantsDepthOfField = true;
     bool wantsGlobalIllumination = true;
     bool wantsFullScreen = false;
     std::string shownTitle;
+
+    // Only on the web, until the browser has built in the background the
+    // pipelines the scene opens with. Draws are left out meanwhile, so this
+    // renderer takes them: the environment is baked only once.
+    std::optional<Renderer> pipelineRenderer;
+
+public:
+    // Last, over everything its steps use.
+    Controls::LoadingScreen loading {*this, "The Conservatory"};
 };
 } // namespace ConservatoryDemo

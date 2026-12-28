@@ -33,8 +33,8 @@ namespace SunkenTempleDemo
 // Settings button sets that, ray tracing and the mist on screen.
 struct TempleView final : TouchNavigable<GPU::GPUView>
 {
-    // Of the bench settings it takes the ray tracing, render scale and frame
-    // times.
+    // Opens the temple once loading runs its steps. Of the bench settings it
+    // takes the ray tracing, render scale and frame times.
     explicit TempleView(DeviceQuality qualityToUse = qualityForThisDevice(),
                         const BenchSettings& benchSettings = {});
 
@@ -84,8 +84,11 @@ private:
         float radius = 0.f;
     };
 
-    void load();
+    void addLoading();
     void showModel(const Model& model);
+    void startWeather(const Model& model);
+    void startScene();
+    bool isSkyDone() const;
     void cut();
     void updateTitle();
     void useOrbitCamera();
@@ -115,7 +118,7 @@ private:
     Pool pool;
     OwningPointer<TempleWeather> weather;
 
-    LiveSky sky;
+    OwningPointer<LiveSky> sky;
     KeyLight keyLight;
     Vec2 cloudOffset;
 
@@ -138,5 +141,9 @@ private:
     bool refocusAtOnce = true;
     float exposureCompensation = 1.f;
     std::string shownTitle;
+
+public:
+    // Last, over everything its steps use.
+    Controls::LoadingScreen loading {*this, "Sunken Temple"};
 };
 } // namespace SunkenTempleDemo
