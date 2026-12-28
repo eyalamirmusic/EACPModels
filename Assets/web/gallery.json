@@ -1,0 +1,74 @@
+{
+  "repository": "https://github.com/eyalamirmusic/EACPModels",
+  "summary": "A C++ library that loads 3D models and renders them in real time. These demos run in your browser through WebGPU, from the same code that runs natively.",
+  "hero": {
+    "app": "Conservatory",
+    "text": "Blue hour in a Victorian palm house: ray-traced light, fireflies, and dust drifting through the shafts.",
+    "alt": "A long iron-and-glass palm house at dusk, lanterns lit, with a fountain at its centre and light falling through the roof"
+  },
+  "groups": [
+    {
+      "title": "Scenes",
+      "style": "feature",
+      "cards": [
+        {
+          "app": "Raceway",
+          "text": "Twelve GT cars nose to tail at golden hour, filmed like a television broadcast.",
+          "alt": "A red and white GT car leads a blue one through a kerbed corner in low sun"
+        },
+        {
+          "app": "SunkenTemple",
+          "text": "Dawn, a storm, dusk and moonlight over a flooded jungle temple, all in a minute. Touch the water.",
+          "alt": "A giant carved stone face pours water into a turquoise pool between torch-lit ruins at night"
+        },
+        {
+          "app": "Vault",
+          "text": "A collector's vault after closing time: a diamond, a neon sign and very soft shadows.",
+          "alt": "A diamond under a spotlight in a glass case, on a dark marble floor below a pink neon sign"
+        },
+        {
+          "app": "ClockworkWorkshop",
+          "text": "An inventor's workshop at night, lit by candles, where the brass never stops turning.",
+          "alt": "A brass orrery around a glowing sphere on a round table, beside a lit candle"
+        },
+        {
+          "app": "RallyCockpit",
+          "text": "The driver's seat of a rally car, on a wet forest road in the mist.",
+          "alt": "The view over a rally car's steering wheel to a wet road through a dark forest"
+        }
+      ]
+    },
+    {
+      "title": "Building blocks",
+      "text": "Smaller scenes that each show one part of the library.",
+      "style": "compact",
+      "cards": [
+        {
+          "app": "MaterialShowcase",
+          "text": "Mirror to matte, then glass, clearcoat and glow: glTF materials side by side.",
+          "alt": "A grid of spheres, from glossy to matte, on a grey background"
+        },
+        {
+          "app": "LitScene",
+          "text": "A room from Blender with sun, spot and point lights, and a camera flying through it.",
+          "alt": "A gold sphere and a red cube on a wooden table between two stone columns"
+        },
+        {
+          "app": "BlocksScene",
+          "text": "Instancing, shadows, haze and sky, put together the way a game would.",
+          "alt": "Pastel cubes and spheres scattered over a green field, fading into haze"
+        },
+        {
+          "app": "AnimatedCharacter",
+          "text": "Play, scrub and crossfade the clips of a skinned model.",
+          "alt": "A simple two-bone limb bent at its joint"
+        },
+        {
+          "app": "Viewer",
+          "text": "Open a glTF model of your own and look around it.",
+          "alt": "A red cube and a blue cube side by side"
+        }
+      ]
+    }
+  ]
+}

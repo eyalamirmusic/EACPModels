@@ -1,0 +1,224 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@TITLE@: real-time 3D in the browser</title>
+<meta name="description" content="@SUMMARY@">
+<meta name="theme-color" content="#0b0d12">
+<link rel="canonical" href="@URL@">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 3l11 6.500v13L16 29 5 22.500v-13z' fill='%237aa7ff'/%3E%3Cpath d='M5 9.500l11 6.500 11-6.500M16 16v13' fill='none' stroke='%230b0d12' stroke-width='2'/%3E%3C/svg%3E">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="@TITLE@">
+<meta property="og:title" content="@TITLE@: real-time 3D in the browser">
+<meta property="og:description" content="@SUMMARY@">
+<meta property="og:url" content="@URL@">
+@SHARE_IMAGE@
+<style>
+/* The colours and type of LoadingScreen.html, which every card opens on. */
+:root {
+  color-scheme: dark;
+  --ground: #0b0d12;
+  --raised: #161a22;
+  --text: #f4f5f7;
+  --muted: #c3c8d2;
+  --accent: #7aa7ff;
+  --gap: 1.25rem;
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body {
+  max-width: 84rem;
+  margin: 0 auto;
+  padding: 0 clamp(1rem, 3vw, 2rem);
+  background: var(--ground);
+  color: var(--text);
+  font: 1rem/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+h1, h2, h3, p, ul { margin: 0; padding: 0; }
+h1, h2, h3 { font-weight: 650; letter-spacing: -0.02em; line-height: 1.1; }
+ul { list-style: none; }
+a { color: inherit; }
+a:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+
+header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 40rem) auto;
+  align-items: center;
+  gap: 1rem clamp(1.5rem, 4vw, 3.5rem);
+  padding: clamp(1.75rem, 4vw, 2.75rem) 0;
+}
+h1 { font-size: clamp(1.9rem, 4vw, 2.75rem); }
+header p { color: var(--muted); text-wrap: pretty; }
+.source {
+  justify-self: end;
+  border-radius: 3px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 0.3em;
+}
+.source:hover { color: var(--accent); }
+
+.notice {
+  margin-bottom: var(--gap);
+  padding: 0.9rem 1.1rem;
+  border-radius: 6px;
+  background: #ffd479;
+  color: #1c1503;
+  font-weight: 550;
+}
+
+.card { display: block; border-radius: 6px; text-decoration: none; }
+.frame {
+  position: relative;
+  overflow: hidden;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  background: var(--raised);
+}
+.still {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  color: var(--accent);
+  transition: transform 0.6s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+/* A hairline over the picture, so dark stills keep their edge on the ground. */
+.frame::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.1);
+  transition: box-shadow 0.2s;
+}
+.cue {
+  position: absolute;
+  left: 0.75rem;
+  bottom: 0.75rem;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.45rem 0.85rem 0.45rem 0.75rem;
+  border-radius: 4px;
+  background: var(--text);
+  color: var(--ground);
+  font-size: 0.875rem;
+  font-weight: 650;
+  line-height: 1.2;
+}
+.cue svg { width: 0.6rem; height: 0.7rem; fill: currentColor; }
+.caption {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 0.3rem 1rem;
+  padding-top: 0.8rem;
+}
+.caption p { grid-area: 2 / 1 / auto / span 2; max-width: 34rem; color: var(--muted); text-wrap: pretty; }
+.size { color: var(--muted); font-size: 0.875rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.card:hover .still, .card:focus-visible .still { transform: scale(1.04); }
+.card:hover .frame::after, .card:focus-visible .frame::after { box-shadow: inset 0 0 0 2px var(--accent); }
+
+.hero { position: relative; }
+.hero .frame { aspect-ratio: 2 / 1; }
+.hero .cue { left: clamp(1.25rem, 3vw, 2.25rem); bottom: clamp(1.25rem, 3vw, 2.25rem); padding: 0.7rem 1.25rem 0.7rem 1.1rem; font-size: 1rem; }
+.hero .caption {
+  position: absolute;
+  inset: auto 0 0;
+  grid-template-columns: 1fr;
+  padding: 9rem clamp(1.25rem, 3vw, 2.25rem) calc(clamp(1.25rem, 3vw, 2.25rem) + 3.9rem);
+  border-radius: 0 0 6px 6px;
+  background: radial-gradient(ellipse 62% 100% at 12% 100%, rgb(11 13 18 / 0.94), rgb(11 13 18 / 0.78) 50%, rgb(11 13 18 / 0));
+}
+.hero h2 { font-size: clamp(2rem, 4.5vw, 3.25rem); }
+.hero .caption p { grid-area: auto; margin-top: 0.3rem; color: var(--text); font-size: 1.125rem; }
+.hero .size { position: absolute; left: calc(clamp(1.25rem, 3vw, 2.25rem) + 8.5rem); bottom: calc(clamp(1.25rem, 3vw, 2.25rem) + 0.65rem); font-size: 1rem; }
+
+.group { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 1rem; margin: clamp(2.5rem, 5vw, 3.75rem) 0 1.1rem; }
+.group h2 { font-size: 1.5rem; }
+.group p { color: var(--muted); }
+section ul { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 2rem var(--gap); }
+section li { grid-column: span 2; }
+section li:nth-child(-n + 2) { grid-column: span 3; }
+h3 { font-size: 1.25rem; }
+.compact h3 { font-size: 1.0625rem; }
+.compact .caption p { font-size: 0.9375rem; }
+
+@media (min-width: 68rem) {
+  .compact ul { grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); }
+  .compact li:nth-child(n) { grid-column: auto; }
+}
+@media (max-width: 60rem) {
+  header { grid-template-columns: 1fr auto; }
+  header p { grid-row: 2; grid-column: 1 / -1; }
+  .hero .caption { background: radial-gradient(ellipse 100% 110% at 15% 100%, rgb(11 13 18 / 0.96), rgb(11 13 18 / 0.8) 55%, rgb(11 13 18 / 0)); }
+  .feature ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .feature li:nth-child(n) { grid-column: auto; }
+}
+@media (min-width: 40.01rem) and (max-width: 60rem) {
+  .feature li:first-child:nth-last-child(odd) { grid-column: span 2; }
+}
+@media (max-width: 40rem) {
+  .hero .frame { aspect-ratio: 4 / 3; }
+  .hero .caption { position: static; grid-template-columns: 1fr auto; padding: 0.9rem 0 0; background: none; }
+  .hero .caption p { grid-area: 2 / 1 / auto / span 2; margin: 0; color: var(--muted); font-size: 1rem; }
+  .hero h2 { font-size: 1.75rem; }
+  .hero .size { position: static; font-size: 0.875rem; }
+  .hero .cue { left: 0.75rem; bottom: 0.75rem; }
+  .feature ul { grid-template-columns: minmax(0, 1fr); }
+  .feature li:nth-child(n) { grid-column: auto; }
+  .compact ul { grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
+  .compact li:nth-child(n) { grid-column: auto; }
+  .compact .card { display: grid; grid-template-columns: 8.5rem 1fr; align-items: center; gap: 1rem; }
+  .compact .caption { padding: 0; }
+  .compact .cue { left: 0.4rem; bottom: 0.4rem; padding: 0.4rem 0.45rem; }
+  .compact .cue span { display: none; }
+}
+/* With a pointer that hovers, the cue comes when the card is pointed at. */
+@media (hover: hover) {
+  .card:not(.hero) .cue { opacity: 0; transform: translateY(0.4rem); transition: opacity 0.2s, transform 0.2s; }
+  .card:not(.hero):is(:hover, :focus-visible) .cue { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .card .still, .card .frame::after, .card:not(.hero) .cue { transition: none; }
+  .card .still, .card:is(:hover, :focus-visible) .still, .card:not(.hero) .cue { transform: none; }
+}
+
+footer {
+  margin-top: clamp(3rem, 6vw, 4.5rem);
+  padding: 1.5rem 0 2.5rem;
+  border-top: 1px solid rgb(255 255 255 / 0.12);
+  color: var(--muted);
+  font-size: 0.9375rem;
+}
+footer p { max-width: 44rem; text-wrap: pretty; }
+</style>
+</head>
+<body>
+<header>
+<h1>@TITLE@</h1>
+<p>@SUMMARY@</p>
+<a class="source" href="@REPOSITORY@">Source on GitHub</a>
+</header>
+<main>
+<p class="notice" id="no-webgpu" role="status" hidden>These demos need WebGPU, which this browser does not provide here. Open this page in a current version of Chrome, Edge or Safari to run them.</p>
+<noscript><p class="notice">The demos need JavaScript and WebGPU.</p></noscript>
+<script>
+(async () =>
+{
+    const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
+    document.getElementById('no-webgpu').hidden = Boolean(adapter);
+})();
+</script>
+@HERO@
+@GROUPS@
+</main>
+<footer><p>Each demo is one self-contained page, and the size beside it is its download. The same apps build for macOS, Windows, Linux, iOS and Android.</p></footer>
+</body>
+</html>

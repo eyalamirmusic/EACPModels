@@ -1024,9 +1024,15 @@ frames the model, and two fingers pinch to zoom and drag to pan.
 
 On the web `cmake --build build-web --target web-pages` writes each demo as
 one self-contained page, `<build>/WebPages/<App>.html`, with its wasm, its
-script and its models inside, beside an `index.html` linking them; it opens
-from any static host or straight from the file. Build it Release: a Debug
-page is around 100 MB, a Release one a few. Each push to `main` publishes them to the repository's
+script and its models inside; it opens from any static host or straight from
+the file. Beside them `index.html` is a gallery of the demos over their stills
+(`CMake/WebPages/PageIndex.html`), whose order and text are in
+`Assets/web/gallery.json`. Build it Release: a Debug
+page is around 100 MB, a Release one 8 to 40. Each page opens on a loading
+screen (`CMake/WebPages/LoadingScreen.html`) that follows the download, over
+`Assets/web/stills/<App>.jpg` when there is one, and fades out once the app
+draws; an app can report its own loading to it through
+`globalThis.eacpLoading({progress, label, done})`. Each push to `main` publishes them to the repository's
 GitHub Pages (the `Web pages` job in `.github/workflows/build.yml`).
 `eacp_models_web_single_page(<target>)` (`CMake/WebPages.cmake`, called for
 every demo in `Apps/CMakeLists.txt`) makes each one: it puts the `.js` eacp

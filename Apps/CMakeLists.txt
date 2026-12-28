@@ -18,11 +18,11 @@ endif ()
 
 set(EACP_MODELS_TOUCH_HINT "On a touch screen, drag two fingers up or down to move forward and back, and pinch to zoom.")
 
-# On the web web-pages writes each demo as one self-contained page, listed by
-# an index.html beside them, to <build>/WebPages.
+# On the web web-pages writes each demo as one self-contained page, with a
+# gallery of them all, index.html, to <build>/WebPages.
 foreach (app IN LISTS apps)
     add_subdirectory(${app})
     eacp_models_web_single_page(${app})
 endforeach ()
 
-eacp_models_web_write_page_index("EACPModels demos")
+eacp_models_web_write_page_index("EACPModels" OMIT "${EACP_MODELS_TOUCH_HINT}")

@@ -1,0 +1,333 @@
+<style>
+/* Everything that moves is a transform or an opacity, which the compositor
+   animates on its own: the app blocks the page's thread while it loads. */
+#loading-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  overflow: hidden;
+  background: #0b0d12;
+  color: #f4f5f7;
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+  transition: opacity 0.4s ease-out;
+}
+#loading-screen.finished { opacity: 0; pointer-events: none; }
+#loading-still {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.6;
+  animation: loading-drift 24s ease-in-out infinite alternate;
+}
+#loading-panel {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 1;
+  padding: 7rem max(1.5rem, 6vw) max(2.5rem, 8vh);
+  background: linear-gradient(to top, rgb(11 13 18 / 0.92), rgb(11 13 18 / 0));
+}
+#loading-title {
+  margin: 0 0 1rem;
+  font-size: clamp(1.75rem, 5vw, 3rem);
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.1;
+}
+#loading-track {
+  position: relative;
+  max-width: 34rem;
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.18);
+}
+#loading-bar {
+  position: absolute;
+  inset: 0;
+  border-radius: 2px;
+  background: #fff;
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.35s ease-out;
+}
+#loading-bar.compiling { transition: transform 3s ease-out; }
+#loading-track::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent 35%, #7aa7ff 50%, transparent 65%);
+  animation: loading-sheen 1.8s ease-in-out infinite;
+}
+#loading-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  max-width: 34rem;
+  min-height: 1.45em;
+  margin-top: 0.75rem;
+  color: #c3c8d2;
+}
+#loading-line p { margin: 0; }
+#loading-percent { font-variant-numeric: tabular-nums; }
+#loading-screen.failed #loading-track,
+#loading-screen.failed #loading-percent { display: none; }
+#loading-screen.failed #loading-line { color: #fff; font-size: 1rem; }
+@keyframes loading-sheen {
+  from { transform: translateX(-70%); }
+  to { transform: translateX(70%); }
+}
+@keyframes loading-drift {
+  from { transform: scale(1); }
+  to { transform: scale(1.06); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #loading-still, #loading-track::after { animation: none; }
+  #loading-track::after { display: none; }
+  #loading-bar, #loading-bar.compiling { transition: none; }
+}
+</style>
+<div id="loading-screen">
+<div id="loading-panel">
+<p id="loading-title">@TITLE@</p>
+<div id="loading-track" role="progressbar" aria-label="Loading @TITLE@" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div id="loading-bar"></div></div>
+<div id="loading-line"><p id="loading-label" role="status">Downloading</p><p id="loading-percent" aria-hidden="true"></p></div>
+<noscript>This demo needs JavaScript.</noscript>
+</div>
+@STILL@
+</div>
+<script>
+// The loading screen, over eacp's page until the app has drawn. The app's
+// script follows in chunks, each calling received(), so the bar tracks the
+// download; eacp's loader then asks for scriptUrl(). From there the app may
+// report its own loading through globalThis.eacpLoading({progress, label,
+// done}). One that never does is shown once the GPU has finished a frame it
+// drew on the canvas.
+const appLoadingScreen = (() =>
+{
+    const chunkCount = @CHUNK_COUNT@;
+    const downloadShare = 0.7;
+    const compileShare = 0.8;
+    const silentSecondsAllowed = 20;
+
+    const screen = document.getElementById('loading-screen');
+    const track = document.getElementById('loading-track');
+    const bar = document.getElementById('loading-bar');
+    const label = document.getElementById('loading-label');
+    const percent = document.getElementById('loading-percent');
+
+    const parts = [];
+    let shown = 0;
+    let silentSeconds = 0;
+    let appReports = false;
+    let isFinished = false;
+    let hasFailed = false;
+    let stopWatching = () => {};
+
+    const setLabel = text =>
+    {
+        if (label.textContent !== text)
+            label.textContent = text;
+    };
+
+    const setProgress = progress =>
+    {
+        shown = Math.max(shown, Math.min(progress, 1));
+        const rounded = Math.round(shown * 100);
+        bar.style.transform = `scaleX(${shown})`;
+        percent.textContent = `${rounded}%`;
+        track.setAttribute('aria-valuenow', rounded);
+    };
+
+    const finish = () =>
+    {
+        if (isFinished)
+            return;
+
+        isFinished = true;
+        stopWatching();
+        setProgress(1);
+        screen.classList.add('finished');
+        setTimeout(() => screen.remove(), 450);
+    };
+
+    const fail = text =>
+    {
+        if (isFinished)
+            return;
+
+        screen.classList.add('failed');
+        setLabel(text);
+    };
+
+    const failForGood = text =>
+    {
+        if (hasFailed)
+            return;
+
+        fail(text);
+        hasFailed = true;
+        stopWatching();
+    };
+
+    const failWithoutWebGPU = () =>
+        failForGood('This demo draws with WebGPU, which this browser does not provide '
+                    + 'here. Try a current version of Chrome, Edge or Safari.');
+
+    const nextFrame = () => new Promise(resolve => requestAnimationFrame(resolve));
+
+    // A background tab gets no frames, and should load all the same.
+    const labelPainted = () => Promise.race(
+        [nextFrame().then(nextFrame), new Promise(resolve => setTimeout(resolve, 100))]);
+
+    const received = () =>
+    {
+        const marker = document.currentScript;
+        const chunk = marker.previousElementSibling;
+
+        if (hasFailed)
+            return window.stop();
+
+        const text = chunk.textContent;
+        const bytes = typeof Uint8Array.fromBase64 === 'function'
+                          ? Uint8Array.fromBase64(text)
+                          : Uint8Array.from(atob(text), c => c.charCodeAt(0));
+        parts.push(new Blob([bytes]));
+        chunk.remove();
+        marker.remove();
+        setProgress(downloadShare * parts.length / chunkCount);
+    };
+
+    const appHasDrawn = async () =>
+    {
+        await nextFrame();
+        await globalThis.Module?.preinitializedWebGPUDevice?.queue.onSubmittedWorkDone();
+        await nextFrame();
+        await nextFrame();
+
+        if (!appReports && !hasFailed)
+            finish();
+    };
+
+    const watchFirstDraw = () =>
+    {
+        const context = globalThis.GPUCanvasContext?.prototype;
+
+        if (!context)
+            return;
+
+        const getCurrentTexture = context.getCurrentTexture;
+
+        context.getCurrentTexture = function()
+        {
+            context.getCurrentTexture = getCurrentTexture;
+            appHasDrawn();
+            return getCurrentTexture.call(this);
+        };
+    };
+
+    // The page is never left covered: an app that has gone quiet, though the
+    // page responds, is shown as it is.
+    const watchSilence = () =>
+    {
+        const timer = setInterval(() =>
+        {
+            if (!document.hidden && ++silentSeconds > silentSecondsAllowed)
+                finish();
+        }, 1000);
+
+        stopWatching = () => clearInterval(timer);
+    };
+
+    const startApp = async () =>
+    {
+        bar.classList.remove('compiling');
+        setProgress(compileShare);
+        setLabel('Preparing the scene');
+        await labelPainted();
+
+        if (!hasFailed && !isFinished)
+            watchSilence();
+
+        globalThis.removeRunDependency('loading-screen');
+    };
+
+    const scriptUrl = () =>
+    {
+        const script = new Blob(parts.splice(0), {type: 'text/javascript;charset=utf-8'});
+
+        bar.classList.add('compiling');
+        setProgress(compileShare);
+        setLabel('Compiling');
+        watchFirstDraw();
+
+        // Emscripten runs preRun once the wasm has compiled, and main() when
+        // nothing holds a run dependency.
+        globalThis.Module.preRun = [() =>
+        {
+            globalThis.addRunDependency('loading-screen');
+            startApp();
+        }];
+
+        return URL.createObjectURL(script);
+    };
+
+    globalThis.eacpLoading = ({progress, label: text, done} = {}) =>
+    {
+        if (isFinished || hasFailed)
+            return;
+
+        appReports = true;
+        screen.classList.remove('failed');
+        silentSeconds = 0;
+
+        if (Number.isFinite(progress))
+            setProgress(compileShare + (1 - compileShare) * Math.max(progress, 0));
+
+        if (text)
+            setLabel(text);
+
+        if (done)
+            finish();
+    };
+
+    const watchPageStatus = () =>
+    {
+        const status = document.getElementById('status');
+
+        if (!status)
+            return failForGood('The download was interrupted. Reload the page to try again.');
+
+        const check = () =>
+        {
+            if (status.className === 'failed' || status.className === 'blocked')
+                failForGood(status.textContent);
+            else if (status.className === 'exited')
+                finish();
+        };
+
+        new MutationObserver(check).observe(status, {attributes: true});
+        check();
+    };
+
+    // Not for good: an app that draws after all still takes the screen away.
+    // An event with no error is a notice, such as ResizeObserver's.
+    window.addEventListener('error', event =>
+    {
+        if (event.error)
+            fail(`This demo failed to start: ${event.message.replace(/^Uncaught /, '')}`);
+    });
+    window.addEventListener('unhandledrejection',
+                            event => fail(`This demo failed to start: ${event.reason}`));
+    document.addEventListener('DOMContentLoaded', watchPageStatus);
+
+    if (!navigator.gpu)
+        failWithoutWebGPU();
+    else
+        navigator.gpu.requestAdapter({powerPreference: 'high-performance'})
+            .then(adapter => adapter || failWithoutWebGPU(), () => {});
+
+    return {received, scriptUrl};
+})();
+</script>

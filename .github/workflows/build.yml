@@ -749,14 +749,20 @@ jobs:
       - name: Build
         run: cmake --build build --target web-pages
 
-      # Exactly one file per demo, and the index: a page that still needed a
-      # .js, .wasm or .data beside it would fail here rather than on the site.
+      # Exactly one file per demo, and the index with the demos' stills: a page
+      # that still needed a .js, .wasm or .data beside it would fail here rather
+      # than on the site.
       - name: List the pages
         run: |
-          ls -l build/WebPages
-          unexpected=$(find build/WebPages -type f ! -name '*.html')
+          ls -lR build/WebPages
+          cd build/WebPages
+          expected=$(for page in *.html; do
+            echo "./$page"
+            echo "./stills/${page%.html}.jpg"
+          done)
+          unexpected=$(find . -type f | grep -vxF "$expected" || true)
           if [ -n "$unexpected" ]; then
-            echo "::error::Files other than pages in build/WebPages: $unexpected"
+            echo "::error::Files other than pages and their stills in build/WebPages: $unexpected"
             exit 1
           fi
 

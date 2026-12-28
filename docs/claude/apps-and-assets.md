@@ -9,7 +9,10 @@
   `Apps::run<App>()`.
 - A new demo joins the `apps` list in `Apps/CMakeLists.txt`, which on the web
   also writes it as one self-contained page (`eacp_models_web_single_page`,
-  `CMake/WebPages.cmake`) that CI publishes to GitHub Pages.
+  `CMake/WebPages.cmake`) that CI publishes to GitHub Pages. Give it a card in
+  `Assets/web/gallery.json` (place, one line of text, alt text) and a still
+  (below): without them it comes last in the gallery, under its `DESCRIPTION`
+  and a placeholder.
 - Apps stay thin: what a demo works out that another app could use goes in the
   libraries.
 
@@ -25,6 +28,16 @@
 - `eacp_models_bundle_assets` (`CMake/BundleAssets.cmake`, defined once the
   library is added, so downstream projects have it too) embeds the model
   through eacp's ResEmbed.
+
+## Regenerating the page stills
+
+`Assets/web/stills/<demo>.jpg` (1280 x 720, at most 150 KB) shows each demo on
+the GitHub Pages index. `python3 Tools/web/render_page_stills.py <build>`
+renders them all from a Release build of the apps, or only the demos named
+after the build directory. It needs `ffmpeg`. Each demo's moment and camera are
+in the script's `DEMOS`: add an entry with a new demo, and rerun it when a
+demo's look changes. `AnimatedCharacter` and `Viewer` are drawn with the model
+the web build bundles, not with a downloaded sample.
 
 ## Blender export
 
