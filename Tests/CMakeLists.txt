@@ -62,6 +62,7 @@ nano_add_executable(EACPModelsTests
             LibraryHelpers.cpp
             LightsAndUvTransform.cpp
             LiveModelTests.cpp
+            LoadSequenceTests.cpp
             MaterialExtensionTests.cpp
             MeshExtractionTests.cpp
             MeshProcessingTests.cpp
@@ -268,6 +269,7 @@ if (TARGET eacp-models-render)
     if (EACP_HAS_TEXT)
         target_sources(EACPModelsRenderTests PRIVATE
                 FrameReadoutTests.cpp
+                LoadingScreenTests.cpp
                 SettingsOverlayTests.cpp)
         target_link_libraries(EACPModelsRenderTests PRIVATE eacp-models-ui)
     endif ()

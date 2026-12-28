@@ -115,18 +115,29 @@ WorkshopView::WorkshopView(const std::optional<FilePath>& file)
     if (!file)
         navigation.room = workshopRoom();
 
-    auto loaded = file ? loadScene(importModel(*file), file->fileName())
-                       : loadScene(importWorkshop(), "Workshop.glb");
+    addLoading(file);
+}
 
-    if (!loaded)
-    {
-        Console::print(Strings::format("ClockworkWorkshop: {}", error));
-        workshop.setModel(makeMaterialGrid());
-        navigation.room.reset();
-        camera.reset(workshop.getModel(), workshop.getGpuModel().bounds);
-        sceneName = "Material grid (the workshop did not load)";
-        useNightEnvironment();
-    }
+void WorkshopView::addLoading(const std::optional<FilePath>& file)
+{
+    auto name = file ? file->fileName() : std::string {"Workshop.glb"};
+
+    loading.addWork(
+        "Opening the workshop",
+        [file] { return file ? importModel(*file) : importWorkshop(); },
+        [this, name](ImportResult result) { showModel(std::move(result), name); },
+        3.f);
+
+    // The moon is read on the worker, and nothing changes it meanwhile.
+    loading.addWork(
+        "Lighting the candles",
+        [this]
+        { return makeNightEnvironment(towardsMoon(workshop.getGpuModel().lights)); },
+        [this](const HdrImage& night)
+        {
+            renderer.setEnvironment(EnvironmentLighting::fromHdr(night));
+            startScene();
+        });
 }
 
 void WorkshopView::addSettings()
@@ -147,17 +158,29 @@ void WorkshopView::updateContinuous()
     setContinuous(workshop.hasAnimations() || resolution.upscales());
 }
 
-bool WorkshopView::loadScene(ImportResult result, const std::string& name)
+void WorkshopView::showModel(ImportResult result, const std::string& name)
 {
     if (!result.model)
     {
         error = Strings::format("failed to load {}: {}", name, result.error);
-        return false;
+        Console::print(Strings::format("ClockworkWorkshop: {}", error));
+        sceneName = "Material grid (the workshop did not load)";
+        navigation.room.reset();
+        workshop.setModel(makeMaterialGrid());
+        return;
     }
 
-    error.clear();
     sceneName = name;
     workshop.setModel(std::move(*result.model));
+}
+
+void WorkshopView::startScene()
+{
+    camera.reset(workshop.getModel(), workshop.getGpuModel().bounds);
+
+    if (!isLoaded())
+        return repaint();
+
     steadyLights = workshop.getGpuModel().lights;
 
     if (workshop.hasAnimations())
@@ -167,12 +190,16 @@ bool WorkshopView::loadScene(ImportResult result, const std::string& name)
         workshop.refreshPose();
     }
 
-    camera.reset(workshop.getModel(), workshop.getGpuModel().bounds);
     keepWithinLimits(camera.orbit, navigation);
     updateContinuous();
-    useNightEnvironment();
     flickerCandles();
+    printScene();
+    updateTitle();
+    repaint();
+}
 
+void WorkshopView::printScene() const
+{
     Console::print(
         Strings::format("ClockworkWorkshop: {} with {} light(s), {} clip(s){}",
                         sceneName,
@@ -189,10 +216,6 @@ bool WorkshopView::loadScene(ImportResult result, const std::string& name)
                             lightTypeName(steadyLights[i].type),
                             steadyLights[i].intensity,
                             slots[i].kind == ShadowKind::None ? "" : ", shadowed"));
-
-    updateTitle();
-    repaint();
-    return true;
 }
 
 bool WorkshopView::isLoaded() const
@@ -203,13 +226,6 @@ bool WorkshopView::isLoaded() const
 const std::string& WorkshopView::loadError() const
 {
     return error;
-}
-
-void WorkshopView::useNightEnvironment()
-{
-    auto moon = towardsMoon(workshop.getGpuModel().lights);
-    renderer.setEnvironment(
-        EnvironmentLighting::fromHdr(makeNightEnvironment(moon)));
 }
 
 float WorkshopView::loopDuration() const
@@ -300,7 +316,8 @@ void WorkshopView::reframe()
 
 void WorkshopView::update(Threads::FrameTime time)
 {
-    if (!workshop.hasAnimations() || !workshop.getPlayer().isPlaying())
+    if (!loading.canUpdate() || !workshop.hasAnimations()
+        || !workshop.getPlayer().isPlaying())
         return;
 
     workshop.update(static_cast<float>(time.delta));
@@ -310,6 +327,9 @@ void WorkshopView::update(Threads::FrameTime time)
 
 void WorkshopView::render(GPU::Frame& frame)
 {
+    if (!loading.canRender(frame))
+        return;
+
     resolution.apply(options, frame.pixelSize());
     renderer.render(frame,
                     workshop.getGpuModel(),
@@ -355,6 +375,9 @@ void WorkshopView::mouseMagnify(const Graphics::MouseEvent& event)
 void WorkshopView::keyDown(const Graphics::KeyEvent& event)
 {
     using namespace Graphics::KeyCode;
+
+    if (!loading.isLoaded())
+        return passKeyOn();
 
     if (event.keyCode == Space && workshop.hasAnimations())
         workshop.getPlayer().togglePlaying();

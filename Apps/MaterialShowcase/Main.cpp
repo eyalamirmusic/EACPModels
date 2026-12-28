@@ -56,7 +56,6 @@ void printGalleryLegend()
             "  {:<32} {}", extensionName(column), sweepDescription(column)));
     }
 }
-} // namespace
 
 // The scenes N steps through: the metallic x roughness grid, the
 // KHR_materials_* gallery, then each model opened, picked or dropped.
@@ -64,11 +63,64 @@ constexpr auto gridScene = 0;
 constexpr auto extensionScene = 1;
 constexpr auto firstModelScene = 2;
 
+// All a worker needs to make a scene. file is empty for a sphere sweep.
+struct SceneSource
+{
+    int index = gridScene;
+    FilePath file;
+    MaterialGridSettings grid;
+    ExtensionGallerySettings gallery;
+};
+
+ImportResult makeScene(const SceneSource& source)
+{
+    if (source.index == gridScene)
+        return {makeMaterialGrid(source.grid), {}};
+
+    if (source.index == extensionScene)
+        return {makeExtensionGallery(source.gallery), {}};
+
+    return importModel(source.file);
+}
+
+std::string titleOf(const SceneSource& source)
+{
+    if (source.index == gridScene)
+        return "metallic x roughness grid";
+
+    if (source.index == extensionScene)
+        return "KHR_materials_* gallery";
+
+    return source.file.fileName();
+}
+
+struct EnvironmentFile
+{
+    FilePath path;
+    std::optional<HdrImage> image;
+};
+
+struct ShowcaseEnvironments
+{
+    Vector<EnvironmentSource> builtIn;
+    Vector<EnvironmentFile> files;
+};
+
+ShowcaseEnvironments readEnvironments(const Vector<FilePath>& paths)
+{
+    auto read = ShowcaseEnvironments {builtInEnvironments(), {}};
+
+    for (const auto& path: paths)
+        read.files.add(EnvironmentFile {path, loadHdr(path)});
+
+    return read;
+}
+} // namespace
+
 struct ShowcaseView final : TouchNavigable<GPU::GPUView>
 {
     explicit ShowcaseView(const ShowcaseInputs& inputs = {}, int samples = 4)
-        : environments(builtInEnvironments())
-        , models(inputs.models)
+        : models(inputs.models)
     {
         setSampleCount(1);
         options.sampleCount = samples;
@@ -79,37 +131,72 @@ struct ShowcaseView final : TouchNavigable<GPU::GPUView>
         settings.onResolutionChange = [this]
         { setContinuous(resolution.upscales()); };
 
+        addLoading(inputs);
+    }
+
+    void addLoading(const ShowcaseInputs& inputs)
+    {
+        loading.addWork(
+            "Lighting the studio",
+            [paths = inputs.environments] { return readEnvironments(paths); },
+            [this](ShowcaseEnvironments read)
+            { startEnvironments(std::move(read)); });
+
+        auto firstScene = inputs.startWithExtensions ? extensionScene : gridScene;
+        auto source = sourceOf(models.empty() ? firstScene : firstModelScene);
+
+        loading.addWork(
+            models.empty() ? "Polishing the spheres" : "Opening the model",
+            [source] { return makeScene(source); },
+            [this, source](const ImportResult& made) { showMade(source, made); });
+    }
+
+    void startEnvironments(ShowcaseEnvironments read)
+    {
+        environments = std::move(read.builtIn);
         auto builtInCount = environments.size();
 
-        for (const auto& path: inputs.environments)
-            addEnvironmentFile(path);
+        for (auto& file: read.files)
+            addEnvironment(std::move(file));
 
         selectEnvironment(environments.size() > builtInCount ? builtInCount : 0);
-
-        if (!models.empty())
-            showScene(firstModelScene);
-        else
-            showScene(inputs.startWithExtensions ? extensionScene : gridScene);
     }
 
     int sceneCount() const { return firstModelScene + models.size(); }
 
-    void showScene(int index)
+    SceneSource sourceOf(int index) const
     {
-        sceneIndex = wrapIndex(index, sceneCount());
+        auto source = SceneSource {index, {}, gridSettings, gallerySettings};
 
-        if (sceneIndex == gridScene)
-            showModel(makeMaterialGrid(gridSettings), "metallic x roughness grid");
-        else if (sceneIndex == extensionScene)
-            showExtensionGallery();
-        else
-            showModelScene(sceneIndex - firstModelScene);
+        if (index >= firstModelScene)
+            source.file = models[index - firstModelScene];
+
+        return source;
     }
 
-    void showExtensionGallery()
+    void showScene(int index)
     {
-        showModel(makeExtensionGallery(gallerySettings), "KHR_materials_* gallery");
-        printGalleryLegend();
+        auto source = sourceOf(wrapIndex(index, sceneCount()));
+        showMade(source, makeScene(source));
+    }
+
+    // A model that no longer loads leaves the list.
+    void showMade(const SceneSource& source, const ImportResult& made)
+    {
+        if (!made.model)
+        {
+            Console::print(Strings::format("MaterialShowcase: failed to load {}: {}",
+                                           source.file.str(),
+                                           made.error));
+            models.erase(models.begin() + (source.index - firstModelScene));
+            return showScene(gridScene);
+        }
+
+        sceneIndex = source.index;
+        showModel(*made.model, titleOf(source));
+
+        if (sceneIndex == extensionScene)
+            printGalleryLegend();
     }
 
     bool showsSphereSweep() const { return sceneIndex < firstModelScene; }
@@ -124,16 +211,6 @@ struct ShowcaseView final : TouchNavigable<GPU::GPUView>
             camera.frame(gpuModel.bounds);
     }
 
-    // A model that no longer loads leaves the list.
-    void showModelScene(int modelIndex)
-    {
-        if (loadModelFile(models[modelIndex]))
-            return;
-
-        models.erase(models.begin() + modelIndex);
-        showScene(gridScene);
-    }
-
     void showModel(const Model& model, const std::string& title)
     {
         gpuModel = GpuModel::upload(model);
@@ -143,34 +220,17 @@ struct ShowcaseView final : TouchNavigable<GPU::GPUView>
         repaint();
     }
 
-    bool loadModelFile(const FilePath& path)
+    bool addEnvironment(EnvironmentFile file)
     {
-        auto result = importModel(path);
-
-        if (!result.model)
-        {
-            Console::print(Strings::format("MaterialShowcase: failed to load {}: {}",
-                                           path.str(),
-                                           result.error));
-            return false;
-        }
-
-        showModel(*result.model, path.fileName());
-        return true;
-    }
-
-    bool addEnvironmentFile(const FilePath& path)
-    {
-        auto image = loadHdr(path);
-
-        if (!image)
+        if (!file.image)
         {
             Console::print(Strings::format(
-                "MaterialShowcase: failed to load environment {}", path.str()));
+                "MaterialShowcase: failed to load environment {}", file.path.str()));
             return false;
         }
 
-        environments.add(EnvironmentSource {path.fileName(), std::move(*image)});
+        environments.add(
+            EnvironmentSource {file.path.fileName(), std::move(*file.image)});
         return true;
     }
 
@@ -190,11 +250,15 @@ struct ShowcaseView final : TouchNavigable<GPU::GPUView>
 
     void updateTitle()
     {
-        if (auto* window = getWindow())
-            window->setTitle(withTouchNavigationHint(
-                Strings::format("Material Showcase - {} - {}",
-                                modelTitle,
-                                environments[environmentIndex].name)));
+        auto* window = getWindow();
+
+        if (window == nullptr || modelTitle.empty() || environments.empty())
+            return;
+
+        window->setTitle(withTouchNavigationHint(
+            Strings::format("Material Showcase - {} - {}",
+                            modelTitle,
+                            environments[environmentIndex].name)));
     }
 
     void loadFiles(const ShowcaseInputs& inputs)
@@ -209,7 +273,7 @@ struct ShowcaseView final : TouchNavigable<GPU::GPUView>
         auto added = false;
 
         for (const auto& path: inputs.environments)
-            added = addEnvironmentFile(path) || added;
+            added = addEnvironment({path, loadHdr(path)}) || added;
 
         if (added)
             selectEnvironment(environments.size() - 1);
@@ -253,6 +317,9 @@ struct ShowcaseView final : TouchNavigable<GPU::GPUView>
 
     void keyDown(const Graphics::KeyEvent& event) override
     {
+        if (!loading.isLoaded())
+            return passKeyOn();
+
         if (event.keyCode == Graphics::KeyCode::E)
             selectEnvironment(environmentIndex + 1);
         else if (event.keyCode == Graphics::KeyCode::G)
@@ -293,11 +360,15 @@ struct ShowcaseView final : TouchNavigable<GPU::GPUView>
 
     void filesDropped(const Vector<std::string>& files, Graphics::Point) override
     {
-        loadFiles(sortFiles(files));
+        if (loading.isLoaded())
+            loadFiles(sortFiles(files));
     }
 
-    static bool acceptsAny(const Vector<std::string>& files)
+    bool acceptsAny(const Vector<std::string>& files) const
     {
+        if (!loading.isLoaded())
+            return false;
+
         auto sorted = sortFiles(files);
         return !sorted.models.empty() || !sorted.environments.empty();
     }
@@ -342,6 +413,9 @@ struct ShowcaseView final : TouchNavigable<GPU::GPUView>
 
     void render(GPU::Frame& frame) override
     {
+        if (!loading.canRender(frame))
+            return;
+
         resolution.apply(options, frame.pixelSize());
         renderer.render(frame, gpuModel, camera, options);
     }
@@ -359,6 +433,9 @@ struct ShowcaseView final : TouchNavigable<GPU::GPUView>
     Renderer renderer;
     RenderResolution resolution;
     Controls::SettingsOverlay settings {*this, resolution};
+
+    // Last, over everything its steps use.
+    Controls::LoadingScreen loading {*this, "Material Showcase"};
 };
 
 Graphics::WindowOptions showcaseWindowOptions()
@@ -369,19 +446,6 @@ Graphics::WindowOptions showcaseWindowOptions()
             .minWidth = 480,
             .minHeight = 320};
 }
-
-// The view has no window while it is built, so the title naming its model and
-// environment is set once the window holds it.
-struct ShowcaseApp
-{
-    explicit ShowcaseApp(const ShowcaseInputs& inputs)
-        : shown(showcaseWindowOptions(), inputs)
-    {
-        shown.view.updateTitle();
-    }
-
-    Graphics::ViewWindow<ShowcaseView> shown;
-};
 } // namespace MaterialShowcaseDemo
 
 int main(int argc, char** argv)
@@ -417,5 +481,6 @@ int main(int argc, char** argv)
             view, view.settings, view.resolution, capture, "MaterialShowcase");
     }
 
-    return eacp::Apps::run<MaterialShowcaseDemo::ShowcaseApp>(inputs);
+    return eacp::Graphics::runWindowedApp<MaterialShowcaseDemo::ShowcaseView>(
+        MaterialShowcaseDemo::showcaseWindowOptions(), inputs);
 }

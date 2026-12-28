@@ -33,29 +33,48 @@ ConservatoryView::ConservatoryView(const std::optional<FilePath>& file,
     setSampleCount(1);
     setHandlesMouseEvents(true);
     setGrabsFocusOnMouseDown(true);
-    renderer.setEnvironment(makeConservatorySky());
     navigation.sensitivity = orbitSensitivity;
-
-    auto loaded = file ? loadScene(importModel(*file), file->fileName())
-                       : loadScene(importConservatory(), conservatoryAsset());
-
-    if (!loaded)
-    {
-        house.setModel(makeMaterialGrid());
-        camera.reset(house.getModel(), house.getGpuModel().bounds);
-        sceneName = "Material grid (the conservatory did not load)";
-    }
-
-    startTourAt(tourSeconds);
-
-    if (holdTour)
-        heldTourSeconds = tourSeconds;
 
     setContinuous(true);
     setRayTracing(
         startsRayTraced(benchSettings, heavySceneStartsRayTraced(quality)));
     applySettings(benchSettings);
     settings.setOpen(settingsOpen);
+    addLoading(file, tourSeconds, holdTour);
+    loading.applyBenchSettings(benchSettings);
+
+    if (GPU::AsyncPipelines::isSupported() && !benchSettings.isTimed())
+        pipelineRenderer.emplace();
+
+    loading.isSceneComplete = [this] { return !pipelineRenderer; };
+}
+
+void ConservatoryView::addLoading(const std::optional<FilePath>& file,
+                                  float tourSeconds,
+                                  bool holdTour)
+{
+    auto name = file ? file->fileName() : conservatoryAsset();
+
+    loading.addWork(
+        "Opening the palm house",
+        [file] { return file ? importModel(*file) : importConservatory(); },
+        [this, name](ImportResult result) { showModel(std::move(result), name); },
+        3.f);
+
+    loading.addWork("Waiting for the blue hour",
+                    makeConservatorySky,
+                    [this](const HdrImage& sky)
+                    { renderer.setEnvironment(EnvironmentLighting::fromHdr(sky)); });
+
+    loading.add("Letting the fireflies out",
+                [this, tourSeconds, holdTour]
+                {
+                    furnishScene();
+                    startTourAt(tourSeconds);
+
+                    if (holdTour)
+                        heldTourSeconds = tourSeconds;
+                });
 }
 
 void ConservatoryView::applySettings(const BenchSettings& benchSettings)
@@ -78,17 +97,28 @@ void ConservatoryView::applySettings(const BenchSettings& benchSettings)
     wantsGlobalIllumination = !benchSettings.noGlobalIllumination;
 }
 
-bool ConservatoryView::loadScene(ImportResult result, const std::string& name)
+void ConservatoryView::showModel(ImportResult result, const std::string& name)
 {
     if (!result.model)
     {
         Console::print(Strings::format(
             "Conservatory: failed to load {}: {}", name, result.error));
-        return false;
+        sceneName = "Material grid (the conservatory did not load)";
+        house.setModel(makeMaterialGrid());
+        return;
     }
 
     sceneName = name;
+    modelLoaded = true;
     house.setModel(std::move(*result.model));
+}
+
+void ConservatoryView::furnishScene()
+{
+    camera.reset(house.getModel(), house.getGpuModel().bounds);
+
+    if (!modelLoaded)
+        return;
 
     if (house.hasAnimations())
     {
@@ -106,8 +136,6 @@ bool ConservatoryView::loadScene(ImportResult result, const std::string& name)
     options.particles = particles;
     placeWater(options, model, worlds);
     tour.reset(model, worlds);
-
-    camera.reset(model, house.getGpuModel().bounds);
     cut();
 
     Console::print(Strings::format(
@@ -118,7 +146,6 @@ bool ConservatoryView::loadScene(ImportResult result, const std::string& name)
         house.clipCount(),
         particles.size(),
         qualityName(quality)));
-    return true;
 }
 
 void ConservatoryView::startTourAt(float secondsToStart)
@@ -237,6 +264,9 @@ void ConservatoryView::toggleHaze()
 
 void ConservatoryView::update(Threads::FrameTime time)
 {
+    if (!loading.canUpdate() || pipelineRenderer)
+        return;
+
     auto timing = readout.timeUpdate();
 
     if (!bench.isActive())
@@ -270,26 +300,49 @@ void ConservatoryView::render(GPU::Frame& frame)
     if (wantsFullScreen)
         enterFullScreen();
 
+    if (!loading.canRender(frame))
+        return;
+
     auto timing = readout.timeRender();
     auto pixelSize = frame.pixelSize();
     resolution.setPixelBudget(
         conservatoryPixelBudget(quality, renderer.drawsRayTracing(options)));
     resolution.apply(options, pixelSize);
 
+    if (pipelineRenderer)
+        return buildPipelines(frame);
+
     if (!bench.isActive())
-        return renderScene(frame);
+        return renderScene(frame, renderer);
 
     bench.beginRender();
-    renderScene(frame);
+    renderScene(frame, renderer);
     bench.endRender(describeDrawnFrame(renderer, options, pixelSize),
                     renderer.lastSceneDraws());
 }
 
-void ConservatoryView::renderScene(GPU::Frame& frame)
+void ConservatoryView::renderScene(GPU::Frame& frame, Renderer& rendererToUse)
 {
     auto shown = currentCamera();
     focusOn(shown);
-    renderer.render(frame, house.getGpuModel(), shown, options, house.deformation());
+    rendererToUse.render(
+        frame, house.getGpuModel(), shown, options, house.deformation());
+}
+
+void ConservatoryView::buildPipelines(GPU::Frame& frame)
+{
+    auto& device = GPU::Device::shared();
+    auto requestedBefore = GPU::AsyncPipelines::stats(device).requested;
+
+    {
+        auto scope = GPU::AsyncPipelines::Scope {device};
+        renderScene(frame, *pipelineRenderer);
+    }
+
+    auto stats = GPU::AsyncPipelines::stats(device);
+
+    if (stats.pending() == 0 && stats.requested == requestedBefore)
+        pipelineRenderer.reset();
 }
 
 // The tour pulls focus along its path; the other cameras keep everything
@@ -342,6 +395,9 @@ void ConservatoryView::mouseMagnify(const Graphics::MouseEvent& event)
 void ConservatoryView::keyDown(const Graphics::KeyEvent& event)
 {
     using namespace Graphics::KeyCode;
+
+    if (!loading.isLoaded())
+        return passKeyOn();
 
     auto stop = digitKeyIndex(event.keyCode);
 

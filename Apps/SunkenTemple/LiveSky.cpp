@@ -7,6 +7,14 @@
 
 namespace SunkenTempleDemo
 {
+LiveSky::LiveSky(const Blocks::Atmosphere& first)
+    : shown(first)
+    , from(first)
+    , to(first)
+    , next(first)
+{
+}
+
 bool LiveSky::follow(const Blocks::AtmosphereSettings& settings)
 {
     if (building == SkyBuilding::AtOnce)
@@ -23,7 +31,10 @@ void LiveSky::jumpTo(const Blocks::AtmosphereSettings& settings)
 {
     worker.wait();
     isBuilding = false;
-    shown.set(settings);
+
+    if (shown.getSettings() != settings)
+        shown.set(settings);
+
     framesMoved = framesOnTheWay;
 }
 

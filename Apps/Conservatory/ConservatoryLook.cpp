@@ -180,9 +180,9 @@ double conservatoryPixelBudget(DeviceQuality quality, bool rayTraced)
     return rayTraced ? std::min(budget, rayTracedPixelBudget) : budget;
 }
 
-EnvironmentLighting makeConservatorySky()
+HdrImage makeConservatorySky()
 {
     constexpr auto towardsSunset = Vec3 {-0.35f, 0.f, -1.f};
-    return EnvironmentLighting::fromHdr(makeBlueHourEnvironment(towardsSunset));
+    return makeBlueHourEnvironment(towardsSunset);
 }
 } // namespace ConservatoryDemo

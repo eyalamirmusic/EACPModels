@@ -1,5 +1,6 @@
 #pragma once
 
+#include "CoverableOverlay.h"
 #include "Overlay.h"
 
 #include <EACPModelsRender/AdaptiveQuality.h>
@@ -30,7 +31,9 @@ private:
 };
 
 // Presses go through it to the view behind.
-class FrameReadoutHost final : public eacp::UI::HostFor<FrameReadoutPanel>
+class FrameReadoutHost final
+    : public eacp::UI::HostFor<FrameReadoutPanel>
+    , public CoverableOverlay
 {
 public:
     FrameReadoutHost();

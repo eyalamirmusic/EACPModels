@@ -28,6 +28,9 @@ enum class SkyBuilding
 class LiveSky
 {
 public:
+    // Shows first until it is asked for another.
+    explicit LiveSky(const Blocks::Atmosphere& first);
+
     // Asks for this sky, and returns whether another atmosphere is shown than
     // before the call: on its way to the last one asked for and finished.
     bool follow(const Blocks::AtmosphereSettings& settings);

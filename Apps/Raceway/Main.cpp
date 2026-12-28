@@ -59,7 +59,7 @@ int main(int argc, char** argv)
         sized->withControls = settingsOpen;
         auto view = RacewayView {drawnQuality, settings, 0.f, camera, settingsOpen};
 
-        if (!view.hasRace())
+        if (!view.loading.finishNow())
             return 1;
 
         view.jumpTo(startSeconds - sized->seconds());
@@ -76,7 +76,7 @@ int main(int argc, char** argv)
 
         auto view = RacewayView {drawnQuality, settings, sequence.from, camera};
 
-        if (!view.hasRace())
+        if (!view.loading.finishNow())
             return 1;
 
         sequence.to = sequence.to.value_or(static_cast<float>(view.lapSeconds()));
@@ -95,7 +95,7 @@ int main(int argc, char** argv)
     return runBenchedAppIfReady<RacewayView>(
         options,
         settings,
-        [](const RacewayView& view) { return view.hasRace(); },
+        [](const RacewayView& view) { return view.loading.isLoaded(); },
         drawnQuality,
         settings,
         startSeconds,

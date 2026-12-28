@@ -42,7 +42,7 @@ RenderOptions makeStillVaultOptions(VaultQuality quality);
 // The night the vault sits in, which it has no window onto: a dim moonlit
 // sky that only metal and glass reflect, and only without the reflection
 // probe, the vault's own lights carrying the picture.
-EnvironmentLighting makeVaultEnvironment(const EnvironmentSettings& settings = {});
+HdrImage makeVaultNight();
 
 // The inner faces of the room's walls, floor and ceiling: Assets/src/Vault.py's
 // ROOM_HALF_X, ROOM_HALF_Y and ROOM_HEIGHT, with glTF's Y up.

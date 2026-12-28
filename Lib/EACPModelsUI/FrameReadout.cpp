@@ -66,6 +66,7 @@ void FrameReadoutPanel::paint(eacp::UI::Graphics& g)
 
 FrameReadoutHost::FrameReadoutHost()
     : HostFor(eacp::UI::HostOptions {.background = Graphics::Color::transparent()})
+    , CoverableOverlay(static_cast<Graphics::View&>(*this))
 {
     setTransparent(true);
     setRespectsSafeArea(false);
@@ -106,7 +107,7 @@ FrameReadout::FrameReadout(Graphics::View& viewToCover,
         "Frame times", [this] { return isShown(); }, [this](bool on) { show(on); });
 
 #ifdef EACP_MODELS_HAS_SETTINGS_PANEL
-    host.setVisible(false);
+    host.setShown(false);
     view.addSubview(host);
 #endif
 }
@@ -155,7 +156,7 @@ void FrameReadout::show(bool shouldBeShown)
     refreshPanel();
 
 #ifdef EACP_MODELS_HAS_SETTINGS_PANEL
-    host.setVisible(shown);
+    host.setShown(shown);
 #endif
 }
 

@@ -98,7 +98,7 @@ int renderStill(const HeadlessSettings& settings)
 
     auto view = TempleView {qualityFor(settings), settings.drawing};
 
-    if (!view.isLoaded())
+    if (!view.loading.finishNow() || !view.isLoaded())
         return fail("the temple did not load");
 
     view.drawRepeatably(settings.reduced ? SkyBuilding::InParts
@@ -152,6 +152,10 @@ int runBenchmark(const HeadlessSettings& settings)
         return fail("no GPU device");
 
     auto view = TempleView {qualityFor(settings), settings.drawing};
+
+    if (!view.loading.finishNow())
+        return fail("the temple did not load");
+
     prepareOffscreen(view, settings);
     auto time = Threads::FrameTime {};
 

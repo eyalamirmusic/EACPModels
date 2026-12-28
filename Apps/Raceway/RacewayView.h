@@ -37,8 +37,6 @@ struct RacewayView final : TouchNavigable<GPU::GPUView>
                          RaceViewpoint viewpointToUse = RaceViewpoint::Automatic,
                          bool settingsOpen = false);
 
-    // False when the model did not load: the picture stays black.
-    bool hasRace() const { return scene.has_value(); }
     void jumpTo(double secondsToShow);
     double lapSeconds() const;
     void showFrom(RaceViewpoint wanted);
@@ -59,7 +57,10 @@ struct RacewayView final : TouchNavigable<GPU::GPUView>
     Controls::SettingsOverlay settings {*this, resolution};
 
 private:
-    void load();
+    void addLoading(double startSeconds, RaceViewpoint firstViewpoint);
+    void showRace(RaceModel loaded);
+    void lightRace(const Blocks::Atmosphere& atmosphere);
+    void startRace(double startSeconds, RaceViewpoint firstViewpoint);
     void applySettings(const BenchSettings& benchSettings);
     void updateScene(Threads::FrameTime time);
     void renderScene(GPU::Frame& frame);
@@ -91,9 +92,15 @@ private:
     // The one of this time and viewpoint, which many places read.
     CameraShot shot;
     bool playing = true;
+    // At its first moment, behind a loading screen that waits for pipelines.
+    bool heldAtStart = false;
     bool wantsDepthOfField = true;
     bool wantsMotionBlur = true;
     bool wantsFullScreen = false;
     std::string shownTitle;
+
+public:
+    // Last, over everything its steps use.
+    Controls::LoadingScreen loading {*this, "Raceway"};
 };
 } // namespace RacewayDemo

@@ -67,6 +67,8 @@ struct LitSceneView final : TouchNavigable<GPU::GPUView>
     Controls::SettingsOverlay settings {*this, resolution};
 
 private:
+    void addLoading(const std::optional<FilePath>& file);
+    bool showImported(ImportResult result, const FilePath& path);
     void updateContinuous();
     Vector<Mat4> posedWorlds() const;
     void useOrbitCamera();
@@ -74,5 +76,9 @@ private:
     void updateTitle();
 
     std::string shownTitle;
+
+public:
+    // Last, over everything its steps use.
+    Controls::LoadingScreen loading {*this, "Lit Scene"};
 };
 } // namespace LitSceneDemo

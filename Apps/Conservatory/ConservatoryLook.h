@@ -25,5 +25,5 @@ RenderOptions makeConservatoryOptions(DeviceQuality quality);
 double conservatoryPixelBudget(DeviceQuality quality, bool rayTraced);
 
 // The sky the glass looks out on, its afterglow behind the doorway.
-EnvironmentLighting makeConservatorySky();
+HdrImage makeConservatorySky();
 } // namespace ConservatoryDemo

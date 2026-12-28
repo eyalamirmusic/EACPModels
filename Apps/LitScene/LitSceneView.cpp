@@ -46,7 +46,6 @@ LitSceneView::LitSceneView(const std::optional<FilePath>& file)
     options.shadows.enabled = true;
     options.environmentIntensity = roomEnvironmentIntensity;
     options.exposure = roomExposure;
-    renderer.setEnvironment(EnvironmentLighting::neutral());
     settings.onResolutionChange = [this] { updateContinuous(); };
     settings.addToggle(
         "Shadows",
@@ -57,10 +56,27 @@ LitSceneView::LitSceneView(const std::optional<FilePath>& file)
             updateTitle();
         });
 
-    auto chosen = file ? file : defaultSceneFile();
+    addLoading(file ? file : defaultSceneFile());
+}
 
-    if (!chosen || !loadSceneFile(*chosen))
-        loadScene(makeMaterialGrid(), "Material grid (no LitRoom.glb found)");
+void LitSceneView::addLoading(const std::optional<FilePath>& file)
+{
+    loading.addWork(
+        "Opening the room",
+        [file] { return file ? importModel(*file) : ImportResult {}; },
+        [this, file](ImportResult result)
+        {
+            if (!file || !showImported(std::move(result), *file))
+                loadScene(makeMaterialGrid(),
+                          "Material grid (no LitRoom.glb found)");
+        },
+        2.f);
+
+    loading.addWork(
+        "Lighting the room",
+        [] { return makeNeutralEnvironment(); },
+        [this](const HdrImage& neutral)
+        { renderer.setEnvironment(EnvironmentLighting::fromHdr(neutral)); });
 }
 
 void LitSceneView::loadScene(Model newModel, const std::string& name)
@@ -93,8 +109,11 @@ void LitSceneView::loadScene(Model newModel, const std::string& name)
 
 bool LitSceneView::loadSceneFile(const FilePath& path)
 {
-    auto result = importModel(path);
+    return showImported(importModel(path), path);
+}
 
+bool LitSceneView::showImported(ImportResult result, const FilePath& path)
+{
     if (!result.model)
     {
         Console::print(Strings::format(
@@ -199,7 +218,7 @@ void LitSceneView::toggleFlyThrough()
 
 void LitSceneView::update(Threads::FrameTime time)
 {
-    if (!player || !camera.isFollowing())
+    if (!loading.canUpdate() || !player || !camera.isFollowing())
         return;
 
     player->update(static_cast<float>(time.delta));
@@ -208,6 +227,9 @@ void LitSceneView::update(Threads::FrameTime time)
 
 void LitSceneView::render(GPU::Frame& frame)
 {
+    if (!loading.canRender(frame))
+        return;
+
     resolution.apply(options, frame.pixelSize());
     renderer.render(frame, gpuModel, currentCamera(), options);
 }
@@ -250,6 +272,9 @@ void LitSceneView::mouseMagnify(const Graphics::MouseEvent& event)
 void LitSceneView::keyDown(const Graphics::KeyEvent& event)
 {
     using namespace Graphics::KeyCode;
+
+    if (!loading.isLoaded())
+        return passKeyOn();
 
     auto digit = digitKeyIndex(event.keyCode);
 
@@ -297,6 +322,9 @@ bool LitSceneView::fileDragMove(const Vector<std::string>& files, Graphics::Poin
 
 void LitSceneView::filesDropped(const Vector<std::string>& files, Graphics::Point)
 {
+    if (!loading.finishNow())
+        return;
+
     if (auto path = firstSceneFile(files))
         loadSceneFile(*path);
 }

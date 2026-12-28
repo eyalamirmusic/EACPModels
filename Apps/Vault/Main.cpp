@@ -52,6 +52,10 @@ int main(int argc, char** argv)
 
         auto view = VaultDemo::VaultView {
             file, quality.value_or(VaultDemo::qualityForThisDevice()), settings};
+
+        if (!view.loading.finishNow())
+            return 1;
+
         view.settings.setOpen(still.withControls);
         return EACPModels::Render::renderStill(view, still, "Vault");
     }
@@ -62,9 +66,10 @@ int main(int argc, char** argv)
                                                   .minWidth = 480,
                                                   .minHeight = 270};
 
-    return EACPModels::Render::runBenchedApp<VaultDemo::VaultView>(
+    return EACPModels::Render::runBenchedAppIfReady<VaultDemo::VaultView>(
         options,
         settings,
+        [](const VaultDemo::VaultView& view) { return view.loading.isLoaded(); },
         file,
         quality.value_or(VaultDemo::qualityForThisDevice()),
         settings);

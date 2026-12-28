@@ -46,30 +46,38 @@ VaultView::VaultView(const std::optional<FilePath>& file,
     setSampleCount(1);
     setHandlesMouseEvents(true);
     setGrabsFocusOnMouseDown(true);
-    renderer.setEnvironment(makeVaultEnvironment());
 
     navigation.sensitivity = vaultOrbitSensitivity;
 
     if (!file)
         navigation.room = insetBounds(vaultRoom(), vaultWallMargin);
 
-    auto loaded = file ? loadScene(importModel(*file), file->fileName())
-                       : loadScene(importVault(), "Vault.glb");
-
-    if (!loaded)
-    {
-        Console::print(Strings::format("Vault: {}", error));
-        vault.setModel(makeMaterialGrid());
-        navigation.room.reset();
-        camera.reset(vault.getModel(), vault.getGpuModel().bounds);
-        sceneName = "Material grid (the vault did not load)";
-    }
-
     // Temporal antialiasing settles over frames and auto-exposure adapts
     // over time, so the view draws continuously even while paused.
     setContinuous(true);
     setRayTracing(startsRayTraced(benchSettings, rayTracingIsAffordable(quality)));
     applyBenchSettings(benchSettings);
+    addLoading(file);
+    loading.applyBenchSettings(benchSettings);
+}
+
+void VaultView::addLoading(const std::optional<FilePath>& file)
+{
+    auto name = file ? file->fileName() : std::string {"Vault.glb"};
+
+    loading.addWork(
+        "Opening the vault",
+        [file] { return file ? importModel(*file) : importVault(); },
+        [this, name](ImportResult result) { showModel(std::move(result), name); },
+        3.f);
+
+    loading.addWork("Lighting the exhibits",
+                    makeVaultNight,
+                    [this](const HdrImage& night)
+                    {
+                        renderer.setEnvironment(EnvironmentLighting::fromHdr(night));
+                        startScene();
+                    });
 }
 
 void VaultView::applyBenchSettings(const BenchSettings& benchToApply)
@@ -106,17 +114,30 @@ void VaultView::applyBenchSettings(const BenchSettings& benchToApply)
     wantsDepthOfField = !benchToApply.noDepthOfField;
 }
 
-bool VaultView::loadScene(ImportResult result, const std::string& name)
+void VaultView::showModel(ImportResult result, const std::string& name)
 {
     if (!result.model)
     {
         error = Strings::format("failed to load {}: {}", name, result.error);
-        return false;
+        Console::print(Strings::format("Vault: {}", error));
+        sceneName = "Material grid (the vault did not load)";
+        navigation.room.reset();
+        wantsReflectionProbe = false;
+        renderer.clearReflectionProbe();
+        vault.setModel(makeMaterialGrid());
+        return;
     }
 
-    error.clear();
     sceneName = name;
     vault.setModel(std::move(*result.model));
+}
+
+void VaultView::startScene()
+{
+    camera.reset(vault.getModel(), vault.getGpuModel().bounds);
+
+    if (!isLoaded())
+        return repaint();
 
     if (vault.hasAnimations())
     {
@@ -125,7 +146,6 @@ bool VaultView::loadScene(ImportResult result, const std::string& name)
         vault.refreshPose();
     }
 
-    camera.reset(vault.getModel(), vault.getGpuModel().bounds);
     keepWithinLimits(camera.orbit, navigation);
     cut();
 
@@ -140,7 +160,6 @@ bool VaultView::loadScene(ImportResult result, const std::string& name)
 
     updateTitle();
     repaint();
-    return true;
 }
 
 bool VaultView::isLoaded() const
@@ -283,6 +302,9 @@ void VaultView::useOrbitCamera()
 
 void VaultView::update(Threads::FrameTime time)
 {
+    if (!loading.canUpdate())
+        return;
+
     auto timing = readout.timeUpdate();
 
     if (!bench.isActive())
@@ -311,6 +333,9 @@ void VaultView::render(GPU::Frame& frame)
 {
     if (wantsFullScreen)
         enterFullScreen();
+
+    if (!loading.canRender(frame))
+        return;
 
     auto timing = readout.timeRender();
     auto pixelSize = frame.pixelSize();
@@ -388,6 +413,9 @@ void VaultView::mouseMagnify(const Graphics::MouseEvent& event)
 void VaultView::keyDown(const Graphics::KeyEvent& event)
 {
     using namespace Graphics::KeyCode;
+
+    if (!loading.isLoaded())
+        return passKeyOn();
 
     if (auto exhibit = exhibitForKey(event.keyCode); exhibit >= 0)
         showExhibit(exhibit);

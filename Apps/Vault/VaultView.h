@@ -30,13 +30,13 @@ namespace VaultDemo
 // when first needed, gives the surfaces the room to reflect.
 struct VaultView final : TouchNavigable<GPU::GPUView>
 {
-    // Opens file, or the vault the app carries when none is given.
+    // Opens file, or the vault the app carries when none is given, once loading
+    // runs its steps.
     explicit VaultView(const std::optional<FilePath>& file = {},
                        VaultQuality qualityToUse = qualityForThisDevice(),
                        const BenchSettings& benchSettings = {});
 
     // False, with loadError() saying why, when the import failed.
-    bool loadScene(ImportResult result, const std::string& name);
     bool isLoaded() const;
     const std::string& loadError() const;
 
@@ -78,6 +78,9 @@ struct VaultView final : TouchNavigable<GPU::GPUView>
     Controls::FrameReadout readout {*this, resolution, settings};
 
 private:
+    void addLoading(const std::optional<FilePath>& file);
+    void showModel(ImportResult result, const std::string& name);
+    void startScene();
     void useOrbitCamera();
     void cut();
     void updateTitle();
@@ -99,5 +102,9 @@ private:
     bool wantsReflectionProbe = false;
     bool refocusAtOnce = true;
     float secondsSinceLastFrame = 0.f;
+
+public:
+    // Last, over everything its steps use.
+    Controls::LoadingScreen loading {*this, "The Vault"};
 };
 } // namespace VaultDemo

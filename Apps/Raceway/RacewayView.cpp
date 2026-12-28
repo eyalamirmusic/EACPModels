@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <utility>
 
 namespace RacewayDemo
@@ -56,39 +57,95 @@ RacewayView::RacewayView(RaceQuality qualityToUse,
     setHandlesMouseEvents(true);
     setGrabsFocusOnMouseDown(true);
     navigation.sensitivity = 0.5f;
-    load();
-    jumpTo(startSeconds);
-    showFrom(viewpointToUse);
+    addLoading(startSeconds, viewpointToUse);
+    loading.applyBenchSettings(benchSettings);
     setContinuous(true);
     applySettings(benchSettings);
     settings.setOpen(settingsOpen);
 }
 
-void RacewayView::load()
+void RacewayView::addLoading(double startSeconds, RaceViewpoint firstViewpoint)
 {
-    auto loaded = importRace();
-
-    if (!loaded.track)
+    struct Imported
     {
-        Console::print(Strings::format("Raceway: {}", loaded.error));
-        return;
-    }
+        Model circuit;
+        Model cars;
+    };
+
+    auto imported = std::make_shared<Imported>();
+
+    auto keepIn = [this, imported](Model Imported::* part)
+    {
+        return [this, imported, part](ImportResult result)
+        {
+            if (result.model)
+                (*imported).*part = std::move(*result.model);
+            else
+                loading.fail(result.error);
+        };
+    };
+
+    loading.addWork(
+        "Building the circuit", importCircuit, keepIn(&Imported::circuit));
+    loading.addWork("Rolling out the cars", importCars, keepIn(&Imported::cars));
+    loading.addWork(
+        "Lining up the grid",
+        [imported]
+        {
+            return lineUpRace(std::move(imported->circuit),
+                              std::move(imported->cars));
+        },
+        [this](RaceModel loaded) { showRace(std::move(loaded)); },
+        5.f);
+    // Nothing moves the race meanwhile.
+    loading.addWork(
+        "Laying down rubber",
+        [this] { return layTyreMarks(scene->getRace()); },
+        [this](Blocks::SurfaceMarks marks) { tyreMarks = std::move(marks); });
+    loading.addWork(
+        "Waiting for golden hour",
+        [] { return Blocks::Atmosphere {raceSky()}; },
+        [this](const Blocks::Atmosphere& atmosphere) { lightRace(atmosphere); });
+
+    loading.onLoaded = [this, startSeconds, firstViewpoint]
+    { startRace(startSeconds, firstViewpoint); };
+
+    // Asked once all else is ready, as the screen is about to go.
+    loading.isSceneComplete = [this]
+    {
+        heldAtStart = false;
+        return true;
+    };
+}
+
+void RacewayView::showRace(RaceModel loaded)
+{
+    if (!loaded.race)
+        return loading.fail("the circuit has no layout");
 
     scene.emplace(std::move(loaded));
     cameras.emplace(scene->getRace());
     effects = RaceEffects {scene->getRace(), quality};
+}
 
-    auto atmosphere = Blocks::Atmosphere {raceSky()};
+void RacewayView::lightRace(const Blocks::Atmosphere& atmosphere)
+{
     hazeUnder(options, atmosphere);
     sun.apply(scene->getGpuModel(), atmosphere.getKeyLight());
     renderer.setAtmosphereNow(atmosphere);
     carLights = CarLights {scene->getGpuModel(), quality};
-    tyreMarks = layTyreMarks(scene->getRace());
 
     Console::print(Strings::format("Raceway: {} cars, a lap of {:.1f} s, {} quality",
                                    scene->getRace().getCarCount(),
                                    lapSeconds(),
                                    Miro::enumToString(quality)));
+}
+
+void RacewayView::startRace(double startSeconds, RaceViewpoint firstViewpoint)
+{
+    heldAtStart = getWindow() != nullptr;
+    jumpTo(startSeconds);
+    showFrom(firstViewpoint);
 }
 
 void RacewayView::applySettings(const BenchSettings& benchSettings)
@@ -227,6 +284,9 @@ void RacewayView::updateTitle()
 
 void RacewayView::update(Threads::FrameTime time)
 {
+    if (!loading.canUpdate())
+        return;
+
     if (!bench.isActive())
         return updateScene(time);
 
@@ -247,7 +307,7 @@ void RacewayView::updateScene(Threads::FrameTime time)
     if (!scene)
         return;
 
-    auto moved = playing ? passed : 0.0;
+    auto moved = playing && !heldAtStart ? passed : 0.0;
     seconds = wrapped(seconds + moved, lapSeconds());
     options.timeSeconds = static_cast<float>(seconds);
     scene->showAt(seconds);
@@ -263,6 +323,9 @@ void RacewayView::render(GPU::Frame& frame)
         window->setFullScreen(true);
         wantsFullScreen = false;
     }
+
+    if (!loading.canRender(frame))
+        return;
 
     auto pixelSize = frame.pixelSize();
     resolution.apply(options, pixelSize);
@@ -307,6 +370,9 @@ void RacewayView::mouseDown(const Graphics::MouseEvent& event)
 
 void RacewayView::mouseDragged(const Graphics::MouseEvent& event)
 {
+    if (!loading.isLoaded())
+        return;
+
     useFreeCamera();
     dragOrbitCamera(orbit, event, getLocalBounds().h, navigation);
     followShot();
@@ -314,6 +380,9 @@ void RacewayView::mouseDragged(const Graphics::MouseEvent& event)
 
 void RacewayView::mouseWheel(const Graphics::MouseEvent& event)
 {
+    if (!loading.isLoaded())
+        return;
+
     useFreeCamera();
     wheelOrbitCamera(orbit, event, navigation);
     followShot();
@@ -321,7 +390,7 @@ void RacewayView::mouseWheel(const Graphics::MouseEvent& event)
 
 void RacewayView::mouseMagnify(const Graphics::MouseEvent& event)
 {
-    if (event.magnifyScale <= 0.f)
+    if (!loading.isLoaded() || event.magnifyScale <= 0.f)
         return;
 
     useFreeCamera();
@@ -332,6 +401,9 @@ void RacewayView::mouseMagnify(const Graphics::MouseEvent& event)
 void RacewayView::keyDown(const Graphics::KeyEvent& event)
 {
     using namespace Graphics::KeyCode;
+
+    if (!loading.isLoaded())
+        return passKeyOn();
 
     auto keyed = shotKeyedBy(event.keyCode);
 

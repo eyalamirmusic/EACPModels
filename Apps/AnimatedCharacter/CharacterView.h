@@ -72,11 +72,17 @@ struct CharacterView final : TouchNavigable<GPU::GPUView>
     Controls::SettingsOverlay settings {*this, resolution};
 
 private:
+    void addLoading(const std::optional<FilePath>& file);
+    bool showImported(ImportResult result, const FilePath& path);
     void updateContinuous();
     void scrub(float seconds);
     void changeSpeed(float factor);
     void updateTitle();
 
     std::string shownTitle;
+
+public:
+    // Last, over everything its steps use.
+    Controls::LoadingScreen loading {*this, "Animated Character"};
 };
 } // namespace AnimatedCharacterDemo

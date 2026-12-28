@@ -73,6 +73,7 @@ target_sources(eacp-models PRIVATE
         Lighting/SpecularBrdf.cpp
         Lighting/SphericalHarmonics.cpp
         Live/LiveModel.cpp
+        Loading/LoadSequence.cpp
         Model/Extras.cpp
         Model/Material.cpp
         ModelFormat.cpp

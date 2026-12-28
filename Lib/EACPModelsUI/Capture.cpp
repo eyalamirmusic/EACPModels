@@ -22,11 +22,11 @@ void addCaptureOptions(eacp::Args::Parser& cli, CaptureOptions& capture)
              "draw the settings panel, open, into the --still");
 }
 
-int renderCapture(eacp::GPU::GPUView& view,
-                  SettingsOverlay& settings,
-                  Blocks::ResolutionSetting& resolution,
-                  const CaptureOptions& capture,
-                  const std::string& appName)
+int renderLoadedCapture(eacp::GPU::GPUView& view,
+                        SettingsOverlay& settings,
+                        Blocks::ResolutionSetting& resolution,
+                        const CaptureOptions& capture,
+                        const std::string& appName)
 {
     auto still = Render::withSize(capture.still, capture.size);
 

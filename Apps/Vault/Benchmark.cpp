@@ -24,6 +24,10 @@ int runBenchmark(const std::optional<FilePath>& file)
     }
 
     auto view = VaultView {file};
+
+    if (!view.loading.finishNow())
+        return 1;
+
     removeSubviews(view);
     view.setBounds(
         {0.f, 0.f, static_cast<float>(benchWidth), static_cast<float>(benchHeight)});

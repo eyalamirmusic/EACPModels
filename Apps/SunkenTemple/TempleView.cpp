@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <utility>
 
 namespace SunkenTempleDemo
@@ -67,6 +68,31 @@ int takeDue(float& due, float perSecond, float seconds)
     due -= whole;
     return static_cast<int>(whole);
 }
+
+struct OpenedTemple
+{
+    Model model;
+    SolidScene solids;
+    // Why it is a material grid instead, or empty.
+    std::string error;
+};
+
+OpenedTemple openTemple()
+{
+    auto result = importBundledGltf(templeAsset());
+    auto opened = OpenedTemple {};
+
+    if (result.model)
+        opened.model = gatherRepeats(std::move(*result.model));
+    else
+    {
+        opened.model = makeMaterialGrid();
+        opened.error = result.error;
+    }
+
+    opened.solids = SolidScene {opened.model};
+    return opened;
+}
 } // namespace
 
 TempleView::TempleView(DeviceQuality qualityToUse,
@@ -81,14 +107,7 @@ TempleView::TempleView(DeviceQuality qualityToUse,
     navigation.sensitivity = orbitSensitivity;
     navigation.room = flyableSpace();
 
-    load();
     options = makeTempleOptions(quality, pool);
-    options.waterSurface.enabled = loaded;
-
-    if (loaded)
-        weather->attachTo(options);
-
-    ripples.setSettings(makePoolRipples(quality, pool));
     setRayTracedLighting(
         options, startsRayTraced(benchSettings, templeStartsRayTraced(quality)));
     resolution.applyBenchSettings(benchSettings);
@@ -101,19 +120,38 @@ TempleView::TempleView(DeviceQuality qualityToUse,
                              options,
                              [this](bool on)
                              { setRayTracedLighting(options, on); }));
-    jumpTo(0.f);
+    addLoading();
+    loading.applyBenchSettings(benchSettings);
 }
 
-void TempleView::load()
+void TempleView::addLoading()
 {
-    auto result = importBundledGltf(templeAsset());
-    loaded = result.model.has_value();
+    auto scene = std::make_shared<Model>();
 
-    if (loaded)
-        return showModel(gatherRepeats(std::move(*result.model)));
+    loading.addWork(
+        "Finding the temple",
+        openTemple,
+        [this, scene](OpenedTemple opened)
+        {
+            loaded = opened.error.empty();
+            solids = std::move(opened.solids);
+            *scene = std::move(opened.model);
 
-    Console::print(Strings::format("SunkenTemple: {}", result.error));
-    showModel(makeMaterialGrid());
+            if (!loaded)
+                Console::print(Strings::format("SunkenTemple: {}", opened.error));
+        },
+        4.f);
+    loading.add("Raising the stones", [this, scene] { showModel(*scene); });
+    loading.add("Gathering the storm", [this, scene] { startWeather(*scene); });
+    loading.addWork(
+        "Waiting for the dawn",
+        [] { return Blocks::Atmosphere {skyFor(momentAt(0.f), {})}; },
+        [this](const Blocks::Atmosphere& dawn)
+        {
+            sky = makeOwned<LiveSky>(dawn);
+            startScene();
+        });
+    loading.isSceneComplete = [this] { return isSkyDone(); };
 }
 
 void TempleView::showModel(const Model& model)
@@ -124,16 +162,38 @@ void TempleView::showModel(const Model& model)
     glyphs = GlyphGlow {gpuModel, model};
     reflectedHaze = ReflectedHaze {gpuModel, model};
     letPlantsSway(gpuModel, model);
-    solids = SolidScene {model};
+    reframe();
+}
+
+void TempleView::startWeather(const Model& model)
+{
     pool = findPool(model);
     weather = makeOwned<TempleWeather>(model, pool, quality);
     floating = FloatingPlants {model, weather->getWaterfallLanding()};
-    reframe();
+}
+
+void TempleView::startScene()
+{
+    options.waterSurface = makeTempleOptions(quality, pool).waterSurface;
+    options.waterSurface.enabled = loaded;
+
+    if (loaded)
+        weather->attachTo(options);
+
+    ripples.setSettings(makePoolRipples(quality, pool));
+    jumpTo(0.f);
+}
+
+// The first frame drawn bakes the sky, unless its textures could not be made.
+bool TempleView::isSkyDone() const
+{
+    auto* lighting = renderer.atmosphereLighting();
+    return lighting == nullptr || lighting->isBaked() || !lighting->isValid();
 }
 
 void TempleView::drawRepeatably(SkyBuilding building)
 {
-    sky.building = building;
+    sky->building = building;
 }
 
 void TempleView::cut()
@@ -147,11 +207,11 @@ void TempleView::jumpTo(float seconds)
     loopTime = wrapToLoop(seconds);
     auto moment = momentAt(loopTime + hourOffset);
     applyMoment(options, moment);
-    sky.jumpTo(skyFor(moment, cloudOffset));
-    applySkyToMist(options, sky.getAtmosphere());
+    sky->jumpTo(skyFor(moment, cloudOffset));
+    applySkyToMist(options, sky->getAtmosphere());
     weather->jumpTo(moment, hourOf(loopTime));
-    weather->light(gpuModel, options, keyLight, sky.getAtmosphere());
-    renderer.setAtmosphereNow(sky.getAtmosphere());
+    weather->light(gpuModel, options, keyLight, sky->getAtmosphere());
+    renderer.setAtmosphereNow(sky->getAtmosphere());
     cut();
     updateTitle();
 }
@@ -222,6 +282,9 @@ void TempleView::updateTitle()
 
 void TempleView::update(Threads::FrameTime time)
 {
+    if (!loading.canUpdate())
+        return;
+
     auto timing = readout.timeUpdate();
     auto seconds = static_cast<float>(std::max(time.delta, 0.0));
 
@@ -243,7 +306,7 @@ void TempleView::update(Threads::FrameTime time)
     followSky(moment);
     pendingWaterSeconds += seconds;
     weather->advance(moment, hourOf(loopTime), loopStep, ripples);
-    weather->light(gpuModel, options, keyLight, sky.getAtmosphere());
+    weather->light(gpuModel, options, keyLight, sky->getAtmosphere());
     reflectedHaze.apply(gpuModel, options);
     weather->showFrom(currentCamera().eye, pool, options);
     weather->strikeBefore(currentCamera().eye);
@@ -256,10 +319,10 @@ void TempleView::update(Threads::FrameTime time)
 
 void TempleView::followSky(const TempleMoment& moment)
 {
-    if (sky.follow(skyFor(moment, cloudOffset)))
-        renderer.setAtmosphere(sky.getAtmosphere());
+    if (sky->follow(skyFor(moment, cloudOffset)))
+        renderer.setAtmosphere(sky->getAtmosphere());
 
-    applySkyToMist(options, sky.getAtmosphere());
+    applySkyToMist(options, sky->getAtmosphere());
 }
 
 // The camera going in or coming out sets the water lapping at its lens.
@@ -313,6 +376,9 @@ void TempleView::focusOn(const SceneCamera& shown, float seconds)
 
 void TempleView::render(GPU::Frame& frame)
 {
+    if (!loading.canRender(frame))
+        return;
+
     auto timing = readout.timeRender();
     resolution.apply(options, frame.pixelSize());
 
@@ -452,6 +518,9 @@ void TempleView::addSettingsToggles()
 void TempleView::keyDown(const Graphics::KeyEvent& event)
 {
     using namespace Graphics::KeyCode;
+
+    if (!loading.isLoaded())
+        return passKeyOn();
 
     if (event.keyCode == Num1)
         jumpTo(dawnSeconds);

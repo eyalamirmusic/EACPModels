@@ -34,6 +34,7 @@
 #include "Lighting/SpecularBrdf.h"
 #include "Lighting/SphericalHarmonics.h"
 #include "Live/LiveModel.h"
+#include "Loading/LoadSequence.h"
 #include "Maths/Bounds.h"
 #include "Maths/CriticalSpring.h"
 #include "Maths/NormalMatrix.h"

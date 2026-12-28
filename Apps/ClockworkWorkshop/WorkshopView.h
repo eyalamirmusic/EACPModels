@@ -29,11 +29,11 @@ ImportResult importWorkshop();
 // render resolution.
 struct WorkshopView final : TouchNavigable<GPU::GPUView>
 {
-    // Opens file, or the workshop the app carries when none is given.
+    // Opens file, or the workshop the app carries when none is given, once
+    // loading runs its steps.
     explicit WorkshopView(const std::optional<FilePath>& file = {});
 
     // False, with loadError() saying why, when the import failed.
-    bool loadScene(ImportResult result, const std::string& name);
     bool isLoaded() const;
     const std::string& loadError() const;
 
@@ -71,11 +71,14 @@ struct WorkshopView final : TouchNavigable<GPU::GPUView>
 
 private:
     void addSettings();
+    void addLoading(const std::optional<FilePath>& file);
+    void showModel(ImportResult result, const std::string& name);
+    void startScene();
+    void printScene() const;
     void updateContinuous();
     // Starts temporal antialiasing's and the traced lighting's history
     // afresh, as after a jump in time or a camera switch.
     void cut();
-    void useNightEnvironment();
     void reframe();
     void flickerCandles();
     void useOrbitCamera();
@@ -84,5 +87,9 @@ private:
     Vector<PunctualLight> steadyLights;
     std::string error;
     std::string shownTitle;
+
+public:
+    // Last, over everything its steps use.
+    Controls::LoadingScreen loading {*this, "Clockwork Workshop"};
 };
 } // namespace ClockworkWorkshopDemo
