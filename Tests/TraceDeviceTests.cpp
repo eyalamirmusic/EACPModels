@@ -1174,7 +1174,8 @@ auto tComposedNeighbours =
     check(right == pixels, "its own weight stays 0, so it is only blended from");
 };
 
-auto tTracedBytes = test("TraceDevice/tracedLightingAllocatesWhatItEstimates") = []
+auto tTracedBytes =
+    test("TraceDevice/tracedLightingAllocatesWhatItEstimates", Tags::nightly()) = []
 {
     if (!drawsLargeShaders())
         return;

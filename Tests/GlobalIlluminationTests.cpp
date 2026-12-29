@@ -252,7 +252,8 @@ bool within(const Vec3& actual, const Vec3& expected, float fraction)
 
 using namespace GlobalIlluminationTests;
 
-auto tColourBleed = test("GlobalIllumination/aLitWallColoursOneTheLightMisses") = []
+auto tColourBleed =
+    test("GlobalIllumination/aLitWallColoursOneTheLightMisses", Tags::nightly()) = []
 {
     if (!drawsLargeShaders())
         return;

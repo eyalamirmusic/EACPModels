@@ -201,14 +201,15 @@ endif ()
 if (TARGET eacp-models-render)
     # The groups CI runs only on its nightly schedule: over 2 s on a CI runner.
     set(render_nightly_groups AnimatedRender AreaLightGolden Culling
-            DrawCulling EnvironmentDevice Exposure ExtensionGolden Fog GBuffer
-            Golden Grading Instancing KhronosRender LayeredGolden Lens LiveSky
-            MaterialExtensionRender ModelImageView Particles PbrRender
-            RainOnGlass ReflectionProbe Render ScenePass ScreenOcclusionRender
-            ShadowCulling
-            ShadowReuse Shadows Skinning Temporal TracedRender TracingSwitch
-            Transmission Upscaling Water WaterFloor WaterMotion WaterSurface
-            Weather WeatherMotion WeatherWater Wind)
+            DrawCulling EnvironmentDevice Exposure ExtensionGolden Fog
+            FrameReadout GBuffer Golden Grading Instancing KhronosRender
+            LayeredGolden Lens LiveSky LoadingScreen MaterialExtensionRender
+            ModelImageView Particles PbrRender PrecompiledShaders RainOnGlass
+            ReflectionProbe Render ScenePass ScreenOcclusionRender
+            SettingsOverlay ShadowCulling ShadowReuse Shadows Skinning Temporal
+            TraceRender TracedRender TracingSwitch Transmission Upscaling Water
+            WaterFloor WaterMotion WaterSurface Weather WeatherMotion
+            WeatherWater Wind)
     list(JOIN render_nightly_groups "|" render_nightly_alternatives)
 
     nano_add_executable(EACPModelsRenderTests
@@ -380,7 +381,9 @@ endif ()
 # prefix, and ctest labels every entry of a name registered so far, so a label
 # on a Chrome entry would otherwise reach its fast node namesake.
 if (EMSCRIPTEN)
-    set(EACPModelsTests_web_nightly_groups Khronos KhronosMaterials Quantization)
+    set(EACPModelsTests_web_nightly_groups Khronos KhronosMaterials
+            MaterialExtensions Quantization)
+    set(EACPModelsRenderTests_web_nightly_groups FrameReadout SettingsOverlay)
     set(EACPModelsBlocksTests_web_nightly_groups Atmosphere BlocksWater
             QualityGovernor)
     set(trace_web_nightly_groups TraceDevice)
