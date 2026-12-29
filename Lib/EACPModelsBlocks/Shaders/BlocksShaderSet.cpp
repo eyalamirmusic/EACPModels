@@ -1,11 +1,13 @@
 #include "../Bloom/BloomComposite.h"
 #include "../Blur/MotionBlurPrograms.h"
+#include "../Effects/CircuitWorldProgram.h"
 #include "../Effects/EffectPrograms.h"
 #include "../Exposure/ExposurePrograms.h"
 #include "../Focus/DepthOfFieldPrograms.h"
 #include "../GBuffer/DepthPrimingProgram.h"
 #include "../Lens/LensStreakProgram.h"
 #include "../Marks/SurfaceMarkProgram.h"
+#include "../Occlusion/ScreenOcclusionKernels.h"
 #include "../Particles/ParticleKernel.h"
 #include "../Particles/ParticleProgram.h"
 #include "../Particles/ParticlePrograms.h"
@@ -69,6 +71,9 @@ EACP_SHADER_SET()
           RadianceResolveKernel,
           TraceUpsampleKernel,
           TracedLightingComposeKernel>();
+    visit<ScreenOcclusionKernel,
+          ScreenOcclusionBlurKernel,
+          ScreenOcclusionComposeKernel>();
     visit<LightShaftMarchProgram, LightShaftCompositeProgram>();
     visit<DepthOfFieldProgram>();
     visit<MotionBlurRowProgram, MotionBlurTileProgram, MotionBlurProgram>();
@@ -78,6 +83,6 @@ EACP_SHADER_SET()
     visit<CausticClearKernel, CausticPhotonKernel, CausticResolveKernel>();
     visit<ParticleKernel, ParticleProgram>();
     visit<WaterfallSheetProgram, WaterfallFoamProgram>();
-    visit<FlameProgram, LightningBoltProgram>();
+    visit<FlameProgram, LightningBoltProgram, CircuitWorldProgram>();
     visit<SurfaceMarkProgram>();
 }

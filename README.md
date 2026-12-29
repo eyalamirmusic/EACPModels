@@ -127,7 +127,7 @@ into a pass the caller opened.
 | `Bloom/` | `Bloom`, a physically based bloom (13-tap downsample with a Karis average on the first level, tent upsample) in half-size RGBA16Float levels it owns; `BloomCompositeUniforms` with `composeBloom` for a game's present program, or `BloomCompositeProgram`; `BloomSettings` |
 | `GBuffer/` | `GBufferTargets`, a thin G-buffer of two RGBA16Float targets (world normal and roughness; motion in uv, view depth and coverage) and their depth, and `makeGBufferTexels` with `motionInUv` for a game's prepass program; `DepthPriming`, which starts the scene pass from the prepass's depth |
 | `Temporal/` | `TemporalAntialiasing`, a resolve that blends the scene with its reprojected history (`TemporalResolveProgram`); `getTemporalJitter`, `getJitteredProjection`, `getMotionInUv`; `TemporalSettings` |
-| `Effects/` | `SceneEffect`s, drawn over a finished scene in HDR and hidden by its depth: `Waterfall` (a torn, refracting sheet and its foam), `Flames` (with `flameFlicker` for their light) and `LightningBolt`; the first two may show in still water (`EffectMirror`). The PBR renderer draws `RenderOptions::effects` |
+| `Effects/` | `SceneEffect`s, drawn over a finished scene in HDR and hidden by its depth: `Waterfall` (a torn, refracting sheet and its foam), `Flames` (with `flameFlicker` for their light) and `LightningBolt`; the first two may show in still water (`EffectMirror`). `CircuitWorld` redraws the scene as glowing circuit traces and contours, revealed by a sphere growing from a point, with `CircuitTint` capsules that give the contours of whoever is in them a colour of their own. The PBR renderer draws `RenderOptions::effects` |
 | `Exposure/` | `AutoExposure`, the scene's mean log luminance measured and adapted on the GPU into a 1 x 1 texture; `ExposureUniforms` with `exposureOf` for a game's present program; `AutoExposureSettings`, `adaptLuminance` |
 | `Grading/` | `ColourGradingUniforms` with `applyColourGrading` (contrast, saturation, lift, gamma, gain) for a game's present program; `ColourGradingSettings`, `gradeColour` |
 | `Lens/` | `LensUniforms` with `loadThroughLens` (chromatic aberration and barrel distortion), `applyVignette` and `applyGrain` for a game's present program, packed by `packLens`; the star streaks `Bloom::render` draws; `LensSettings` |
@@ -135,6 +135,7 @@ into a pass the caller opened.
 | `Present/` | `ScaledTarget`, the scene drawn at fewer pixels and presented to the frame through `UpscaleProgram` (a sharp Catmull-Rom filter without ringing), for a renderer without the depth and motion `TemporalUpscaling` needs |
 | `Quality/` | `QualityGovernor`, a level picked from the GPU's frame times, or from the interval between frames with the CPU's and any GPU times; `ResolutionSetting`, the render scale a person picks or Auto within a pixel budget |
 | `Trace/` | Ray tracing: `Tracer` (`makeTracer`) on eacp's ray queries, hardware where the device has them and eacp's compute fallback elsewhere, camera and G-buffer rays, shading at hits, `TraceDenoiser` (temporal accumulation and a-trous passes); `TracedLighting`, ray-traced reflections, shadows, ambient occlusion and one-bounce global illumination from a G-buffer; `RayTracingTier` (`chooseRayTracingTier`: `Full`, or `Reduced` on the web) |
+| `Occlusion/` | `ScreenOcclusion`, ambient occlusion from a G-buffer at half its size, with a second, tighter darkening where surfaces touch; it needs no ray tracing and sees animated characters as posed; a game's shader reads it with `sampleScreenOcclusion`; `ScreenOcclusionSettings`. The PBR renderer has it as `RenderOptions::screenOcclusion` |
 | `Marks/` | `SurfaceMarks`, ribbons laid on a surface by what moves over it (skid marks, tracks), built once as a `SurfaceMarkMesh` whose points know when they were laid, shown as they stand at a moment, fading with age and looping if asked; they darken what is lit under them. The PBR renderer has them as `RenderOptions::surfaceMarks` |
 | `Volumetrics/` | `LightShafts`, the light a thin haze scatters toward the camera, marched against the shadow maps for a sun and up to `maxLightShaftSpots` spots; `LightShaftSettings` |
 | `Focus/` | `DepthOfField`, a thin lens's circle of confusion (`circleOfConfusion`) from the G-buffer's view depth, near and far in one gather; `DepthOfFieldSettings` |
@@ -1004,6 +1005,40 @@ the picture's size and scale (the Vault takes `--width` and `--height`).
   3840x2160` the whole lap into numbered PNGs, with the Conservatory's
   options, and `--frames 600` times that many frames in the window, or off it
   with the Conservatory's `--bench-offscreen`.
+- **Overclock**: a martial-arts fight that loops every 90 s without a seam and
+  plays by itself. Vesper, a street courier, meets one of the Wardens, masked
+  guards in quilted tunics, in a market street after rain; they throw each
+  other into the walls and through the crates, the other Wardens join in with
+  batons while time slows, and it ends one against one, where it began. Now and
+  then a sphere growing from the fight turns the street into a world of glowing
+  circuitry (the blocks' `CircuitWorld`) and back. The characters, the street
+  and its shops are invented. `Assets/src/OverclockStreet.py` generates the
+  street with the Raceway's helpers (as the Vault, with `basisu`; quantized
+  and meshopt-compressed), `OverclockVesper.py` and `OverclockWarden.py` the
+  fighters, on two plain bodies kept beside them
+  ([Assets/LICENSE.md](Assets/LICENSE.md)), and `OverclockBaton.py` the baton.
+  The app embeds the four files; the web and phones embed lighter exports of
+  the street and the fighters, `Assets/OverclockStreetLight.glb`,
+  `OverclockVesperLight.glb` and `OverclockWardenLight.glb`
+  (`OVERCLOCK_LIGHT_ASSET` embeds them elsewhere): smaller textures, fewer
+  curls and plainer houses past the street's ends, with the same fight. They
+  draw at `Performance`, at about 1280 x 720, lowered further while frames come
+  late. No motion capture is used: the fight is keyed
+  in code with the library's `MotionKeys`, `Footwork`, `PoseShaper` and
+  `TimeCurve`, and `--check-moves` prints how close its contacts are and how
+  still its feet stand. Moving cameras cut through 28 shots, each with its own
+  lens and focus, under a live `Atmosphere` with temporal antialiasing,
+  auto-exposure, a grade, bloom, haze, depth of field and motion blur.
+  `--quality` is `Performance`, `High` (adds `ScreenOcclusion`) or `Ultra`
+  (larger shadow maps); without it the device decides between the first two.
+  None of them traces rays. Auto resolution draws at most about 1600 x 900,
+  1920 x 1080 and 2560 x 1440 pixels in them. `Space` pause, `1`–`9` one of the
+  first nine shots, `Left`/`Right` the shot before or after, `C` a free camera
+  and back (a drag takes it, a double click or double tap returns), `S`
+  shadows, `G` bloom, `D` depth of field, `M` motion blur, `H` the haze, `U`
+  the resolution. `--still out.png --at 6` draws the loop's sixth second
+  off-screen, `--sequence frames` the whole loop into numbered PNGs, and
+  `--frames 600` times that many frames, as in the Raceway.
 - **BlocksScene**: a scene built from `eacp-models-blocks` rather than
   opened from a file: instanced cubes and spheres on a ground, shadowed,
   hazed and under a gradient sky, with the camera turning round it.
@@ -1017,8 +1052,8 @@ through the browser's chooser and drops on the canvas, and for iOS and
 Android. On those three each carries its default model inside the app (the
 Viewer `Assets/MultiMaterial.glb`, LitScene the room, AnimatedCharacter
 `Assets/TwoBoneRig.glb`, ClockworkWorkshop the workshop, Conservatory the
-palm house, Vault the vault, SunkenTemple the temple and Raceway the circuit
-and its cars on every platform).
+palm house, Vault the vault, SunkenTemple the temple, Raceway the circuit
+and its cars and Overclock the street and its fighters on every platform).
 On a touch screen one finger orbits, a double tap
 frames the model, and two fingers pinch to zoom and drag to pan.
 

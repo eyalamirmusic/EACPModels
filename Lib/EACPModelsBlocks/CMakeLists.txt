@@ -10,6 +10,8 @@ target_sources(eacp-models-blocks PRIVATE
         Blur/MotionBlurPrograms.cpp
         Culling/Frustum.cpp
         Culling/ScreenFootprint.cpp
+        Effects/CircuitWorld.cpp
+        Effects/CircuitWorldProgram.cpp
         Effects/EffectPrograms.cpp
         Effects/EffectUniforms.cpp
         Effects/Flames.cpp
@@ -32,6 +34,8 @@ target_sources(eacp-models-blocks PRIVATE
         Marks/SurfaceMarks.cpp
         Mesh/GpuMesh.cpp
         Mesh/MeshVertices.cpp
+        Occlusion/ScreenOcclusion.cpp
+        Occlusion/ScreenOcclusionKernels.cpp
         Particles/ParticleBirth.cpp
         Particles/ParticleClock.cpp
         Particles/ParticleField.cpp
@@ -130,12 +134,14 @@ eacp_add_precompiled_shaders(eacp-models-blocks
             Bloom/BloomPrograms.cpp
             Blur/MotionBlurMaths.cpp
             Blur/MotionBlurPrograms.cpp
+            Effects/CircuitWorldProgram.cpp
             Effects/EffectPrograms.cpp
             Effects/EffectUniforms.cpp
             Exposure/ExposurePrograms.cpp
             GBuffer/DepthPrimingProgram.cpp
             Lens/LensStreakProgram.cpp
             Marks/SurfaceMarkProgram.cpp
+            Occlusion/ScreenOcclusionKernels.cpp
             Particles/ParticleKernel.cpp
             Particles/ParticleProgram.cpp
             Particles/ParticlePrograms.cpp

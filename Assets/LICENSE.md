@@ -61,6 +61,33 @@ Made in Blender for this repository:
   by the scripts, so they are the whole source: `blender_export_assets` runs
   them and exports the `.glb` files, recording their provenance (Blender
   5.3.1). Own work.
+- `src/OverclockStreet.py` and `OverclockStreet.glb`: the Overclock demo's
+  market street, built with the helpers of `src/RacewayCircuit.py` and
+  `src/RacewayStadium.py`. Every shop name on it is made up.
+  `src/OverclockBaton.py` and `OverclockBaton.glb`: the Wardens' baton, which
+  `src/OverclockWarden.py` models. Every texture is made by the scripts, so
+  they are the whole source: `blender_export_assets` runs them and exports the
+  `.glb` files, recording their provenance (Blender 5.3.0). Own work.
+- `src/OverclockVesper.py` and `OverclockVesper.glb`: Vesper, the Overclock
+  demo's courier. `src/OverclockWarden.py` and `OverclockWarden.glb`: the
+  Wardens, its masked guards. Both are original characters. Their costumes,
+  Vesper's hair and the Wardens' masks are own work, made by the scripts and
+  exported as above, on the two base bodies below. Vesper keeps her body's
+  face, hands, skin texture, eyes, brows and lashes; the Wardens keep only
+  their body's skeleton. No motion capture is used: the fight is animated by
+  the app's own code.
+- `src/OverclockStreetLight.py`, `src/OverclockVesperLight.py` and
+  `src/OverclockWardenLight.py` run the same scripts lighter for the web and
+  phones, `OverclockStreetLight.glb`, `OverclockVesperLight.glb` and
+  `OverclockWardenLight.glb`.
+- `src/OverclockVesperBody.glb` and `src/OverclockWardenBody.glb`: the plain
+  base bodies those two scripts start from, committed as they are. They were
+  made with MPFB2 2.0.18, the MakeHuman community's Blender add-on, from its
+  assets (base mesh, targets, rig, skins, eyes, eyebrows and eyelashes). Its
+  site says all core assets are CC0
+  (<https://static.makehumancommunity.org/about/license.html>). The add-on's
+  own code is GPL; none of it is in this repository, nor is the script that ran
+  it, so these two files cannot be rebuilt from here.
 - `ShadingSampler-Quantized.glb`, `-Compact.glb`, `-Bare.glb`,
   `-Meshopt.glb`, `TwoBoneRig-Compact.glb` and `LitRoom-Compact.glb`: the
   same scenes exported with `export_gltf.py`'s compact options

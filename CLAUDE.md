@@ -32,6 +32,7 @@ dependency fetched through CPM, never vendored or edited here.
 - `Apps/Conservatory` — the flagship demo (`Assets/src/Conservatory.py`):
   traced GI, particles, water, lens finish; the README's entry has the rest.
 - `Apps/Raceway` — a looping GT race seen by replay cameras (`Assets/src/Raceway*.py`).
+- `Apps/Overclock` — a looping 90 s martial-arts fight (`Assets/src/Overclock*.py`).
 - `Tests` — the `EACPModelsTests` NanoTest suite (the framework eacp's own
   tests use).
 - `CMake/` — `CPM.cmake` (fetches CPM 0.40.2, eacp's version),

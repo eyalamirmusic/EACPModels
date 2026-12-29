@@ -26,6 +26,7 @@ DEMOS = {
     "Conservatory": ["--at", "126"],
     "LitScene": ["--frames", "300"],
     "MaterialShowcase": [],
+    "Overclock": ["--at", "6"],
     "Raceway": ["--at", "26"],
     # The web starts without ray tracing, whose occlusion darkens the cabin.
     "RallyCockpit": ["--no-rt"],

@@ -31,6 +31,7 @@
 #include <EACPModelsBlocks/Grading/ColourGrading.h>
 #include <EACPModelsBlocks/Lens/LensSettings.h>
 #include <EACPModelsBlocks/Marks/SurfaceMarks.h>
+#include <EACPModelsBlocks/Occlusion/ScreenOcclusion.h>
 #include <EACPModelsBlocks/Particles/ParticleSystem.h>
 #include <EACPModelsBlocks/Particles/Particles.h>
 #include <EACPModelsBlocks/Shading/Haze.h>
@@ -219,6 +220,13 @@ struct RenderOptions
     bool rtShadows = false;
     bool rtAo = false;
     bool rtGlobalIllumination = false;
+
+    // Ambient occlusion from the G-buffer (which it turns on), at half its
+    // size and with no ray tracing: it sees skinned characters as they are
+    // posed, which rtAo does not. It darkens the ambient light as rtAo does,
+    // and direct light where surfaces touch if contactOnDirectLight is set,
+    // and gives way to any ray-traced lighting. Off by default.
+    Blocks::ScreenOcclusionSettings screenOcclusion;
 
     // How much tracing: the platform's tier unless a game picks its own.
     Blocks::RayTracingTier rayTracingTier = Blocks::chooseRayTracingTier();
@@ -546,6 +554,10 @@ struct Renderer
     // RenderOptions' rt options are off.
     const Blocks::TracedLighting& tracedLighting() const;
 
+    // The last render()'s screen-space occlusion; no result while
+    // RenderOptions::screenOcclusion is off or gave way to traced lighting.
+    const Blocks::ScreenOcclusion& screenOcclusion() const;
+
     // The light shafts, depth of field and motion blur the last render()
     // drew.
     const Blocks::LightShafts& lightShafts() const;
@@ -763,6 +775,13 @@ private:
                        const ModelDeformation& deformation,
                        float aspect);
 
+    // Works out this frame's screen-space occlusion after the G-buffer, for
+    // the scene's draws to read as they read traced lighting.
+    void occludeFromScreen(GPU::Frame& frame,
+                           const SceneCamera& camera,
+                           const RenderOptions& options,
+                           float aspect);
+
     // Glass drawn over the traced layer reads the overlay's records instead.
     void bindTracedLighting(PbrShader& shader,
                             int targetWidth,
@@ -859,7 +878,10 @@ private:
     // Its GpuModel::uploadId: another model may take the same place.
     std::uint64_t tracedUpload = 0;
     OwningPointer<PosedTraceInstances> tracedInstances;
-    // Whether this frame's draws read traced; the light channels it holds.
+    Blocks::ScreenOcclusion occlusion;
+    // Whether this frame's draws read occlusion in traced's place.
+    bool occludedThisFrame = false;
+    // Whether this frame's draws read traced;the light channels it holds.
     bool tracedThisFrame = false;
     Vec4 tracedFrameView;
     Vec4 tracedFrameLights;

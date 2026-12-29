@@ -64,6 +64,14 @@ caustics do.
   fallback; prepared with no pass open before the pass that traces), and its
   kernels are precompiled with the blocks' other programs.
 
+## Screen-space occlusion
+
+- `RenderOptions::screenOcclusion` (off by default) runs the blocks'
+  `ScreenOcclusion` after the G-buffer. `PbrShader` reads its records through
+  the `traced` binding in the `hasScreenOcclusion` variant, which is far
+  cheaper than `hasTracedLighting`, and scales the same `occlusion`.
+- It sees skinned meshes as posed. A frame with ray-traced lighting skips it.
+
 ## Light shafts and depth of field
 
 - `RenderOptions::lightShafts` and `depthOfField` draw the blocks'

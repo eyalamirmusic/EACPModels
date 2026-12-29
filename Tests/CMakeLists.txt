@@ -68,9 +68,11 @@ nano_add_executable(EACPModelsTests
             MeshProcessingTests.cpp
             ModelFormatTests.cpp
             ModelMergingTests.cpp
+            MotionKeysTests.cpp
             ObjImporterTests.cpp
             OwnAssets.cpp
             PoseEvaluationTests.cpp
+            PoseShaperTests.cpp
             ProceduralTests.cpp
             ShadowMathsTests.cpp
             TextureTests.cpp
@@ -202,7 +204,8 @@ if (TARGET eacp-models-render)
             DrawCulling EnvironmentDevice Exposure ExtensionGolden Fog GBuffer
             Golden Grading Instancing KhronosRender LayeredGolden Lens LiveSky
             MaterialExtensionRender ModelImageView Particles PbrRender
-            RainOnGlass ReflectionProbe Render ScenePass ShadowCulling
+            RainOnGlass ReflectionProbe Render ScenePass ScreenOcclusionRender
+            ShadowCulling
             ShadowReuse Shadows Skinning Temporal TracedRender TracingSwitch
             Transmission Upscaling Water WaterFloor WaterMotion WaterSurface
             Weather WeatherMotion WeatherWater Wind)
@@ -231,6 +234,7 @@ if (TARGET eacp-models-render)
                 RenderResolutionTests.cpp
                 RenderTests.cpp
                 ScenePassTests.cpp
+                ScreenOcclusionRenderTests.cpp
                 SequenceTests.cpp
                 ShadowRenderTests.cpp
                 SkinningRenderTests.cpp
@@ -294,6 +298,7 @@ if (TARGET eacp-models-blocks)
                 BlocksRenderTests.cpp
                 BlocksTextureTests.cpp
                 CausticTests.cpp
+                CircuitWorldTests.cpp
                 EffectTests.cpp
                 ExposureRenderTests.cpp
                 ParticleSystemRenderTests.cpp
@@ -301,6 +306,7 @@ if (TARGET eacp-models-blocks)
                 QualityGovernorTests.cpp
                 RippleRenderTests.cpp
                 ScaledTargetTests.cpp
+                ScreenOcclusionTests.cpp
                 ShelterTests.cpp
                 SurfaceMarkTests.cpp
                 TemporalTests.cpp

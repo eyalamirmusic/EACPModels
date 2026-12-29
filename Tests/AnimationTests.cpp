@@ -513,6 +513,141 @@ auto tImportAnimation = test("GltfImporter/animationClips") = []
     check(near(pose.locals[0].scale, {1, 1, 1}));
 };
 
+namespace
+{
+constexpr auto curveStep = 1.0 / 64.0;
+
+TimeCurve slowMotionLoop()
+{
+    return {90.0, {{20.0, 30.0, 0.25}, {50.0, 54.0, 0.0}, {70.0, 72.0, 2.0}}, 1.0};
+}
+
+bool staysSmooth(const TimeCurve& curve, double highestRate, double steepestRate)
+{
+    auto steps = static_cast<int>(curve.loopLength() / curveStep);
+    auto smooth = true;
+
+    for (int i = 0; i < steps; ++i)
+    {
+        auto from = i * curveStep;
+        auto to = from + curveStep * 0.999;
+        auto gained = curve.actionTimeAt(to) - curve.actionTimeAt(from);
+        auto rateChange = std::abs(curve.rateAt(to) - curve.rateAt(from));
+        auto average = (curve.rateAt(to) + curve.rateAt(from)) * 0.5f;
+
+        smooth = smooth && gained >= 0.f && gained <= highestRate * curveStep + 1e-4
+                 && rateChange <= steepestRate * curveStep + 1e-4
+                 && near(gained, average * static_cast<float>(to - from), 2e-4f);
+    }
+
+    return smooth;
+}
+} // namespace
+
+auto tCurvePlain = test("AnimationTimeCurve/withoutSectionsIsWallTime") = []
+{
+    auto curve = TimeCurve {90.0, {}, 0.5};
+    check(curve.loopLength() == 90.f);
+    check(curve.actionLength() == 90.f);
+    check(curve.actionTimeAt(0.0) == 0.f);
+    check(near(curve.actionTimeAt(37.5), 37.5f));
+    check(curve.rateAt(37.5) == 1.f);
+};
+
+auto tCurveLength =
+    test("AnimationTimeCurve/sectionsIntegrateToRateTimesLength") = []
+{
+    auto curve = slowMotionLoop();
+    check(curve.loopLength() == 90.f);
+    check(near(curve.actionLength(), 74.f + 2.5f + 0.f + 4.f, 1e-4f));
+
+    check(curve.rateAt(10.0) == 1.f);
+    check(curve.rateAt(25.0) == 0.25f);
+    check(near(curve.rateAt(20.0), 0.625f));
+    check(curve.rateAt(52.0) == 0.f);
+    check(curve.rateAt(71.0) == 2.f);
+
+    check(near(curve.actionTimeAt(19.0), 19.f, 1e-4f));
+    check(near(curve.actionTimeAt(25.0), 21.25f, 1e-4f));
+    check(near(curve.actionTimeAt(31.0) - curve.actionTimeAt(19.0), 4.5f, 1e-4f));
+    check(curve.actionTimeAt(51.0) == curve.actionTimeAt(53.0));
+};
+
+auto tCurveWraps = test("AnimationTimeCurve/wallTimeWraps") = []
+{
+    auto curve = slowMotionLoop();
+
+    for (auto time: {0.0, 20.25, 29.75, 52.0, 89.5})
+    {
+        for (auto loops: {-1e6, -1.0, 1.0, 1e6})
+        {
+            auto wrapped = time + loops * 90.0;
+            check(
+                near(curve.actionTimeAt(wrapped), curve.actionTimeAt(time), 1e-4f));
+            check(near(curve.rateAt(wrapped), curve.rateAt(time), 1e-4f));
+        }
+    }
+
+    check(curve.actionTimeAt(90.0) == 0.f);
+    check(curve.actionTimeAt(-1e-20) == 0.f);
+};
+
+auto tCurveSmooth = test("AnimationTimeCurve/monotonicAndContinuous") = []
+{ check(staysSmooth(slowMotionLoop(), 2.0, 1.5)); };
+
+auto tCurveSeam = test("AnimationTimeCurve/seamKeepsRate") = []
+{
+    auto wrapping = TimeCurve {90.0, {{88.0, 93.0, 0.5}}, 1.0};
+    auto meeting = TimeCurve {90.0, {{0.0, 5.0, 0.2}, {80.0, 90.0, 2.0}}, 1.0};
+
+    check(near(wrapping.actionLength(), 87.5f, 1e-4f));
+    check(wrapping.rateAt(0.0) == 0.5f);
+    check(near(meeting.actionLength(), 96.f, 1e-4f));
+    check(near(meeting.rateAt(0.0), 1.1f));
+
+    for (const auto& curve: {slowMotionLoop(), wrapping, meeting})
+    {
+        check(curve.actionTimeAt(0.0) == 0.f);
+        check(near(curve.actionTimeAt(90.0 - 1e-6), curve.actionLength(), 1e-4f));
+        check(near(curve.rateAt(90.0 - 1e-6), curve.rateAt(0.0), 1e-4f));
+        check(staysSmooth(curve, 2.0, 2.7));
+    }
+};
+
+auto tCurveSections =
+    test("AnimationTimeCurve/touchingOverlappingAndShortSections") = []
+{
+    auto touching = TimeCurve {20.0, {{4.0, 6.0, 0.5}, {6.0, 8.0, 0.5}}, 0.5};
+    check(touching.rateAt(6.0) == 0.5f);
+    check(near(touching.actionLength(), 18.f));
+
+    auto overlapping = TimeCurve {20.0, {{4.0, 10.0, 0.5}, {6.0, 8.0, 0.0}}, 0.5};
+    check(overlapping.rateAt(5.0) == 0.5f);
+    check(overlapping.rateAt(7.0) == 0.f);
+    check(near(overlapping.actionLength(), 16.f));
+
+    auto shorter = TimeCurve {20.0, {{5.0, 5.5, 0.0}}, 4.0};
+    check(near(shorter.rateAt(5.25), 0.f));
+    check(near(shorter.actionLength(), 19.5f));
+    check(staysSmooth(shorter, 1.0, 3.1));
+
+    auto wholeLoop = TimeCurve {20.0, {{0.0, 20.0, 0.5}}, 1.0};
+    check(wholeLoop.rateAt(0.0) == 0.5f);
+    check(near(wholeLoop.actionLength(), 10.f));
+
+    auto backwards = TimeCurve {20.0, {{8.0, 4.0, 0.0}}, 1.0};
+    check(backwards.actionLength() == 20.f);
+
+    auto sudden = TimeCurve {20.0, {{5.0, 10.0, 0.0}}, 0.0};
+    check(sudden.rateAt(4.99) == 1.f);
+    check(sudden.rateAt(5.0) == 0.f);
+    check(near(sudden.actionTimeAt(12.0), 7.f));
+
+    auto empty = TimeCurve {0.0, {{0.0, 1.0, 0.5}}, 1.0};
+    check(empty.actionTimeAt(3.0) == 0.f);
+    check(empty.actionLength() == 0.f);
+};
+
 #ifdef EACP_MODELS_SAMPLE_DIRECTORY
 namespace
 {

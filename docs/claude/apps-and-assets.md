@@ -61,3 +61,18 @@ the web build bundles, not with a downloaded sample.
 stale: export and stage both. `ConservatoryLight.py` runs `Conservatory.py` the
 same way, and replaces a few of its lines by their text, so its export fails
 when one of those has changed.
+
+## Overclock's files
+
+- `OverclockStreetLight.py`, `OverclockVesperLight.py` and
+  `OverclockWardenLight.py` run the full scripts for the web and phones, so a
+  change to a full script makes both of its `.glb` files stale. The first two
+  replace a few lines by their text, as `ConservatoryLight.py` does. The app
+  finds nodes, bones and morphs by name: a light file keeps them all.
+- `OverclockStreet.py` uses `RacewayCircuit.py` and `RacewayStadium.py`, so a
+  change to either also makes `OverclockStreet.glb` stale; `OverclockBaton.py`
+  uses `OverclockWarden.py` the same way.
+- `OverclockVesperBody.glb` and `OverclockWardenBody.glb` in `Assets/src` are
+  sources, not exports: nothing here rebuilds them (`Assets/LICENSE.md`).
+- Blender packs the Warden's texture atlas differently on every run, so each
+  export of `OverclockWarden.glb` differs in bytes and UVs, not in geometry.

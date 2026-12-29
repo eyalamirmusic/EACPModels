@@ -32,14 +32,18 @@ add_library(eacp-models STATIC)
 
 target_sources(eacp-models PRIVATE
         Animation/AnimationPlayer.cpp
+        Animation/Footwork.cpp
         Animation/Hierarchy.cpp
         Animation/Morph.cpp
+        Animation/MotionKeys.cpp
         Animation/Pose.cpp
         Animation/PoseEvaluation.cpp
+        Animation/PoseShaper.cpp
         Animation/PosedBounds.cpp
         Animation/Sampler.cpp
         Animation/Skeleton.cpp
         Animation/SkinPalette.cpp
+        Animation/TimeCurve.cpp
         Blender/BlendImport.cpp
         Blender/BlenderLocator.cpp
         Extraction/MaterialColours.cpp
