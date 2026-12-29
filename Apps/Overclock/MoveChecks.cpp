@@ -154,7 +154,7 @@ std::string describeFallen(const FightPoser& poser)
         auto lowest = 1000.f;
         auto trunk = 0.f;
         auto lowestTime = fall.hit;
-        auto lowestPart = std::string_view {};
+        auto lowestPart = std::string_view {""};
 
         for (auto time = fall.hit; time < fall.breaks - justBefore;
              time += clearanceStep)

@@ -549,7 +549,7 @@ void FightPoser::solveLunges()
             auto gap = meetingPlace(pose, contact) - reached;
             gap.y = 0.f;
 
-            const auto& placement =
+            auto placement =
                 fightAt(contact.time).characters[contact.striker].placement;
             auto lunge =
                 lunges[i] + Footing {.heading = placement.heading}.toLocal(gap);

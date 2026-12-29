@@ -1066,7 +1066,7 @@ Footing pressingAt(int fighter, double time)
     return acrossFrom(fighter, middle.at(time), distance.at(time), angle.at(time));
 }
 
-constexpr auto lifted = 26.1;
+constexpr auto vesperLifted = 26.1;
 constexpr auto letGo = 27.8;
 constexpr auto dropped = 29.2;
 constexpr auto landed = 30.0;
@@ -1078,8 +1078,8 @@ constexpr auto landingPlace = Vec3 {-4.6f, 0.f, 0.05f};
 // The Warden's turn with Vesper in hand: once round to the right.
 float swingTurnAt(double time)
 {
-    auto into =
-        static_cast<float>(std::clamp((time - lifted) / (letGo - lifted), 0.0, 1.0));
+    auto into = static_cast<float>(
+        std::clamp((time - vesperLifted) / (letGo - vesperLifted), 0.0, 1.0));
     return -2.f * pi * std::pow(into, 1.45f);
 }
 
@@ -1127,11 +1127,11 @@ Footing thrownWalkAt(double time)
 Placement heldPlacement(double time)
 {
     static const auto pitch = MotionTrack<float> {}
-                                  .add(lifted, 0.f)
+                                  .add(vesperLifted, 0.f)
                                   .add(26.7, -1.32f, 0.2f)
                                   .add(letGo, -1.2f);
     static const auto height = MotionTrack<float> {}
-                                   .add(lifted, 0.f)
+                                   .add(vesperLifted, 0.f)
                                    .add(26.7, 0.16f, 0.3f)
                                    .add(27.4, 0.1f, 0.2f)
                                    .add({.time = letGo, .strike = 2.6f}, 0.5f);
@@ -1329,7 +1329,7 @@ const Hurl& eastHurl()
     return hurl;
 }
 
-constexpr auto flights = std::array {Flight {vesper, lifted, landed},
+constexpr auto flights = std::array {Flight {vesper, vesperLifted, landed},
                                      Flight {vesper, leaps, leapLands, 0.12},
                                      Flight {warden, heaved, wardenLanded, 0.2}};
 
@@ -1386,7 +1386,7 @@ Placement placementOf(int fighter, double time)
     if (isIn(grouping, time))
         return groupPlacementAt(fighter, time);
 
-    if (fighter == vesper && time >= lifted && time < landed)
+    if (fighter == vesper && time >= vesperLifted && time < landed)
         return time < letGo ? heldPlacement(time)
                             : hurledPlacement(westHurl(), time);
 

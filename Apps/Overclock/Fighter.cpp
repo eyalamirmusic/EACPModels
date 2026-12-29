@@ -44,9 +44,9 @@ Quat swingBetween(const Vec3& from, const Vec3& to)
 // How far a turn goes round an axis.
 float rollAbout(const Quat& turn, const Vec3& axis)
 {
-    constexpr auto pi = std::numbers::pi_v<float>;
+    constexpr auto wholeTurn = 2.f * std::numbers::pi_v<float>;
     auto angle = 2.f * std::atan2(dot(turn.xyz(), axis), turn.w);
-    return std::remainder(angle, 2.f * pi);
+    return std::remainder(angle, wholeTurn);
 }
 
 Stance::Foot operator+(const Stance::Foot& a, const Stance::Foot& b)
