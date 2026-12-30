@@ -1,14 +1,18 @@
 #pragma once
 
 #include "Animation/AnimationPlayer.h"
+#include "Animation/Footwork.h"
 #include "Animation/Hierarchy.h"
 #include "Animation/Morph.h"
+#include "Animation/MotionKeys.h"
 #include "Animation/Pose.h"
 #include "Animation/PoseEvaluation.h"
+#include "Animation/PoseShaper.h"
 #include "Animation/PosedBounds.h"
 #include "Animation/Sampler.h"
 #include "Animation/Skeleton.h"
 #include "Animation/SkinPalette.h"
+#include "Animation/TimeCurve.h"
 #include "Blender/BlendImport.h"
 #include "Blender/BlenderLocator.h"
 #include "Extraction/MaterialColours.h"

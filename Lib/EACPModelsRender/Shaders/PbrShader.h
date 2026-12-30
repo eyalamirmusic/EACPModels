@@ -10,6 +10,7 @@
 #include "LayeredShading.h"
 #include "ShaderFeatures.h"
 
+#include <EACPModelsBlocks/Occlusion/ScreenOcclusionSampling.h>
 #include <EACPModelsBlocks/Shading/Parallax.h>
 #include <EACPModelsBlocks/Shading/RainOnGlass.h>
 #include <EACPModelsBlocks/Shading/SceneUniforms.h>
@@ -230,7 +231,8 @@ struct PbrShader final : Blocks::ComposedProgram
     // tracer leaves out (TraceGeometry::shadowMapsHoldMore). tracedView: the
     // view direction in xyz, which the fragment's depth is measured along, and
     // in w 1 where the records hold traced global illumination, which replaces
-    // the irradiance's.
+    // the irradiance's. In the hasScreenOcclusion variant it holds
+    // Blocks::ScreenOcclusion's records instead, one per pixel of the grid.
     GPU::Uniform<GPU::InputBuffer> traced;
     GPU::Uniform<GPU::Float4> tracedGrid;
     GPU::Uniform<GPU::Float4> tracedLights;
@@ -444,6 +446,8 @@ struct PbrShader final : Blocks::ComposedProgram
         auto hasTracedLighting = overrideConstant<Bool>("hasTracedLighting", false);
         auto hasWeather = overrideConstant<Bool>("hasWeather", false);
         auto hasLocalLighting = overrideConstant<Bool>("hasLocalLighting", false);
+        auto hasScreenOcclusion =
+            overrideConstant<Bool>("hasScreenOcclusion", false);
 
         auto restPosition = vertexInput(&GpuVertex::position);
         auto restNormal = vertexInput(&GpuVertex::normal);
@@ -763,7 +767,22 @@ struct PbrShader final : Blocks::ComposedProgram
                        select(index == tracedLights.z(), visible.z(), 1.f)));
         };
 
-        auto occlusion = materialOcclusion * tracedVisibility.get().w();
+        // What the surfaces around leave of the ambient and the direct light.
+        auto screenLight = var(float2(constant(1.f), 1.f));
+        ifThen(hasScreenOcclusion,
+               [&]
+               {
+                   auto depth = max(
+                       dot(fragPosition - cameraPosition, tracedView.xyz()), 1e-3f);
+                   screenLight = Blocks::sampleScreenOcclusion(
+                       traced,
+                       tracedGrid.xy(),
+                       fragmentCoordinate().xy() * tracedGrid.zw(),
+                       depth);
+               });
+
+        auto occlusion =
+            materialOcclusion * tracedVisibility.get().w() * screenLight.get().x();
 
         auto bounceWeight = tracedBounce.get().w();
         auto hasTracedBounce =
@@ -1406,6 +1425,9 @@ struct PbrShader final : Blocks::ComposedProgram
                                                 tracedVisibilityOf(lightIndex.get()),
                                                 constant(1.f));
                    });
+
+            ifThen(hasScreenOcclusion,
+                   [&] { shadowing = shadowing.get() * screenLight.get().y(); });
 
             auto focus = var(constant(1.f));
             ifThen(underWater && attenuation * nDotL * shadowing.get() > 0.f,

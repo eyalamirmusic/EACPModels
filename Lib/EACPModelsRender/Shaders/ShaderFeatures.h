@@ -50,6 +50,8 @@ struct PbrFeatures
     bool parallax = false;
     bool multiscatter = false;
     bool tracedLighting = false;
+    // ScreenOcclusion's result in the traced lighting's place.
+    bool screenOcclusion = false;
 
     // Wind, wetness and the water surface's caustics together, as the frame
     // turns any of them on: one flag, so they double the variants once.
@@ -89,6 +91,7 @@ struct PbrFeatures
         values.set("hasParallax", parallax);
         values.set("multiscatterSpecular", multiscatter);
         values.set("hasTracedLighting", tracedLighting);
+        values.set("hasScreenOcclusion", screenOcclusion);
         values.set("hasWeather", weather);
         values.set("hasLocalLighting", localLighting);
         return values;

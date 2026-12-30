@@ -639,9 +639,9 @@ bool drawsGBufferFor(const RenderOptions& options)
 {
     return options.gBuffer || options.temporalAntialiasing.enabled
            || options.upscales() || options.anyRayTracing()
-           || options.lightShafts.enabled || options.depthOfField.enabled
-           || options.motionBlur.enabled || options.waterSurface.enabled
-           || options.drawsOverScene();
+           || options.screenOcclusion.enabled || options.lightShafts.enabled
+           || options.depthOfField.enabled || options.motionBlur.enabled
+           || options.waterSurface.enabled || options.drawsOverScene();
 }
 
 Span<const Blocks::ParticleField> particleFieldsOf(const RenderOptions& options)
@@ -880,6 +880,7 @@ bool Renderer::preparePipelinesFor(const GpuModel& model, const RenderOptions& a
             continue;
 
         key.features.tracedLighting = traces;
+        key.features.screenOcclusion = !traces && asked.screenOcclusion.enabled;
         key.features.localLighting = localLighting;
         key.sampleCount = sampleCount;
         key.shadingRate = shadingRate;
@@ -1395,6 +1396,9 @@ void Renderer::renderShown(GPU::Frame& frame,
     if (drawsGBuffer && options.anyRayTracing())
         traceLighting(frame, model, camera, options, deformation, aspect);
 
+    if (!tracedThisFrame)
+        occludeFromScreen(frame, camera, options, aspect);
+
     if (startsTracing)
     {
         prepareTracing(
@@ -1514,6 +1518,7 @@ void Renderer::renderShown(GPU::Frame& frame,
     const auto* scene = &expandedScene(frame, target);
     resolveWeight = 0.f;
     tracedThisFrame = false;
+    occludedThisFrame = false;
     overlayTracedThisFrame = false;
 
     if (options.lightShafts.enabled)
@@ -2157,6 +2162,11 @@ const Blocks::TracedLighting& Renderer::tracedLighting() const
     return traced;
 }
 
+const Blocks::ScreenOcclusion& Renderer::screenOcclusion() const
+{
+    return occlusion;
+}
+
 const Blocks::LightShafts& Renderer::lightShafts() const
 {
     return shafts;
@@ -2282,12 +2292,29 @@ void Renderer::traceLighting(GPU::Frame& frame,
                                                      settings);
 }
 
+void Renderer::occludeFromScreen(GPU::Frame& frame,
+                                 const SceneCamera& camera,
+                                 const RenderOptions& options,
+                                 float aspect)
+{
+    auto view =
+        Blocks::TraceCamera::fromView(camera.view, camera.verticalFov, aspect);
+    occludedThisFrame =
+        occlusion.render(frame, gBufferTargets, view, options.screenOcclusion);
+
+    if (!occludedThisFrame)
+        return;
+
+    tracedFrameView = {view.forward.x, view.forward.y, view.forward.z, 0.f};
+    tracedFrameLights = {-1.f, -1.f, -1.f, 0.f};
+}
+
 bool Renderer::readsTracedLighting(bool overTracedLayer) const
 {
     if (overTracedLayer && tracesBehindGlass)
         return overlayTracedThisFrame;
 
-    return tracedThisFrame;
+    return tracedThisFrame || occludedThisFrame;
 }
 
 void Renderer::bindTracedLighting(PbrShader& shader,
@@ -2299,12 +2326,15 @@ void Renderer::bindTracedLighting(PbrShader& shader,
     auto inverseHeight = 1.f / static_cast<float>(std::max(targetHeight, 1));
     auto overlay = overTracedLayer && tracesBehindGlass;
     const auto* result = !readsTracedLighting(overTracedLayer) ? nullptr
-                         : overlay ? traced.overlayResult()
-                                   : traced.result();
+                         : overlay           ? traced.overlayResult()
+                         : occludedThisFrame ? occlusion.result()
+                                             : traced.result();
 
     if (result != nullptr)
     {
-        auto grid = overlay ? traced.overlayGridSize() : traced.gridSize();
+        auto grid = overlay             ? traced.overlayGridSize()
+                    : occludedThisFrame ? occlusion.gridSize()
+                                        : traced.gridSize();
         shader.traced = *result;
         shader.tracedGrid = Vec4 {static_cast<float>(grid.width),
                                   static_cast<float>(grid.height),
@@ -2593,8 +2623,10 @@ int Renderer::drawScenePart(GPU::RenderPass& pass,
             key.features.instances = item.batch != nullptr;
             key.features.multiscatter =
                 options.multiscatterSpecular && !key.features.unlit;
-            key.features.tracedLighting =
-                readsTracedLighting(overTracedLayer) && !key.features.unlit;
+            key.features.screenOcclusion = occludedThisFrame && !key.features.unlit;
+            key.features.tracedLighting = readsTracedLighting(overTracedLayer)
+                                          && !occludedThisFrame
+                                          && !key.features.unlit;
             key.features.weather = hasWeather(options);
 
             if (leavesForLater(key))

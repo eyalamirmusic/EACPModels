@@ -219,6 +219,75 @@ inline eacp::Vector<PbrFeatures> rallyCockpitVariants()
     };
 }
 
+inline PbrFeatures withScreenOcclusion(PbrFeatures features)
+{
+    features.screenOcclusion = true;
+    return features;
+}
+
+// Overclock's draws, all on a wet street: its skinned fighters, then what they
+// carry, the street itself and its repeated pieces.
+inline eacp::Vector<PbrFeatures> overclockVariants()
+{
+    auto wet = [](PbrFeatures features)
+    {
+        features.specularEnvironment = true;
+        features.shadows = true;
+        features.multiscatter = true;
+        features.weather = true;
+        return features;
+    };
+    auto masonry = PbrFeatures {.baseColourTexture = true,
+                                .metallicRoughnessTexture = true,
+                                .occlusionTexture = true};
+    auto detailed = masonry;
+    detailed.normalTexture = true;
+    auto cloth = PbrFeatures {.baseColourTexture = true, .normalTexture = true};
+    auto skinned = [&](PbrFeatures features)
+    {
+        features.skinning = true;
+        return wet(features);
+    };
+    auto morphed = [&](PbrFeatures features)
+    {
+        features.morphTargets = true;
+        return skinned(features);
+    };
+    auto lacquered = detailed;
+    lacquered.clearcoat = true;
+
+    auto variants = eacp::Vector<PbrFeatures> {
+        skinned({}),
+        skinned({.baseColourTexture = true}),
+        skinned(cloth),
+        morphed(cloth),
+        skinned({.baseColourTexture = true,
+                 .metallicRoughnessTexture = true,
+                 .normalTexture = true}),
+        skinned(detailed),
+        morphed(detailed),
+        wet(lacquered),
+        wet(cloth),
+        wet({.baseColourTexture = true,
+             .metallicRoughnessTexture = true,
+             .normalTexture = true}),
+        wet({.baseColourTexture = true, .specularExtension = true})};
+
+    for (const auto& repeated:
+         {PbrFeatures {},
+          PbrFeatures {.baseColourTexture = true},
+          PbrFeatures {.specularExtension = true},
+          PbrFeatures {.baseColourTexture = true, .emissiveTexture = true},
+          masonry,
+          detailed})
+    {
+        variants.add(wet(repeated));
+        variants.add(withInstances(wet(repeated)));
+    }
+
+    return variants;
+}
+
 inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
 {
     auto variants = eacp::Vector<PbrFeatures> {
@@ -376,6 +445,16 @@ inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
         variants.add(withTracedLighting(raceway));
     }
 
+    // Its reflection probe is captured without the probe's light or occlusion,
+    // some of it with variants the temple lists.
+    for (const auto& overclock: overclockVariants())
+    {
+        if (!variants.contains(overclock))
+            variants.add(overclock);
+
+        variants.add(withScreenOcclusion(withLocalLighting(overclock)));
+    }
+
     // Untraced, it shades per sample (precompiledPerSamplePbrVariants).
     for (const auto& rally: rallyCockpitVariants())
         variants.add(withTracedLighting(rally));
@@ -394,10 +473,13 @@ inline eacp::Vector<PbrFeatures> precompiledPerSamplePbrVariants()
     return variants;
 }
 
-// The solid caster, then the Conservatory's and the temple's leaves.
+// The solid caster, Overclock's fighters, then the Conservatory's and the temple's
+// leaves.
 inline eacp::Vector<ShadowCasterFeatures> precompiledShadowCasterVariants()
 {
     return {{.instances = true},
+            {.skinning = true},
+            {.skinning = true, .morphTargets = true},
             {.baseColourTexture = true, .alphaMasked = true},
             {.baseColourTexture = true, .alphaMasked = true, .instances = true}};
 }
@@ -405,22 +487,26 @@ inline eacp::Vector<ShadowCasterFeatures> precompiledShadowCasterVariants()
 // The prepass draws the tests and demos make with temporal antialiasing on.
 inline eacp::Vector<GBufferFeatures> precompiledGBufferVariants()
 {
-    return {{.metallicRoughnessTexture = true},
-            {.metallicRoughnessTexture = true, .parallax = true},
-            {.metallicRoughnessTexture = true, .instances = true},
-            {.metallicRoughnessTexture = true, .instances = true, .parallax = true},
-            {.instances = true},
-            {.skinning = true},
-            {.morphTargets = true},
-            {.baseColourTexture = true, .alphaMasked = true},
-            {.baseColourTexture = true, .alphaMasked = true, .instances = true},
-            {.baseColourTexture = true,
-             .metallicRoughnessTexture = true,
-             .alphaMasked = true},
-            {.baseColourTexture = true,
-             .metallicRoughnessTexture = true,
-             .alphaMasked = true,
-             .instances = true}};
+    return {
+        {.metallicRoughnessTexture = true},
+        {.metallicRoughnessTexture = true, .parallax = true},
+        {.metallicRoughnessTexture = true, .instances = true},
+        {.metallicRoughnessTexture = true, .instances = true, .parallax = true},
+        {.instances = true},
+        {.skinning = true},
+        {.morphTargets = true},
+        {.skinning = true, .morphTargets = true},
+        {.metallicRoughnessTexture = true, .skinning = true},
+        {.metallicRoughnessTexture = true, .skinning = true, .morphTargets = true},
+        {.baseColourTexture = true, .alphaMasked = true},
+        {.baseColourTexture = true, .alphaMasked = true, .instances = true},
+        {.baseColourTexture = true,
+         .metallicRoughnessTexture = true,
+         .alphaMasked = true},
+        {.baseColourTexture = true,
+         .metallicRoughnessTexture = true,
+         .alphaMasked = true,
+         .instances = true}};
 }
 
 // One tone curve per Tonemapper.
