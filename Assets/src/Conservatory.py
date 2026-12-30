@@ -155,6 +155,9 @@ POOL_CENTRE = Vector((0.0, -2.0, 0.0))
 POOL_HALF = (1.7, 3.3)
 POOL_DEPTH = 0.6
 POOL_KERB = 0.3
+# How far the tiled walls stand back behind the kerb, whose face runs down over
+# their top: level with it, the two surfaces flicker.
+POOL_TILE_SETBACK = 0.002
 WATER_Z = -0.07
 
 # Empty urns (centre in plan, top of the soil) at the pool's corners.
@@ -4209,6 +4212,7 @@ def build_pool(m: Materials) -> None:
 
     basin = Builder(POOL_TILE)
     floor = -POOL_DEPTH
+    hx, hy = hx + POOL_TILE_SETBACK, hy + POOL_TILE_SETBACK
     x0, x1, y0, y1 = -hx, hx, centre.y - hy, centre.y + hy
     basin.quad((x0, y0, floor), (x1, y0, floor), (x1, y1, floor), (x0, y1, floor))
     basin.quad((x0, y1, 0), (x0, y0, 0), (x0, y0, floor), (x0, y1, floor))
