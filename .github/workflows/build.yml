@@ -500,6 +500,7 @@ jobs:
   build-ios-apps:
     name: iOS Simulator apps (Xcode)
     runs-on: macos-latest
+    timeout-minutes: 30
 
     steps:
       - uses: actions/checkout@v6
@@ -507,8 +508,13 @@ jobs:
       - name: Restore the CPM sources and sample models
         uses: ./.github/actions/dependency-cache
 
+      # Takes about a minute, but has hung until the runner was lost. The
+      # script stops an attempt after 5 minutes, records what was running and
+      # retries once; the timeout covers both attempts and their records.
       - name: Configure
+        timeout-minutes: 15
         run: >
+          .github/scripts/configure-with-retry.sh
           cmake -G Xcode -B build
           -DCMAKE_SYSTEM_NAME=iOS
           -DCMAKE_OSX_SYSROOT=iphonesimulator
@@ -516,6 +522,15 @@ jobs:
           -DCMAKE_XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED=NO
           -DEACP_CI_BUILD=ON
           -DCMAKE_COMPILE_WARNING_AS_ERROR=ON
+
+      # Written only when an attempt stalled.
+      - name: Upload the configure stall report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: configure-stall
+          path: ${{ runner.temp }}/configure-stall.txt
+          if-no-files-found: ignore
 
       - name: Build
         run: cmake --build build --config RelWithDebInfo -- -sdk iphonesimulator
