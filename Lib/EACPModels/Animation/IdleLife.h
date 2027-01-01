@@ -58,9 +58,10 @@ struct IdleLifeSettings
 // the pose, PoseTransition and held feet included, and before what has to end up
 // exactly in place, such as a gaze at a near target or a hand on a handle.
 //
-// The model's joints carry the names of nodeNameOf, and it stands along y. What
-// it lacks is left out; without both whole legs the weight does not shift. Keeps
-// the model, which must outlive it.
+// The model's joints are found as findHumanoidBones does. The poses stand along y,
+// facing any way, as BodyFit writes them even for a model that rests with another
+// axis up. What the model lacks is left out; without both whole legs the weight does
+// not shift. Keeps the model, which must outlive it.
 class IdleLife
 {
 public:

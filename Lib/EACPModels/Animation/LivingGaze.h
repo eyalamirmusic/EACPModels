@@ -115,9 +115,10 @@ struct LivingGazeSettings
 // after PoseTransition, held feet and IdleLife, all of which move the head. The
 // arms go along with the chest, so what has to put a hand in place comes later.
 //
-// The body joints carry the names of nodeNameOf, and the model faces +z in rest,
-// which tells which way each eye looks. What the model lacks is left out. Keeps
-// the model, which must outlive it.
+// The body joints are found as findHumanoidBones does, and each eye looks straight
+// ahead of the body in rest, whichever way that faces. The poses stand along y, as
+// BodyFit writes them even for a model that rests with another axis up. What the
+// model lacks is left out. Keeps the model, which must outlive it.
 class LivingGaze
 {
 public:
@@ -162,6 +163,7 @@ private:
     struct Eye
     {
         int node = -1;
+        // In the space of the body.
         Quat rest;
         // From the head joint, while the model stands in rest.
         Vec3 offset {};

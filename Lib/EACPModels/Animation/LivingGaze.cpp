@@ -1,5 +1,6 @@
 #include "LivingGaze.h"
 
+#include "BodyRest.h"
 #include "BoneTurns.h"
 
 #include <eacp/Core/Maths/Constants.h>
@@ -116,7 +117,7 @@ LivingGaze::LivingGaze(const Model& modelToMove,
                        int firstNode)
     : model(&modelToMove)
     , settings(settingsToUse)
-    , rig(makeBodyRig(modelToMove, firstNode))
+    , rig(makeStandingRig(modelToMove, firstNode))
     , glances(seed, 11)
     , glanceHeights(seed, 12)
     , fixations(seed, 13)
@@ -129,6 +130,7 @@ LivingGaze::LivingGaze(const Model& modelToMove,
 
     auto rest = restPose(*model);
     auto shaper = PoseShaper {*model, rest};
+    auto bodyRest = findBodyRest(makeBodyRig(*model, firstNode));
     auto names = Array<std::string, 2> {settings.leftEye, settings.rightEye};
 
     for (int side = 0; side < 2; ++side)
@@ -139,7 +141,7 @@ LivingGaze::LivingGaze(const Model& modelToMove,
         eye.offset.x = side == 0 ? halfBetweenEyes : -halfBetweenEyes;
 
         if (eye.node >= 0)
-            eye.rest = shaper.rotationOf(eye.node);
+            eye.rest = bodyRest.turnInBody(shaper.rotationOf(eye.node));
     }
 
     nextBlink = neverBlinks;

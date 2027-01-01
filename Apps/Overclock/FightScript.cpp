@@ -392,7 +392,7 @@ void FightScript::attack(std::string_view beat,
     auto pointOfBlow = [&](int blow)
     {
         auto limb = blows[blow].limb;
-        return isHand(limb) ? fit.knucklesOf(limb) : fit.ballOf(limb);
+        return isHand(limb) ? fit.knucklesOf(limb, fistReach) : fit.ballOf(limb);
     };
 
     auto other = otherThan(fighter);

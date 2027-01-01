@@ -33,8 +33,10 @@ add_library(eacp-models STATIC)
 target_sources(eacp-models PRIVATE
         Animation/AnimationPlayer.cpp
         Animation/ArmBalance.cpp
+        Animation/BodyChecks.cpp
         Animation/BodyFit.cpp
         Animation/BodyPose.cpp
+        Animation/BodyRest.cpp
         Animation/BoneTurns.cpp
         Animation/FaceWeights.cpp
         Animation/FootHolds.cpp
@@ -48,10 +50,12 @@ target_sources(eacp-models PRIVATE
         Animation/HeldFeet.cpp
         Animation/Hierarchy.cpp
         Animation/HumanPerformer.cpp
+        Animation/HumanoidBones.cpp
         Animation/IdleLife.cpp
         Animation/LimbReach.cpp
         Animation/LivingGaze.cpp
         Animation/Morph.cpp
+        Animation/MotionChecks.cpp
         Animation/MotionKeys.cpp
         Animation/MotionTake.cpp
         Animation/Performance.cpp
@@ -62,6 +66,7 @@ target_sources(eacp-models PRIVATE
         Animation/PoseShaper.cpp
         Animation/PoseTransition.cpp
         Animation/PosedBounds.cpp
+        Animation/RestAlignment.cpp
         Animation/Sampler.cpp
         Animation/Skeleton.cpp
         Animation/SkinPalette.cpp

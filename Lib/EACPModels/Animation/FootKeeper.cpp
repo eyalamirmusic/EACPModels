@@ -1,5 +1,6 @@
 #include "FootKeeper.h"
 
+#include "BodyRest.h"
 #include "BoneTurns.h"
 #include "PoseShaper.h"
 #include "StandingLeg.h"
@@ -88,7 +89,7 @@ struct KneeReach
 
 FootKeeper::FootKeeper(const Model& modelToStand, int firstNode)
     : model(&modelToStand)
-    , rig(makeBodyRig(modelToStand, firstNode))
+    , rig(makeStandingRig(modelToStand, firstNode))
     , canStand(rig.has(BodyJoint::Pelvis) && legNodesOf(rig, 0).isWhole()
                && legNodesOf(rig, 1).isWhole())
 {

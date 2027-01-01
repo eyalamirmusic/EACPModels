@@ -6,6 +6,10 @@
 
 namespace OverclockDemo
 {
+// From the wrist of either fighter to what a fist hits with, in metres: the blows
+// were set up with it.
+inline constexpr auto fistReach = 0.08f;
+
 // A stretch of a take, in seconds of the take.
 struct MoveStretch
 {

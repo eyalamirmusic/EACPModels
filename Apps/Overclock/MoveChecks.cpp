@@ -10,96 +10,73 @@ namespace
 {
 constexpr auto clearanceStep = 1.0 / 30.0;
 
-float distanceToSegment(const Vec3& place, const Vec3& from, const Vec3& to)
+struct Body
 {
-    auto along = to - from;
-    auto squared = dot(along, along);
-    auto into = squared > 0.f
-                    ? std::clamp(dot(place - from, along) / squared, 0.f, 1.f)
-                    : 0.f;
-    return length(place - (from + along * into));
-}
-
-// Near enough: the nearest of points along one to the whole of the other.
-float distanceBetween(const BodyCapsule& a, const BodyCapsule& b)
-{
-    constexpr auto samples = 6;
-
-    auto nearest = distanceToSegment(b.from, a.from, a.to);
-
-    for (int i = 1; i <= samples; ++i)
-    {
-        auto place = lerp(b.from, b.to, static_cast<float>(i) / samples);
-        nearest = std::min(nearest, distanceToSegment(place, a.from, a.to));
-    }
-
-    return nearest;
-}
-
-struct Overlap
-{
-    float depth = 0.f;
-    double time = 0.0;
-    int one = 0;
-    int other = 0;
-    std::string_view part {};
-    std::string_view otherPart {};
+    Vector<std::string_view> names {};
+    Vector<Physics::RoundedSegment> parts {};
 };
 
-std::string describe(const Overlap& overlap)
+Body bodyOf(const FightPoser& poser, Pose& pose, int fighter)
 {
-    auto line = std::array<char, 160> {};
-    std::snprintf(line.data(),
-                  line.size(),
-                  "  %4.1f cm at %6.2f s  fighter %d's %.*s, fighter %d's %.*s\n",
-                  static_cast<double>(overlap.depth * 100.f),
-                  overlap.time,
-                  overlap.one,
-                  static_cast<int>(overlap.part.size()),
-                  overlap.part.data(),
-                  overlap.other,
-                  static_cast<int>(overlap.otherPart.size()),
-                  overlap.otherPart.data());
-    return line.data();
+    auto body = Body {};
+
+    for (const auto& capsule: poser.capsulesOf(pose, fighter))
+    {
+        body.names.add(capsule.name);
+        body.parts.add({capsule.from, capsule.to, capsule.radius});
+    }
+
+    return body;
 }
 
-using Bodies = Vector<Vector<BodyCapsule>>;
+using Bodies = Vector<Body>;
 
 Bodies bodiesIn(const FightPoser& poser, Pose& pose, double time)
 {
     auto bodies = Bodies {};
 
     for (int fighter = 0; fighter < fighterCount; ++fighter)
-        bodies.add(isGoneAt(fighter, time) ? Vector<BodyCapsule> {}
-                                           : poser.capsulesOf(pose, fighter));
+        bodies.add(isGoneAt(fighter, time) ? Body {} : bodyOf(poser, pose, fighter));
 
     return bodies;
 }
 
-void deepen(Overlap& worst, const Bodies& bodies, double time)
+struct FighterPair
 {
-    for (const auto& part: bodies[worst.one])
-    {
-        for (const auto& other: bodies[worst.other])
-        {
-            auto depth = part.radius + other.radius - distanceBetween(part, other);
+    float depth() const { return worst.get() ? worst.get()->overlap.depth : 0.f; }
 
-            if (depth > worst.depth)
-            {
-                worst.depth = depth;
-                worst.time = time;
-                worst.part = part.name;
-                worst.otherPart = other.name;
-            }
-        }
-    }
+    int one = 0;
+    int other = 0;
+    WorstOverlap worst {};
+};
+
+// Every body has the same parts, named here.
+std::string describe(const FighterPair& pair, const Vector<std::string_view>& names)
+{
+    const auto& [overlap, time] = *pair.worst.get();
+    auto part = names[overlap.part];
+    auto otherPart = names[overlap.otherPart];
+    auto line = std::array<char, 160> {};
+    std::snprintf(line.data(),
+                  line.size(),
+                  "  %4.1f cm at %6.2f s  fighter %d's %.*s, fighter %d's %.*s\n",
+                  static_cast<double>(overlap.depth * 100.f),
+                  time,
+                  pair.one,
+                  static_cast<int>(part.size()),
+                  part.data(),
+                  pair.other,
+                  static_cast<int>(otherPart.size()),
+                  otherPart.data());
+    return line.data();
 }
 
 std::string describeOverlaps(const FightPoser& poser, double from, double to)
 {
     constexpr auto worthTelling = 0.02f;
 
-    auto pairs = Vector<Overlap> {};
+    auto pairs = Vector<FighterPair> {};
+    auto names = Vector<std::string_view> {};
 
     // By the second, as one long clinch would hide the others.
     for (auto second = from; second < to; second += 1.0)
@@ -115,30 +92,40 @@ std::string describeOverlaps(const FightPoser& poser, double from, double to)
         auto bodies = bodiesIn(poser, pose, time);
         auto first = static_cast<int>(time - from) * pairCount;
 
+        for (const auto& body: bodies)
+            if (!body.names.empty())
+                names = body.names;
+
         for (int i = first; i < first + pairCount; ++i)
-            deepen(pairs[i], bodies, time);
+        {
+            auto& pair = pairs[i];
+            pair.worst.watch(
+                deepestOverlap(bodies[pair.one].parts, bodies[pair.other].parts),
+                time);
+        }
     }
 
     std::sort(pairs.begin(),
               pairs.end(),
-              [](const Overlap& a, const Overlap& b) { return a.depth > b.depth; });
+              [](const FighterPair& a, const FighterPair& b)
+              { return a.depth() > b.depth(); });
 
     auto report = std::string {};
     auto told = 0;
 
     for (const auto& pair: pairs)
     {
-        if (pair.depth > worthTelling && told++ < 14)
-            report += describe(pair);
+        if (pair.depth() > worthTelling && told++ < 14)
+            report += describe(pair, names);
     }
 
     return report;
 }
 
-float heightOverGround(const BodyCapsule& part)
+Physics::RoundedSegment lowerEndOf(const Physics::RoundedSegment& part)
 {
-    const auto& end = part.from.y < part.to.y ? part.from : part.to;
-    return end.y - part.radius - groundAt(end);
+    const auto& end = part.start.y < part.end.y ? part.start : part.end;
+    return {end, end, part.radius};
 }
 
 // How deep each fallen body's limbs go from the blow to when it breaks up, and
@@ -161,21 +148,17 @@ std::string describeFallen(const FightPoser& poser)
              time += clearanceStep)
         {
             auto pose = poser.poseAt(time);
+            auto body = bodyOf(poser, pose, fall.fighter);
+            auto found = lowestClearance(body.parts, groundAt);
 
-            for (const auto& part: poser.capsulesOf(pose, fall.fighter))
+            if (found && found->height < lowest)
             {
-                auto height = heightOverGround(part);
-
-                if (height < lowest)
-                {
-                    lowest = height;
-                    lowestTime = time;
-                    lowestPart = part.name;
-                }
-
-                if (part.name == "trunk")
-                    trunk = height;
+                lowest = found->height;
+                lowestTime = time;
+                lowestPart = body.names[found->part];
             }
+
+            trunk = clearanceOf(lowerEndOf(body.parts.front()), groundAt);
         }
 
         auto line = std::array<char, 160> {};
@@ -193,6 +176,26 @@ std::string describeFallen(const FightPoser& poser)
     }
 
     return report;
+}
+
+Vector<Vec3> endsOf(const Body& body)
+{
+    auto ends = Vector<Vec3> {};
+
+    for (const auto& part: body.parts)
+        ends.add(part.end);
+
+    return ends;
+}
+
+Vector<Vec3> movesBetween(const Vector<Vec3>& from, const Vector<Vec3>& to)
+{
+    auto moves = Vector<Vec3> {};
+
+    for (int i = 0; i < std::min(from.size(), to.size()); ++i)
+        moves.add(to[i] - from[i]);
+
+    return moves;
 }
 
 // The last moment of the loop against its first, and how evenly all moves on.
@@ -216,14 +219,12 @@ std::string describeSeam(const FightPoser& poser)
 
     for (int fighter = 0; fighter < first.size(); ++fighter)
     {
-        for (int part = 0; part < first[fighter].size(); ++part)
-        {
-            auto place = first[fighter][part].to;
-            auto arriving = place - before[fighter][part].to;
-            auto leaving = after[fighter][part].to - place;
-            gap = std::max(gap, length(place - last[fighter][part].to));
-            change = std::max(change, length(leaving - arriving));
-        }
+        auto places = endsOf(first[fighter]);
+        auto arriving = movesBetween(endsOf(before[fighter]), places);
+        auto leaving = movesBetween(places, endsOf(after[fighter]));
+        auto lastPlaces = endsOf(last[fighter]);
+        gap = std::max(gap, largestMove(lastPlaces, places).distance);
+        change = std::max(change, largestMove(arriving, leaving).distance);
     }
 
     auto eye = [](double time) { return FightCameras::at(time).camera.eye; };
@@ -261,10 +262,9 @@ struct Nearest
     {
         for (int i = 0; i < bodies.size(); ++i)
         {
-            for (const auto& part: bodies[i])
+            for (const auto& part: bodies[i].parts)
             {
-                auto away =
-                    distanceToSegment(place, part.from, part.to) - part.radius;
+                auto away = -overlapDepth({place, place, 0.f}, part);
 
                 if (i != skipped && away < distance)
                 {
@@ -608,27 +608,22 @@ std::string describeCapturedFight(const FightPoser& poser)
         return {};
 
     auto until = static_cast<double>(fight->getScript().getEnd());
-    auto nearest = Overlap {.depth = -1000.f, .one = vesper, .other = warden};
+    auto worst = WorstOverlap {};
 
     for (auto time = 0.0; time < until; time += clearanceStep)
     {
         auto pose = poser.poseAt(time);
-        auto one = poser.capsulesOf(pose, vesper).front();
-        auto other = poser.capsulesOf(pose, warden).front();
-        auto depth = one.radius + other.radius - distanceBetween(one, other);
-
-        if (depth > nearest.depth)
-        {
-            nearest.depth = depth;
-            nearest.time = time;
-        }
+        auto trunk = bodyOf(poser, pose, vesper).parts.front();
+        auto otherTrunk = bodyOf(poser, pose, warden).parts.front();
+        worst.watch(PartOverlap {.depth = overlapDepth(trunk, otherTrunk)}, time);
     }
 
+    auto nearest = worst.get().value_or(TimedOverlap {});
     auto line = std::array<char, 120> {};
     std::snprintf(line.data(),
                   line.size(),
                   "The trunks come within %.1f cm of touching, at %.2f s\n",
-                  static_cast<double>(-nearest.depth * 100.f),
+                  static_cast<double>(-nearest.overlap.depth * 100.f),
                   nearest.time);
     return fight->describe() + line.data() + "Bodies inside each other:\n"
            + describeOverlaps(poser, 0.0, std::ceil(until))

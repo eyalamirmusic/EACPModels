@@ -11,6 +11,8 @@
 
 namespace EACPModels
 {
+struct HumanoidBones;
+
 // Angles are in radians, times in seconds and distances in the model's own units,
 // taken to be metres. The defaults are tuned by eye, not measured.
 struct HandLifeSettings
@@ -159,7 +161,10 @@ private:
 
     Hand& handOn(HandSide side) { return hands[static_cast<int>(side)]; }
 
-    Hand makeHand(const PoseShaper& rest, HandSide side, int firstNode) const;
+    Hand makeHand(const PoseShaper& rest,
+                  const HumanoidBones& bones,
+                  HandSide side,
+                  int firstNode) const;
     void addDifferences(Hand& hand, HandSide side, std::uint64_t seed) const;
     void feelSwing(Hand& hand, float deltaSeconds, const PoseShaper& shaper) const;
     Angles livingAngles(const Hand& hand, int finger) const;

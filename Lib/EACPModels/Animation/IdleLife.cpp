@@ -1,5 +1,6 @@
 #include "IdleLife.h"
 
+#include "BodyRest.h"
 #include "BoneTurns.h"
 #include "StandingLeg.h"
 
@@ -62,7 +63,7 @@ IdleLife::IdleLife(const Model& modelToMove,
                    int firstNode)
     : model(&modelToMove)
     , settings(settingsToUse)
-    , rig(makeBodyRig(modelToMove, firstNode))
+    , rig(makeStandingRig(modelToMove, firstNode))
     , depths(seed, 1)
     , shifts(seed, 2)
     , wandering(seed, 3)

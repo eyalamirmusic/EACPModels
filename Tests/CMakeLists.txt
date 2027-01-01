@@ -46,6 +46,8 @@ nano_add_executable(EACPModelsTests
             AnimationTests.cpp
             AntialiasingTests.cpp
             BlenderTests.cpp
+            BodyChecksTests.cpp
+            BodyRestTests.cpp
             BoundedTasksTests.cpp
             Bounds.cpp
             BuildExportTests.cpp
@@ -58,6 +60,7 @@ nano_add_executable(EACPModelsTests
             HairSwingTests.cpp
             HandLifeTests.cpp
             HumanPerformerTests.cpp
+            HumanoidBonesTests.cpp
             IdleLifeTests.cpp
             ImageDecode.cpp
             KhronosMaterials.cpp
@@ -73,6 +76,7 @@ nano_add_executable(EACPModelsTests
             MeshProcessingTests.cpp
             ModelFormatTests.cpp
             ModelMergingTests.cpp
+            MotionChecksTests.cpp
             MotionKeysTests.cpp
             MotionTakeTests.cpp
             ObjImporterTests.cpp
@@ -91,6 +95,8 @@ nano_add_executable(EACPModelsTests
             RagdollHitTests.cpp
             RagdollRecoveryTests.cpp
             RagdollTests.cpp
+            RestBearingTests.cpp
+            RestPoseTests.cpp
             ShadowMathsTests.cpp
             StagingTests.cpp
             TakeAnalysisTests.cpp

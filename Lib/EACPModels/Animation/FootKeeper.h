@@ -20,7 +20,8 @@ namespace EACPModels
 // Goes after PoseTransition, every frame. While the pose has each foot where its
 // clip holds it, the pose stays as it is.
 //
-// Keeps the model, which must outlive it.
+// The poses stand along y, facing +z on a footing with a heading of 0, as BodyFit
+// writes them whichever way the model rests. Keeps the model, which must outlive it.
 class FootKeeper
 {
 public:

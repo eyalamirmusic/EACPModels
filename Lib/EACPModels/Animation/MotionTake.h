@@ -1,6 +1,7 @@
 #pragma once
 
 #include "BodyPose.h"
+#include "BodyRest.h"
 #include "Pose.h"
 
 namespace EACPModels
@@ -23,6 +24,11 @@ enum class TakeSide
 // that the sway of steps and strikes stays in the body. Its headings do not wrap:
 // a full turn to the left adds two pi.
 //
+// The take is in the space of the performer's body as it stands in rest (see
+// BodyRest), whichever way that faces in the library: y is up, a heading of 0 is
+// where the rest pose faces, and the ground is under its soles. Lengths are in the
+// library's units.
+//
 // Times before the start and after the end give the first and the last moment.
 // Keeps the library, which must outlive it.
 class MotionTake
@@ -33,7 +39,7 @@ public:
 
     float getDuration() const { return duration; }
 
-    // The performer's own joints, as they stand in rest.
+    // The performer's own joints, as they stand in rest, in the take's space.
     const BodyRig& getRig() const { return rig; }
 
     BodyMoment at(float time, TakeSide side = TakeSide::AsPerformed) const;
@@ -47,6 +53,7 @@ private:
     const Model* library = nullptr;
     int animation = -1;
     float duration = 0.f;
+    BodyRest standing;
     BodyRig rig;
     Pose rest;
     // Those that move the body's joints: the rest of the library's pose goes unread.

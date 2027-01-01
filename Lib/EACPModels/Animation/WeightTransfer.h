@@ -50,7 +50,8 @@ struct WeightTransferSettings
 // The balls of the feet stay where the pose has them, so it goes after FootKeeper.
 // Without a wish or a stop the pose stays exactly as it is.
 //
-// The model stands along y and faces +z. Keeps it, and it must outlive this.
+// The poses stand along y and face +z, as BodyFit writes them on a footing of {},
+// whichever way the model rests. Keeps the model, which must outlive it.
 class WeightTransfer
 {
 public:

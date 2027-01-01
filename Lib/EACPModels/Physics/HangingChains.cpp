@@ -69,7 +69,8 @@ std::optional<HangingChains>
         auto above =
             chain->parent >= 0 ? Quat::fromMat4(worlds[chain->parent]) : Quat {};
         if (description.restsUnderGravity)
-            chain->restGravity = above.conjugate() * settings.gravity;
+            chain->restGravity =
+                above.conjugate() * (settings.restTurn * settings.gravity);
 
         result.chains.add(std::move(*chain));
     }

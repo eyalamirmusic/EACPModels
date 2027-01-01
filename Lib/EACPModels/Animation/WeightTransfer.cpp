@@ -1,5 +1,6 @@
 #include "WeightTransfer.h"
 
+#include "BodyRest.h"
 #include "BoneTurns.h"
 #include "StandingLeg.h"
 
@@ -36,7 +37,7 @@ WeightTransfer::WeightTransfer(const Model& modelToMove,
                                int firstNode)
     : model(&modelToMove)
     , settings(settingsToUse)
-    , rig(makeBodyRig(modelToMove, firstNode))
+    , rig(makeStandingRig(modelToMove, firstNode))
 {
     constexpr auto usualLegLength = 0.9f;
 

@@ -57,6 +57,9 @@ struct ChainDescription
 struct ChainSettings
 {
     Vec3 gravity {0.f, -9.81f, 0.f};
+    // From the space that gravity is in to the model's as it rests, for a model that
+    // rests with another axis up: see restsUnderGravity.
+    Quat restTurn {};
     float friction = 0.2f;
     float longestSubstep = 1.f / 480.f;
     // A body that moves or turns faster than this, in metres and radians a

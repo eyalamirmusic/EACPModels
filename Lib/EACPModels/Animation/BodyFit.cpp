@@ -1,6 +1,7 @@
 #include "BodyFit.h"
 
-#include "BoneTurns.h"
+#include "Hierarchy.h"
+#include "HumanoidBones.h"
 #include "PoseShaper.h"
 
 namespace EACPModels
@@ -10,28 +11,6 @@ namespace
 constexpr auto bothLegs = Array<Array<BodyJoint, 3>, 2> {
     {BodyJoint::LeftThigh, BodyJoint::LeftCalf, BodyJoint::LeftFoot},
     {BodyJoint::RightThigh, BodyJoint::RightCalf, BodyJoint::RightFoot}};
-
-bool isOfTrunk(BodyJoint joint)
-{
-    return joint <= BodyJoint::UpperSpine;
-}
-
-// Lays the target's bone along the source's. It leads to the next joint down
-// that both have.
-Quat alignmentOf(const BodyRig& source, const BodyRig& target, BodyJoint joint)
-{
-    if (isOfTrunk(joint) || !source.has(joint) || !target.has(joint))
-        return {};
-
-    for (auto end = boneEndOf(joint); end; end = boneEndOf(*end))
-    {
-        if (source.has(*end) && target.has(*end))
-            return turnOnto(target.positionOf(*end) - target.positionOf(joint),
-                            source.positionOf(*end) - source.positionOf(joint));
-    }
-
-    return {};
-}
 
 bool hasLegs(const BodyRig& rig)
 {
@@ -79,26 +58,52 @@ BodyJoint sidedJoint(BodyLimb limb, BodyJoint left)
     return isLeft ? left : mirrored(left);
 }
 
+// The rig is in the space of its body.
+HandRests handRestsOf(const Model& model, const BodyRest& rest, const BodyRig& rig)
+{
+    auto hands = HandRests {};
+    auto worlds = worldMatrices(model);
+
+    for (auto hand: {BodyLimb::LeftHand, BodyLimb::RightHand})
+    {
+        auto wrist = endJointOf(hand);
+
+        auto placeOfFinger = [&](HandFinger finger) -> std::optional<Vec3>
+        {
+            auto node = findFingerRoot(model, rig.nodeOf(wrist), finger);
+
+            if (node < 0)
+                return {};
+
+            return rest.placeInBody(transformPoint(worlds[node], Vec3 {}));
+        };
+
+        auto last = placeOfFinger(HandFinger::Little);
+
+        if (!last)
+            last = placeOfFinger(HandFinger::Ring);
+
+        hands[static_cast<int>(hand)] =
+            handRestFrom(rig.positionOf(wrist),
+                         placeOfFinger(HandFinger::Index),
+                         placeOfFinger(HandFinger::Middle),
+                         last);
+    }
+
+    return hands;
+}
+
 // Along the forearm for a hand without fingers.
-Vec3 handDirectionOf(const Model& model, const BodyRig& rig, BodyLimb hand)
+Vec3 handDirectionOf(const BodyRig& rig, const HandRests& hands, BodyLimb hand)
 {
     auto wrist = endJointOf(hand);
 
     if (!rig.has(wrist))
         return {};
 
-    auto name = std::string_view {hand == BodyLimb::LeftHand ? "middle_01_l"
-                                                             : "middle_01_r"};
-
-    for (auto child: model.nodes[rig.nodeOf(wrist)].children)
-    {
-        if (model.nodes[child].name == name)
-            return normalize(rig.rotationOf(wrist)
-                             * model.nodes[child].local.translation);
-    }
-
-    return normalize(rig.positionOf(wrist)
-                     - rig.positionOf(sidedJoint(hand, BodyJoint::LeftLowerArm)));
+    auto forearm = rig.positionOf(wrist)
+                   - rig.positionOf(sidedJoint(hand, BodyJoint::LeftLowerArm));
+    return hands[static_cast<int>(hand)].along.value_or(normalize(forearm));
 }
 } // namespace
 
@@ -107,18 +112,22 @@ BodyFit::BodyFit(const Model& source, const Model& target, int firstNode)
     , rig(makeBodyRig(target, firstNode))
 {
     auto performer = makeBodyRig(source);
+    sourceRest = findBodyRest(source, performer);
+    targetRest = findBodyRest(target, rig);
+    performer = sourceRest.rigInBody(performer);
+    rig = targetRest.rigInBody(rig);
+
+    auto hands = handRestsOf(target, targetRest, rig);
+    alignment = {performer, handRestsOf(source, sourceRest, performer), rig, hands};
 
     for (auto joint: bodyJoints())
     {
-        auto index = static_cast<int>(joint);
-        alignments[index] = alignmentOf(performer, rig, joint);
-
         if (!performer.has(joint))
-            rig.nodes[index] = -1;
+            rig.nodes[static_cast<int>(joint)] = -1;
     }
 
     for (auto hand: {BodyLimb::LeftHand, BodyLimb::RightHand})
-        handDirections[static_cast<int>(hand)] = handDirectionOf(target, rig, hand);
+        handDirections[static_cast<int>(hand)] = handDirectionOf(rig, hands, hand);
 
     if (!hasLegs(performer) || !hasLegs(rig))
         return;
@@ -145,8 +154,7 @@ BodyPose BodyFit::fitted(const BodyPose& body) const
     auto result = BodyPose {.pelvis = pelvisFor(body)};
 
     for (auto joint: bodyJoints())
-        result.turnOf(joint) =
-            body.turnOf(joint) * alignments[static_cast<int>(joint)];
+        result.turnOf(joint) = body.turnOf(joint) * alignment.of(joint);
 
     return result;
 }
@@ -196,12 +204,21 @@ BodyPose BodyFit::shifted(const BodyPose& body, const Vec3& by) const
 
 Vec3 BodyFit::hingeOf(const BodyPose& body, BodyLimb limb) const
 {
-    auto lower = *parentOf(endJointOf(limb));
-    auto upper = *parentOf(lower);
-    auto bendsToward = Vec3 {0.f, 0.f, isHand(limb) ? 1.f : -1.f};
-    auto bone = rig.positionOf(lower) - rig.positionOf(upper);
-    return body.turnOf(upper) * alignments[static_cast<int>(upper)]
-           * normalize(cross(bone, bendsToward));
+    auto upper = *parentOf(*parentOf(endJointOf(limb)));
+    return body.turnOf(upper) * alignment.of(upper)
+           * alignment.hinges[static_cast<int>(limb)];
+}
+
+BodyPoint BodyFit::knucklesOf(BodyLimb hand) const
+{
+    constexpr auto shareOfArm = 1.f / 6.f;
+
+    auto wrist = endJointOf(hand);
+    auto elbow = *parentOf(wrist);
+    auto shoulder = *parentOf(elbow);
+    auto arm = length(rig.positionOf(wrist) - rig.positionOf(elbow))
+               + length(rig.positionOf(elbow) - rig.positionOf(shoulder));
+    return knucklesOf(hand, arm * shareOfArm);
 }
 
 BodyPoint BodyFit::knucklesOf(BodyLimb hand, float alongHand) const

@@ -24,8 +24,9 @@ struct ArmAngles
 //     // each frame
 //     balance.applyTo(pose, 0.6f);
 //
-// The joints carry the names of nodeNameOf; without both whole arms and a chest it
-// does nothing. Keeps the model, which must outlive it.
+// The joints are found as findHumanoidBones does, and the model may rest facing any
+// way, with any axis up. Without both whole arms and a chest it does nothing. Keeps
+// the model, which must outlive it.
 class ArmBalance
 {
 public:

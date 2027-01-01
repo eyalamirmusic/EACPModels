@@ -1,6 +1,8 @@
 #include "HairSwing.h"
 
+#include "BodyRest.h"
 #include "Hierarchy.h"
+#include "HumanoidBones.h"
 
 #include "../Scene/SceneBuilding.h"
 
@@ -56,8 +58,11 @@ Vector<Vector<std::string>>
     hairChains(const Model& model, const std::string& prefix, int firstNode)
 {
     auto result = Vector<Vector<std::string>> {};
-    auto head = findNode(model, nodeNameOf(BodyJoint::Head), firstNode);
-    if (head < 0 || prefix.empty())
+    if (prefix.empty())
+        return result;
+
+    auto head = findHumanoidBones(model, firstNode).nodeOf(BodyJoint::Head);
+    if (head < 0)
         return result;
 
     for (int i = firstNode; i < model.nodes.size(); ++i)
@@ -121,11 +126,15 @@ void HairSwing::build(const Vector<Vector<std::string>>& names, int firstNode)
                           .swingDegrees = settings.rootDegrees,
                           .bendDegrees = settings.bendDegrees});
 
+    auto rig = makeBodyRig(*model, firstNode);
+    auto restTurn = findBodyRest(rig).turn;
+
     chains = Physics::HangingChains::create(
         *model,
         descriptions,
         firstNode,
-        {.longestSubstep = static_cast<float>(hairStep),
+        {.restTurn = restTurn,
+         .longestSubstep = static_cast<float>(hairStep),
          .fastestMove = settings.fastestMove,
          .fastestTurn = settings.fastestTurn});
 
@@ -145,7 +154,7 @@ void HairSwing::build(const Vector<Vector<std::string>>& names, int firstNode)
     worlds = worldMatrices(*model);
     chains->placeAt(worlds);
     tieNeighbours();
-    addShapes(makeBodyRig(*model, firstNode));
+    addShapes(rig, restTurn);
 
     earlier = restPose(*model);
     latest = earlier;
@@ -168,12 +177,12 @@ void HairSwing::track(int node)
         tracked.add(node);
 }
 
-void HairSwing::addShapes(const BodyRig& rig)
+void HairSwing::addShapes(const BodyRig& rig, const Quat& restTurn)
 {
     using enum BodyJoint;
 
-    constexpr auto lowInHead = Vec3 {0.f, 0.015f, 0.015f};
-    constexpr auto highInHead = Vec3 {0.f, 0.08f, 0.015f};
+    auto lowInHead = restTurn * Vec3 {0.f, 0.015f, 0.015f};
+    auto highInHead = restTurn * Vec3 {0.f, 0.08f, 0.015f};
 
     addShape(rig, Head, lowInHead, Head, highInHead, settings.headRadius);
     addShape(rig, Neck, {}, Head, {}, settings.neckRadius);

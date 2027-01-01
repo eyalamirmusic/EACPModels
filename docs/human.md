@@ -248,11 +248,53 @@ morphs.addTo(pose, gaze.applyTo(pose));
 - `FootKeeper` has to be told where the clip holds each foot. `TravellingClip`
   works that out from a clip; without it, use `HumanPerformer`.
 
+### Checking the movement
+
+`LegMotionCheck` (`MotionChecks.h`) finds planted feet that slide and knees that
+jerk, in any animation and for any skeleton, so a test can judge one. Give it
+each step's joint places, and it returns what it finds; `LegMotionLimits` says
+how much is too much. The demo's `--report` prints its findings.
+
+```cpp
+auto rig = makeBodyRig(model);
+auto left = LegMotionCheck {0};
+
+// each step, with where the model's nodes are in the world
+if (auto places = legPlaces(rig, nodeWorlds, 0))
+    check(left.watch(*places, performer.isPlanted(0), time, deltaSeconds).isEmpty());
+
+// at the end, for a foot that still stands
+check(!left.finish());
+```
+
+`BodyChecks.h` judges the whole body, also of any skeleton. Its parts are capsules
+in the world (`Physics::RoundedSegment`), such as a `Ragdoll`'s `getCapsule`, and
+findings name them by index:
+
+- `deepestOverlap` between two bodies, and `deepestOverlapWithin` one, leaving out
+  the pairs of neighbours that always touch. `WorstOverlap` keeps the deepest over
+  time, and when it was. A depth below zero is how far apart they are.
+- `lowestClearance` over the ground, below zero when a part is under it.
+- `seamBetween` two poses, as at a loop's end or between two clips: which joint
+  moves furthest and which turns most, and how much.
+
+```cpp
+auto worst = WorstOverlap {};
+
+// each step
+worst.watch(deepestOverlapWithin(parts, neighbours), time);
+check(lowestClearance(parts)->height > -0.01f);
+
+// at the end
+check(worst.get()->overlap.depth < 0.02f);
+check(seamBetween(model, lastPose, firstPose).distance < 0.005f);
+```
+
 ## Your own character
 
-**At rest** it stands along y, faces +z, has its soles at y = 0, shoes included,
-and is in metres. The soles matter: the height of the ankles over y = 0 is what
-puts the feet on the ground.
+**At rest** it best stands along y, faces +z and has its soles at y = 0, shoes
+included; where it does not, that is worked out (see below). It is in metres. The
+soles matter: the height of the ankles over them is what puts the feet on the ground.
 
 **Joints** are found by name. What is missing is left out.
 
@@ -264,6 +306,28 @@ puts the feet on the ground.
 | `thumb_01_l` to `thumb_03_l`, and `index`, `middle`, `ring`, `pinky` alike | `HandLife`; two fingers or more |
 | `eye_l`, `eye_r` | `LivingGaze`; other names in `gaze.leftEye` and `gaze.rightEye` |
 | `hair_...` | `HairSwing` |
+
+**Other names** for the 22 body joints (the first three rows) are recognised too:
+Mixamo's, Blender Rigify's, Unity's and VRM's, and the plain ones of BVH files.
+Fingers, eyes and hair need the names above. The character still has to rest as
+described here. `findHumanoidBones` says what it found:
+
+```cpp
+auto bones = findHumanoidBones(model);  // bones.naming is BoneNaming::Mixamo, say
+
+if (!bones.canBePosed())
+    report(bones.missingEssentials());  // the pelvis, the head or part of a limb
+
+bones.set(BodyJoint::Head, findNode(model, "Skull"));
+nameBodyNodes(model, bones);            // before anything is made for the model
+```
+
+- The bones must hang from each other as in a body. A Rigify export of the deform
+  bones alone often has the arms and legs loose at the root, and is not recognised:
+  parent them to the spine first.
+- `makeBodyRig` takes the bones as well. Everything else looks for them itself, so
+  after a change by hand use `nameBodyNodes`, which renames the nodes to the names
+  above.
 
 **Eyes and blinks** use morph targets with ARKit's names, in the mesh's
 `targetNames` extras as Blender writes them: `eyeBlink`, `eyeWide`, `eyeLookUp`,
@@ -282,8 +346,44 @@ between chin and shoulders; longer hair wants a lower `hair.frequency` and
 `hair.damping`.
 
 **Clips** may have any names: `play` takes the animation's name. They come from a
-file with the same joint names, which also rests facing +z; proportions may
-differ. Only the 22 body joints are taken from them, not fingers or face. A loop
+file whose joints have any of the names above; proportions may differ. Only the 22
+body joints are taken from them, not fingers or face. The file may rest facing any
+way, with z up, in centimetres, or with its soles away from y = 0, as `BodyFit` and
+`MotionTake` work that out from the joints. `findBodyRest` says what they found:
+
+```cpp
+auto rest = findBodyRest(clips, makeBodyRig(clips));
+
+if (!rest.isFound())
+    report(rest.finding);  // joints are missing, or left and right are swapped
+```
+
+- The clip has to play on the ground that the soles rest on. In some BVH files the
+  hips rest at the origin but move at their real height: lift the rest pose first.
+- The clips' body and the character may rest in different poses, as a T-pose and an
+  A-pose, with straight or bent arms, or with hanging feet. `BodyFit` lays each bone
+  as the performer's lay, with the same roll. It reads the rest poses from the
+  places of the joints, which leaves four things to know:
+  - An arm or a leg that rests bent by 30 degrees or more shows what its joint bends
+    about. One that rests within 10 degrees of straight does not, and is taken to be
+    rolled as in a T-pose with the palms down, or as a straight leg. In between it
+    goes from one to the other. An elbow or a knee that rests bent to the side or
+    backwards counts as straight.
+  - How the palms are turned at rest is read from the roots of the index, middle and
+    little (or ring) fingers, by the names of any of the conventions above. Without
+    them in both files the hands are taken to rest the same way on the forearm.
+  - Without `ball_l` and `ball_r` in both files the feet are taken to rest alike.
+    The toes always are, so they are bent if only one of the two rests on tiptoe.
+  - The spine and the head turn from the character's own bearing. A character that
+    rests with its head turned or its back bent keeps that.
+- `BodyFit`, and so `HumanPerformer`, also takes a character that faces another way
+  at rest, has z up or its soles elsewhere: on a footing of `{}` it stands upright
+  and faces +z. The layers work on such a character by themselves too, on poses that
+  stand along y, as `BodyFit` writes them. `restPose` of a z-up character lies down;
+  `standingRestPose` stands it up. Distances in the settings are still in metres, so
+  a character in centimetres needs scaling first.
+
+A loop
 should begin and end at the same moment of a stride. To mark it in the file, give
 the animation a `loop` in its extras: `[0.25, 2.93]`, in seconds. In Blender that
 is a custom property of the action.

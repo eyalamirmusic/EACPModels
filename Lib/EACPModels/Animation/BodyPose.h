@@ -40,8 +40,10 @@ inline constexpr auto bodyJointCount = 22;
 
 const Array<BodyJoint, bodyJointCount>& bodyJoints();
 
-// The name of the joint's node: "pelvis", "upperarm_l".
+// The name of the joint's node in this library's own characters: "pelvis",
+// "upperarm_l". For others see findHumanoidBones.
 std::string_view nodeNameOf(BodyJoint joint);
+std::optional<BodyJoint> bodyJointNamed(std::string_view nodeName);
 
 // The same joint on the other side; those of the trunk are their own.
 BodyJoint mirrored(BodyJoint joint);
@@ -99,8 +101,12 @@ struct BodyRig
     Array<Vec3, bodyJointCount> positions;
 };
 
-// Looks for the joints from firstNode on, for a character that joined a model
-// others are in (see AppendedIndices).
+struct HumanoidBones;
+
+BodyRig makeBodyRig(const Model& model, const HumanoidBones& bones);
+
+// With the bones that findHumanoidBones finds from firstNode on, for a character
+// that joined a model others are in (see AppendedIndices).
 BodyRig makeBodyRig(const Model& model, int firstNode = 0);
 
 struct BodyPlaces

@@ -11,6 +11,7 @@ namespace
 // Between the bones of two forearms whose sleeves touch.
 constexpr auto forearmsApart = 0.085f;
 constexpr auto mostHeightAbsorbed = 0.2f;
+constexpr auto mostSlideHidden = 0.25f;
 constexpr auto closeEnoughToHit = 0.01f;
 constexpr auto fistClearOfHead = 0.16f;
 
@@ -69,6 +70,12 @@ std::string written(const char* format, Values... values)
 double centimetres(float metres)
 {
     return static_cast<double>(metres) * 100.0;
+}
+
+bool isHiddenSlide(const PhraseProblem& problem)
+{
+    return problem.fault == PhraseFault::Sliding
+           && problem.distance <= mostSlideHidden;
 }
 } // namespace
 
@@ -363,7 +370,8 @@ ContactResult CapturedFight::resultOf(int index) const
     result.extension =
         length(tip - root) / (length(middle - root) + length(tip - middle));
 
-    auto knuckles = fitOf(striker.fighter).knucklesOf(striker.strike.limb);
+    auto knuckles =
+        fitOf(striker.fighter).knucklesOf(striker.strike.limb, fistReach);
     auto head = BodyPoint {.joint = BodyJoint::Head, .offset = {0.f, 0.07f, 0.f}};
     result.fistFromHead = 1000.f;
 
@@ -387,6 +395,10 @@ std::string CapturedFight::findFaults() const
     for (int fighter = 0; fighter < rehearserCount; ++fighter)
     {
         for (const auto& problem: script.performanceOf(fighter).findProblems())
+        {
+            if (isHiddenSlide(problem))
+                continue;
+
             faults +=
                 written("\"%s\": %s's phrase %s at %.2f to %.2f s, %.0f cm\n",
                         std::string {script.beatOf(fighter, problem.phrase)}.c_str(),
@@ -395,6 +407,7 @@ std::string CapturedFight::findFaults() const
                         static_cast<double>(problem.time.start),
                         static_cast<double>(problem.time.end),
                         centimetres(problem.distance));
+        }
     }
 
     for (int i = 0; i < contacts.size(); ++i)

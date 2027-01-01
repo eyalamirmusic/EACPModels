@@ -149,6 +149,9 @@ MotionTake::MotionTake(const Model& libraryToPlay, int animationIndex)
     , rig(makeBodyRig(libraryToPlay))
     , rest(restPose(libraryToPlay))
 {
+    standing = findBodyRest(*library, rig);
+    rig = standing.rigInBody(rig);
+
     if (animationIndex >= 0 && animationIndex < library->animations.size())
     {
         const auto& played = library->animations[animationIndex];
@@ -175,7 +178,7 @@ void MotionTake::trackFootings()
     auto steps =
         std::max(static_cast<int>(std::ceil(duration * footingsPerSecond)), 1);
     auto step = duration / static_cast<float>(steps);
-    auto standing = rig.rotationOf(BodyJoint::Pelvis).inverse();
+    auto fromRest = rig.rotationOf(BodyJoint::Pelvis).inverse();
     auto pose = rest;
     auto shaper = PoseShaper {*library, pose};
     auto path = Vector<Footing> {};
@@ -184,9 +187,10 @@ void MotionTake::trackFootings()
     for (int i = 0; i <= steps; ++i)
     {
         applyChannels(pose, played, moving, static_cast<float>(i) * step);
-        auto place = shaper.positionOf(pelvis);
+        auto place = standing.placeInBody(shaper.positionOf(pelvis));
         path.add({.position = {place.x, 0.f, place.z}});
-        headings.add(headingOfHips(shaper.rotationOf(pelvis) * standing));
+        headings.add(headingOfHips(standing.turnInBody(shaper.rotationOf(pelvis))
+                                   * fromRest));
     }
 
     auto continuous = continuousHeadings(headings);
@@ -240,14 +244,14 @@ BodyMoment MotionTake::at(float time, TakeSide side) const
     for (auto joint: bodyJoints())
     {
         if (rig.has(joint))
-            moment.body.turnOf(joint) =
-                normalize(unturned * shaper.rotationOf(rig.nodeOf(joint))
-                          * rig.rotationOf(joint).inverse());
+            moment.body.turnOf(joint) = normalize(
+                unturned * standing.turnInBody(shaper.rotationOf(rig.nodeOf(joint)))
+                * rig.rotationOf(joint).inverse());
     }
 
     if (rig.has(BodyJoint::Pelvis))
-        moment.body.pelvis =
-            moment.footing.toLocal(shaper.positionOf(rig.nodeOf(BodyJoint::Pelvis)));
+        moment.body.pelvis = moment.footing.toLocal(
+            standing.placeInBody(shaper.positionOf(rig.nodeOf(BodyJoint::Pelvis))));
 
     if (side == TakeSide::Mirrored)
         return {.footing = mirrored(moment.footing), .body = mirrored(moment.body)};

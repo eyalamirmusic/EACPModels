@@ -111,7 +111,7 @@ private:
 
     void build(const Vector<Vector<std::string>>& names, int firstNode);
     void tieNeighbours();
-    void addShapes(const BodyRig& rig);
+    void addShapes(const BodyRig& rig, const Quat& restTurn);
     void addShape(const BodyRig& rig,
                   BodyJoint from,
                   const Vec3& fromOffset,

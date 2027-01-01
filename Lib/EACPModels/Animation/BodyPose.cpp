@@ -1,5 +1,6 @@
 #include "BodyPose.h"
 
+#include "HumanoidBones.h"
 #include "PoseShaper.h"
 
 namespace EACPModels
@@ -14,17 +15,6 @@ constexpr auto bodyNodeNames = Array<std::string_view, bodyJointCount> {
     "ball_l",     "ball_r"};
 
 constexpr auto firstSidedJoint = static_cast<int>(BodyJoint::LeftClavicle);
-
-int nodeNamedFrom(const Model& model, int firstNode, std::string_view name)
-{
-    for (int i = firstNode; i < model.nodes.size(); ++i)
-    {
-        if (model.nodes[i].name == name)
-            return i;
-    }
-
-    return -1;
-}
 
 Quat mirroredTurn(const Quat& turn)
 {
@@ -55,6 +45,17 @@ const Array<BodyJoint, bodyJointCount>& bodyJoints()
 std::string_view nodeNameOf(BodyJoint joint)
 {
     return bodyNodeNames[static_cast<int>(joint)];
+}
+
+std::optional<BodyJoint> bodyJointNamed(std::string_view nodeName)
+{
+    for (auto joint: bodyJoints())
+    {
+        if (nodeNameOf(joint) == nodeName)
+            return joint;
+    }
+
+    return {};
 }
 
 BodyJoint mirrored(BodyJoint joint)
@@ -147,13 +148,18 @@ Footing mirrored(const Footing& footing)
 
 BodyRig makeBodyRig(const Model& model, int firstNode)
 {
+    return makeBodyRig(model, findHumanoidBones(model, firstNode));
+}
+
+BodyRig makeBodyRig(const Model& model, const HumanoidBones& bones)
+{
     auto rig = BodyRig {};
     auto pose = restPose(model);
     auto rest = PoseShaper {model, pose};
 
     for (int i = 0; i < bodyJointCount; ++i)
     {
-        auto node = nodeNamedFrom(model, firstNode, bodyNodeNames[i]);
+        auto node = bones.nodes[i] < model.nodes.size() ? bones.nodes[i] : -1;
         rig.nodes[i] = node;
 
         if (node >= 0)

@@ -1,7 +1,7 @@
 #include "HandLife.h"
 
-#include "BodyPose.h"
 #include "BoneTurns.h"
+#include "HumanoidBones.h"
 
 #include <algorithm>
 #include <cmath>
@@ -169,11 +169,12 @@ HandLife::HandLife(const Model& modelToMove,
 {
     auto pose = restPose(modelToMove);
     auto rest = PoseShaper {modelToMove, pose};
+    auto bones = findHumanoidBones(modelToMove, firstNode);
 
     for (auto side: {HandSide::Left, HandSide::Right})
     {
         auto& hand = handOn(side);
-        hand = makeHand(rest, side, firstNode);
+        hand = makeHand(rest, bones, side, firstNode);
         addDifferences(hand, side, seed);
     }
 
@@ -181,15 +182,16 @@ HandLife::HandLife(const Model& modelToMove,
     settle();
 }
 
-HandLife::Hand
-    HandLife::makeHand(const PoseShaper& rest, HandSide side, int firstNode) const
+HandLife::Hand HandLife::makeHand(const PoseShaper& rest,
+                                  const HumanoidBones& bones,
+                                  HandSide side,
+                                  int firstNode) const
 {
     auto isLeft = side == HandSide::Left;
-    auto named = [&](BodyJoint joint)
-    { return fingerNodeNamed(*model, firstNode, nodeNameOf(joint)); };
 
     auto hand = Hand {};
-    auto wristNode = named(isLeft ? BodyJoint::LeftHand : BodyJoint::RightHand);
+    auto wristNode =
+        bones.nodeOf(isLeft ? BodyJoint::LeftHand : BodyJoint::RightHand);
 
     if (wristNode < 0)
         return hand;
@@ -230,7 +232,7 @@ HandLife::Hand
 
     hand.node = wristNode;
     hand.shoulder =
-        named(isLeft ? BodyJoint::LeftUpperArm : BodyJoint::RightUpperArm);
+        bones.nodeOf(isLeft ? BodyJoint::LeftUpperArm : BodyJoint::RightUpperArm);
 
     auto intoHand = rest.rotationOf(wristNode).inverse();
     hand.palm = intoHand * palm->palm;

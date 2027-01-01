@@ -100,9 +100,11 @@ struct PlayOptions
 // clip starts from there; out of the limits of StanceSettings, one foot takes one
 // slow step to where the clip has it beside the other.
 //
-// The character's joints, and those of the library of clips, carry the names of
-// nodeNameOf, and both rest facing +z; what either lacks is left out. Keeps the
-// character and the library, which must outlive it.
+// The joints of the character and of the library of clips are found as
+// findHumanoidBones does; what either lacks is left out. Both may rest in any way
+// that BodyFit takes: whichever way the character rests, it stands upright, and a
+// heading of 0 faces +z, before the first clip too. Keeps the character and the
+// library, which must outlive it.
 class HumanPerformer
 {
 public:
@@ -148,6 +150,7 @@ public:
     void advance(float deltaSeconds);
 
     // In the space of the character's model, with the weights of its morph targets.
+    // It stands upright there and faces +z, even if the model rests another way.
     const Pose& getPose() const { return pose; }
     // The same pose where the character is in the world, ready to draw. Nodes
     // before firstNode stay as they are.

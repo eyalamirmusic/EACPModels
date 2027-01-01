@@ -1,5 +1,7 @@
 #include "ArmBalance.h"
 
+#include "BodyRest.h"
+
 #include "../Physics/Rotations.h"
 
 #include <algorithm>
@@ -33,7 +35,7 @@ float evenedBy(float own, float other, float amount)
 
 ArmBalance::ArmBalance(const Model& modelToMove, int firstNode)
     : model(&modelToMove)
-    , rig(makeBodyRig(modelToMove, firstNode))
+    , rig(makeStandingRig(modelToMove, firstNode))
 {
     using enum BodyJoint;
 

@@ -3,6 +3,7 @@
 #include "Rotations.h"
 
 #include "../Animation/Hierarchy.h"
+#include "../Animation/HumanoidBones.h"
 #include "../Animation/PoseShaper.h"
 #include "../Scene/SceneBuilding.h"
 
@@ -71,9 +72,16 @@ std::optional<Vector<RestBone>> restBonesOf(const Model& model,
                                             const Mat4& placement,
                                             int firstNode)
 {
+    auto body = findHumanoidBones(model, firstNode);
+    auto nodeNamed = [&](std::string_view name)
+    {
+        auto joint = bodyJointNamed(name);
+        return joint ? body.nodeOf(*joint) : findNode(model, name, firstNode);
+    };
+
     auto nodes = Vector<int> {};
     for (auto& bone: description.bones)
-        nodes.add(findNode(model, bone.joint, firstNode));
+        nodes.add(nodeNamed(bone.joint));
 
     if (nodes.empty() || nodes[0] < 0)
         return std::nullopt;
@@ -88,9 +96,7 @@ std::optional<Vector<RestBone>> restBonesOf(const Model& model,
     {
         auto& described = description.bones[i];
         auto node = nodes[i];
-        auto start = described.start.empty()
-                         ? node
-                         : findNode(model, described.start, firstNode);
+        auto start = described.start.empty() ? node : nodeNamed(described.start);
         if (node < 0 || start < 0)
             return std::nullopt;
 
@@ -102,7 +108,7 @@ std::optional<Vector<RestBone>> restBonesOf(const Model& model,
         auto segment = RestSegment {.start = positionOf(start), .end = {}};
         if (!described.end.empty())
         {
-            auto end = findNode(model, described.end, firstNode);
+            auto end = nodeNamed(described.end);
             if (end < 0)
                 return std::nullopt;
             segment.end = positionOf(end);
