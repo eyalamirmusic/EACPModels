@@ -13,8 +13,9 @@ namespace EACPModels::Blocks
 // in YCoCg (so what was uncovered or changed cannot ghost), then blended
 // with the current frame, each side weighted by 1 / (1 + its luma) so a lone
 // bright sample cannot flicker. Without a history, or where the history
-// falls off the screen, the current frame alone. Prepare it into an
-// RGBA16Float target with no blending.
+// falls off the screen, the current frame alone. Near a dithered surface
+// (ditheredCoverage) the current frame has a weight of its own. Prepare it into
+// an RGBA16Float target with no blending.
 struct TemporalResolveProgram final : ComposedProgram
 {
     TemporalResolveProgram();
@@ -35,7 +36,8 @@ struct TemporalResolveProgram final : ComposedProgram
     // xy: a texel in uv, zw: the size in texels.
     GPU::Uniform<GPU::Float4> texelSize;
 
-    // x: the current frame's weight, y: 1 with a history to read, 0 without.
+    // x: the current frame's weight, y: 1 with a history to read, 0 without,
+    // z: the current frame's weight near a dithered surface, w: the KeptDepth.
     GPU::Uniform<GPU::Float4> parameters;
 };
 } // namespace EACPModels::Blocks

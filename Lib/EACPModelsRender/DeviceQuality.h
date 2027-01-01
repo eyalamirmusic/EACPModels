@@ -36,6 +36,12 @@ inline constexpr auto reducedRenderPixelBudget =
 // grid held to Blocks::mobileTraceMemoryBudget).
 Blocks::TracedLightingSettings tracedLightingFor(DeviceQuality quality);
 
+// For a view that shows a person: skin that light spreads under, soft hair, hair
+// colours that stay true, contact shadows, and no shader that D3D12 compiles at
+// first use. Needs a view of one sample. The exposure and the light of the
+// environment are the scene's to choose.
+RenderOptions personRenderOptions(DeviceQuality quality = qualityForThisDevice());
+
 // The trace grid and its tracedLightingBytes for a Reduced frame of
 // reducedRenderWidth x reducedRenderHeight; empty where the budget cannot
 // hold a sensible grid.

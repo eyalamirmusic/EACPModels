@@ -18,15 +18,16 @@ DepthOfField& DepthOfField::operator=(DepthOfField&&) noexcept = default;
 
 bool DepthOfField::render(GPU::Frame& frame,
                           const GPU::Texture& scene,
-                          const GPU::Texture& motion,
-                          const DepthOfFieldSettings& settings)
+                          const GPU::Texture& depthImage,
+                          const DepthOfFieldSettings& settings,
+                          FocusDepth focusDepth)
 {
     hasResult = false;
 
     auto width = scene.width();
     auto height = scene.height();
 
-    if (!settings.enabled || width <= 0 || height <= 0 || !motion.isValid())
+    if (!settings.enabled || width <= 0 || height <= 0 || !depthImage.isValid())
         return false;
 
     if (!program)
@@ -56,7 +57,7 @@ bool DepthOfField::render(GPU::Frame& frame,
         return false;
 
     program->sceneImage = scene;
-    program->motionImage = motion;
+    program->depthImage = depthImage;
     program->texelSize = Vec4 {1.f / static_cast<float>(width),
                                1.f / static_cast<float>(height),
                                static_cast<float>(width),
@@ -64,7 +65,7 @@ bool DepthOfField::render(GPU::Frame& frame,
     program->lens = Vec4 {circleOfConfusionScale(settings, height),
                           settings.focusDistance,
                           std::max(settings.maxRadiusPixels, 0.f),
-                          0.f};
+                          focusDepth == FocusDepth::TemporalHistory ? 1.f : 0.f};
 
     {
         auto descriptor = GPU::RenderPassDescriptor {};

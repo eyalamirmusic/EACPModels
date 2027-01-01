@@ -74,8 +74,9 @@ Made in Blender for this repository:
   Vesper's hair and the Wardens' masks are own work, made by the scripts and
   exported as above, on the two base bodies below. Vesper keeps her body's
   face, hands, skin texture, eyes, brows and lashes; the Wardens keep only
-  their body's skeleton. No motion capture is used: the fight is animated by
-  the app's own code.
+  their body's skeleton. The files hold no motion capture: the app's own code
+  animates the fight, and the captured takes it can play instead are in
+  `OverclockMoves.glb`, which is under other terms (below).
 - `src/OverclockStreetLight.py`, `src/OverclockVesperLight.py` and
   `src/OverclockWardenLight.py` run the same scripts lighter for the web and
   phones, `OverclockStreetLight.glb`, `OverclockVesperLight.glb` and
@@ -88,11 +89,60 @@ Made in Blender for this repository:
   (<https://static.makehumancommunity.org/about/license.html>). The add-on's
   own code is GPL; none of it is in this repository, nor is the script that ran
   it, so these two files cannot be rebuilt from here.
+- `src/HumanBase.py`, `Human.glb` and, lighter for the web and phones,
+  `HumanLight.glb`: the realistic human, an original character. Her skin, eyes, brows, lashes, hair and clothes, with their
+  textures, are own work, made by that script and the ones beside it
+  (`HumanHead.py`, `HumanSkin.py`, `HumanEyes.py`, `HumanHair.py`,
+  `HumanHairAtlas.py`, `HumanClothes.py`, `HumanClothesPatterns.py`,
+  `HumanClothesDrape.py`, `HumanClothesPaint.py` and `HumanPacking.py`).
+  They start from these files, which are not in this repository
+  (`HumanBase.py` says where to put them and checks their hashes):
+  - MPFB 2.0.18, the MakeHuman community's Blender add-on
+    (<https://extensions.blender.org/add-ons/mpfb/>), used as a tool to make
+    the body. Its base mesh, body targets and rigs are core assets, CC0 as
+    above; its own code is GPL, and none of it is shipped.
+  - The MakeHuman system assets, CC0
+    (<https://files.makehumancommunity.org/asset_packs/makehuman_system_assets/>):
+    the teeth and the tongue with their textures, and one skin texture, which
+    guides the painted skin at the hairline, hands and feet.
+  - Faceunits 01 by Mika Suominen, CC0
+    (<https://files.makehumancommunity.org/functional/>): the 52 face shapes,
+    reworked here around the eyes and the lips.
+
+  `Human.glb` was exported with Blender 5.3.0 and `HumanLight.glb` with 5.3.1,
+  both without recorded provenance.
 - `ShadingSampler-Quantized.glb`, `-Compact.glb`, `-Bare.glb`,
   `-Meshopt.glb`, `TwoBoneRig-Compact.glb` and `LitRoom-Compact.glb`: the
   same scenes exported with `export_gltf.py`'s compact options
   (`COMPACT_VARIANTS` in `Tools/blender/rebuild_assets.py`), for the
   importer's round-trip tests (Blender 5.3.1).
+
+## Under another license
+
+- `HumanMoves.glb`: everyday movements for a human, **not CC0**. Its motion is
+  from The 100STYLE Dataset - Ian Mason
+  (<https://zenodo.org/records/8127870>,
+  <https://www.ianxmason.com/100style/>), licensed under Creative Commons
+  Attribution 4.0 International, CC BY 4.0
+  (<https://creativecommons.org/licenses/by/4.0/>). Changes made: the clips
+  were trimmed from longer takes, turned to start facing ahead, and retargeted
+  to another skeleton. `src/HumanMoves.json` lists them,
+  `Tools/mocap/fetch_100style.py` downloads the takes, which are not in this
+  repository, and `src/HumanMoves.py` makes the file (Blender 5.3.1). Anyone who
+  shares it, or an app with it, has to keep this credit.
+- `OverclockMoves.glb`: fighting moves for the Overclock demo, **not CC0**. Its
+  motion is from the CMU Graphics Lab Motion Capture Database
+  (<http://mocap.cs.cmu.edu>), in Bruce Hahne's (cgspeed) BVH conversion, on
+  which he places no further restrictions. The data used in this project was
+  obtained from mocap.cs.cmu.edu. The database was created with funding from
+  NSF EIA-0196217. CMU allows the data in commercial products, but it may not
+  be resold directly, even in converted form, and that includes this file.
+  Changes made: the takes were reduced to 60 frames a second and retargeted to
+  another skeleton.
+  `src/OverclockMoves.json` lists them, `Tools/mocap/fetch_cmu.py` downloads
+  them from a mirror (<https://github.com/una-dinosauria/cmu-mocap>), as they
+  are not in this repository, and `src/OverclockMoves.py` makes the file
+  (Blender 5.3.0). Please keep this credit when sharing it, or an app with it.
 
 ## CC0 1.0 Universal Summary
 

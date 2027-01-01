@@ -9,6 +9,17 @@
 // history.
 namespace EACPModels::Blocks
 {
+enum class KeptDepth
+{
+    // 1 in alpha.
+    None,
+    // One over the view depth, averaged over the frames as the colour is.
+    Mean,
+    // One over the view depth of the closest surface of late, until none is as
+    // close nearby: what a thin strand covers now and then is as sharp as it.
+    Nearest
+};
+
 struct TemporalSettings final
 {
     bool operator==(const TemporalSettings&) const = default;
@@ -27,6 +38,10 @@ struct TemporalSettings final
     // which wins back the detail the history's blend softens: 0 draws no
     // pass and gives the resolve as it is, 1 is the strongest.
     float sharpness = 0.f;
+
+    // What the history's alpha holds. DepthOfField reads a depth there (FocusDepth)
+    // where one frame's own has the pattern of a dithered surface.
+    KeptDepth keptDepth = KeptDepth::None;
 };
 
 // The radical inverse of index in base: 0.5, 0.25, 0.75, 0.125... for base 2

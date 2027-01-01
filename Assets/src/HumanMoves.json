@@ -1,0 +1,92 @@
+{
+  "source": "The 100STYLE Dataset - Ian Mason",
+  "page": "https://zenodo.org/records/8127870",
+  "license": "CC BY 4.0, https://creativecommons.org/licenses/by/4.0/",
+  "archive": "https://zenodo.org/api/records/8127870/files/100STYLE.zip/content",
+  "archiveBytes": 1468515354,
+  "files": [
+    {
+      "member": "100STYLE/Frame_Cuts.csv",
+      "sha256": "e3c1d2beab6486e083622cef6a5402fe9b20edc75a9963ea30675c67ec29ee82"
+    },
+    {
+      "member": "100STYLE/Neutral/Neutral_ID.bvh",
+      "sha256": "71aead2e3246bdb47a5b839cb3e60e0574e9a1a046c071cc147e2922a35f259f"
+    },
+    {
+      "member": "100STYLE/Neutral/Neutral_FW.bvh",
+      "sha256": "2f28800baa299547c42c257d1c926172542a1e69b46a3d3e6aa0aded0e9b40f6"
+    },
+    {
+      "member": "100STYLE/Neutral/Neutral_TR1.bvh",
+      "sha256": "11e5f654daae97e3cc80432a7a89965749337b32571cad6ad71a1d1e6e8ff746"
+    },
+    {
+      "member": "100STYLE/Neutral/Neutral_SW.bvh",
+      "sha256": "07225ded6df11c4eb97a7b42e6121a9e985ae7e8d0f56f9ca971429f9c507ad9"
+    }
+  ],
+  "clips": [
+    {
+      "name": "idle",
+      "take": "Neutral_ID",
+      "from": 7.1,
+      "to": 27.1,
+      "loop": {
+        "from": 1.0,
+        "to": 18.0
+      },
+      "description": "Stands calmly with the arms hanging and both feet still. The arms settle during the first second and begin to lift in the last tenth."
+    },
+    {
+      "name": "walk",
+      "take": "Neutral_FW",
+      "from": 8.4,
+      "to": 11.8,
+      "facingOver": 1.35,
+      "loop": {
+        "from": 0.25,
+        "to": 2.93
+      },
+      "description": "Walks straight ahead for two and a half strides, the longest straight walk in the takes used. The loop is two strides, in seconds of the clip: its ends are 2 cm apart per joint on average and 4.5 degrees in heading."
+    },
+    {
+      "name": "walk_start_ahead",
+      "take": "Neutral_TR1",
+      "from": 14.6,
+      "to": 16.3,
+      "description": "Walks ahead out of a brief halt that ends steps backwards, so it begins leaning forward with the feet moving, not from a settled stand."
+    },
+    {
+      "name": "walk_start_left",
+      "take": "Neutral_FW",
+      "from": 98.55,
+      "to": 101.7,
+      "description": "From a short stand, turns left by about 90 degrees on the spot and walks."
+    },
+    {
+      "name": "walk_stop",
+      "take": "Neutral_FW",
+      "from": 96.1,
+      "to": 98.75,
+      "facingOver": 1.35,
+      "description": "Walks straight ahead and comes to a stand, which lasts a few tenths of a second before the body begins to turn left."
+    },
+    {
+      "name": "walk_turn_left",
+      "take": "Neutral_FW",
+      "from": 30.7,
+      "to": 36.2,
+      "facingOver": 1.2,
+      "description": "Walks, turns left by about 100 degrees in a few steps and walks on."
+    },
+    {
+      "name": "walk_turn_right",
+      "take": "Neutral_FW",
+      "from": 16.2,
+      "to": 21.0,
+      "facingOver": 1.2,
+      "description": "Walks, turns right by about 100 degrees in a few steps and walks on."
+    }
+  ]
+}

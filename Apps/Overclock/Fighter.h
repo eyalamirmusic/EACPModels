@@ -72,6 +72,16 @@ struct Placement
     Vec3 trail {};
 };
 
+// A fighter at one moment of captured motion: the placement stands on the
+// take's footing, which the body is relative to.
+struct CapturedMoment
+{
+    Placement placement {};
+    BodyPose body {};
+    // From 0 for a flat hand to 1 for a fist.
+    float fists = 1.f;
+};
+
 enum Side
 {
     Left,
@@ -99,7 +109,10 @@ public:
     // The character whose nodes start at firstNode, rigged under rigName.
     Fighter(const Model& modelToPose, int firstNode, std::string_view rigName);
 
+    // Both want the character at rest in the pose.
     void apply(Pose& pose, const Placement& placement, const Stance& stance) const;
+    // The fit is from the take's library to this character.
+    void apply(Pose& pose, const BodyFit& fit, const CapturedMoment& moment) const;
 
     // In the world, once the pose has been applied.
     Vec3 spotAt(Pose& pose, Spot spot) const;
@@ -178,6 +191,12 @@ private:
     Vec3 ankleFor(const Stance::Foot& foot, Side side) const;
     void curlFingers(Pose& pose, float amount) const;
     void rollHand(PoseShaper& shaper, Side side, float roll) const;
+    // Shares the roll the hand has with the forearm's skin.
+    void followHand(PoseShaper& shaper, Side side) const;
+    // What the posed bones carry with them, and then where the fighter stands.
+    void dressAndPlace(Pose& pose,
+                       PoseShaper& shaper,
+                       const Placement& placement) const;
     void plantFoot(PoseShaper& shaper, const Stance::Foot& foot, Side side) const;
     ThighSwing followThigh(Pose& pose, PoseShaper& shaper, Side side) const;
     void hangCloth(PoseShaper& shaper,
@@ -217,6 +236,9 @@ private:
     Quat standingRig;
     Quat standingPelvis;
     std::array<Quat, 2> standingThighs;
+    std::array<Quat, 2> standingForearms;
+    std::array<Quat, 2> standingHands;
+    std::array<Vec3, 2> forearmsAlong;
     float fistLength = 0.09f;
     Vector<FingerJoint> fingers;
     Vector<LooseBone> looseBones;

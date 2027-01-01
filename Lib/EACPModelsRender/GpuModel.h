@@ -27,6 +27,11 @@ struct GpuVertex
     Vec4 colour {1.f, 1.f, 1.f, 1.f};
     GPU::UInt16x4 joints;
     Vec4 weights;
+
+    // vertexCurvatures' in the rest pose, for skin to wrap light by, or
+    // eyeTilts' for an eye to tell which way it looks; 0 on every other
+    // material.
+    float curvature = 0.f;
 };
 
 // One morph target's deltas for one vertex, as PbrShader reads them: record
@@ -141,6 +146,11 @@ struct GpuMaterialExtensions
 
     // EACP_materials_height: metres from white (the surface) to black.
     float heightScale = 0.f;
+
+    // EACP_materials_detail. Its tiling is in the uvTransform of its map.
+    float detailStrength = 0.f;
+
+    SurfaceSettings surface;
 
     Array<GpuTextureSlot, materialMapCount> maps;
 

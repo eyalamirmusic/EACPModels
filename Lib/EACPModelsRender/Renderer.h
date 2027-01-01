@@ -13,6 +13,7 @@
 #include "PbrEnvironment.h"
 #include "Shadows/ShadowRenderer.h"
 #include "Shadows/ShadowSettings.h"
+#include "Skin/SkinLayers.h"
 #include "Tonemap.h"
 #include "Tracing/TracingSwitch.h"
 #include "Transmission/SceneColour.h"
@@ -120,6 +121,30 @@ struct RenderOptions
     // energy compensation). Off by default, which keeps the single-scatter
     // look the goldens were drawn with.
     bool multiscatterSpecular = false;
+
+    // How many of the scene's units make a metre: 1 as glTF has it, 100 for a
+    // scene in centimetres. It sizes what a material gives in metres, such as
+    // how far skin spreads light. A node's or an instance's scale needs no
+    // change here.
+    float worldUnitsPerMetre = 1.f;
+
+    // Hair (SurfaceModel::Hair) without its second, coloured highlight and with
+    // a coarser shadow of its own, for phones and the web. Unset, it goes by
+    // qualityForThisDevice().
+    std::optional<bool> reducedHair;
+
+    // Hashed hair (HairAlpha::Hashed) is cut out by its plain cutoff while eacp's
+    // compute upscaler runs, whose short history leaves the hash's dots in the
+    // picture; the platform's own upscaler averages them. Unset, it goes by
+    // qualityForThisDevice(): on at Reduced.
+    std::optional<bool> plainHairUnderFallbackUpscaler;
+
+    // Light spreads under opaque skin (SurfaceModel::Skin) in screen space, as
+    // wide as its scatter radius, in place of wrapping around its curves: softer
+    // shadow edges, with the pores and the shine as sharp as before. It needs a
+    // single-sampled scene, as temporal antialiasing and upscaling draw; with
+    // MSAA the light wraps. Unset, it goes by qualityForThisDevice().
+    std::optional<bool> skinDiffusion;
 
     // Parallax occlusion mapping for the materials with a height map
     // (EACP_materials_height), in the scene and the G-buffer; off draws
@@ -545,8 +570,8 @@ struct Renderer
     // The auto-exposure the last render() measured; no result while it is off.
     const Blocks::AutoExposure& autoExposure() const;
 
-    // Every scene, G-buffer and tonemap pipeline prepared so far, one entry
-    // each: what an app's self-check reads to see that the variants it draws
+    // Every scene, G-buffer, shadow and tonemap pipeline prepared so far, one
+    // entry each: what an app's self-check reads to see that the variants it draws
     // with came precompiled where the build has eacp-models-render-shaders.
     Vector<ProgramPrecompilation> describePrecompilation() const;
 
@@ -574,7 +599,10 @@ private:
     {
         everything,
         beforeCopy,
-        afterCopy
+        afterCopy,
+
+        // The skin whose light spreads, alone, into SkinLayers' targets.
+        skinLayers
     };
 
     // inSteps, one a frame, for a probe that no frame reflects yet.
@@ -594,6 +622,7 @@ private:
         GPU::BlendMode blendMode = GPU::BlendMode::None;
         bool depthWrite = true;
         PbrShadingRate shadingRate = PbrShadingRate::PerPixel;
+        PbrOutput output = PbrOutput::Colour;
         PbrFeatures features;
 
         bool operator==(const PipelineKey&) const = default;
@@ -822,6 +851,15 @@ private:
                       const SceneColourPyramid* scene,
                       int transmissionLayer);
 
+    // Draws the frame's skin apart and spreads its light; false, with the skin
+    // left to the scene pass, where there is none or the frame asks for none.
+    bool drawSkinLayers(GPU::Frame& frame,
+                        const GpuModel& model,
+                        const SceneCamera& camera,
+                        const RenderOptions& options,
+                        const ModelDeformation& deformation,
+                        const GPU::Texture& target);
+
     Vector<PipelineEntry> pipelines;
     std::optional<GPU::Texture> hdrTexture;
     HdrTargetKey hdrKey;
@@ -829,6 +867,14 @@ private:
     // The weight render()'s scene is stored with (compressForResolve), 0
     // outside render() and without a luma-weighted resolve.
     float resolveWeight = 0.f;
+
+    // The frame hashed hair is cut out for, where a temporal resolve that
+    // averages its pattern follows.
+    std::optional<int> hairAlphaFrame;
+
+    // Whether the last render() asked for a temporal resolve or upscaling that
+    // could not run, which leaves each frame's own pattern in the picture.
+    bool temporalResolveFailed = false;
     std::optional<GPU::Texture> expandedTexture;
     OwningPointer<ResolveExpandShader> expandShader;
     struct TonemapEntry
@@ -868,8 +914,14 @@ private:
     // Within a frame, the motion of its solid surfaces alone, which the scene
     // pass's depth starts from; null where it should start empty.
     const GPU::Texture* solidMotion = nullptr;
+    SkinLayers skinLayers;
+    // Whether this frame's scene pass takes its skin from skinLayers.
+    bool skinDrawnApart = false;
     Blocks::TemporalAntialiasing temporal;
     Blocks::TemporalUpscaling upscaler;
+    // Under the upscaler, which keeps no depth: a resolve of the small scene, for
+    // the depth that depth of field reads where there is hashed hair.
+    Blocks::TemporalAntialiasing focusDepth;
     Blocks::AutoExposure exposureChain;
     PreviousFrame previousFrame;
 

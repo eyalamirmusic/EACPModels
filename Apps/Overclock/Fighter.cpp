@@ -13,6 +13,9 @@ constexpr auto upward = Vec3 {0.f, 1.f, 0.f};
 constexpr auto leftward = Vec3 {1.f, 0.f, 0.f};
 constexpr auto ahead = Vec3 {0.f, 0.f, 1.f};
 
+// Of the hand's roll, what the skin halfway along the forearm turns by.
+constexpr auto forearmShare = 0.6f;
+
 Quat turnedLeft(float radians)
 {
     return Quat::fromAxisAngle(upward, radians);
@@ -162,6 +165,11 @@ Fighter::Fighter(const Model& modelToPose, int firstNode, std::string_view rigNa
         auto upperArm = rest.positionOf(elbow) - rest.positionOf(shoulder);
         arms[side] = makeLimb(
             model, shoulder, elbow, wrist, normalize(cross(upperArm, ahead)));
+
+        standingForearms[side] = rest.rotationOf(elbow);
+        standingHands[side] = rest.rotationOf(wrist);
+        forearmsAlong[side] =
+            normalize(rest.positionOf(wrist) - rest.positionOf(elbow));
 
         feet[side] = boneNamed("foot", side);
         toes[side] = boneNamed("ball", side);
@@ -394,8 +402,6 @@ void Fighter::bendTrunk(PoseShaper& shaper, const Stance& stance) const
 
 void Fighter::rollHand(PoseShaper& shaper, Side side, float roll) const
 {
-    constexpr auto forearmShare = 0.6f;
-
     const auto& arm = arms[side];
     auto along =
         normalize(shaper.positionOf(arm.end) - shaper.positionOf(arm.lower));
@@ -403,6 +409,17 @@ void Fighter::rollHand(PoseShaper& shaper, Side side, float roll) const
     shaper.turn(forearmTwists[side],
                 Quat::fromAxisAngle(along, inward * forearmShare));
     shaper.turn(arm.end, Quat::fromAxisAngle(along, inward));
+}
+
+void Fighter::followHand(PoseShaper& shaper, Side side) const
+{
+    const auto& arm = arms[side];
+    auto forearm = shaper.rotationOf(arm.lower) * standingForearms[side].inverse();
+    auto hand = shaper.rotationOf(arm.end) * standingHands[side].inverse();
+    auto roll = rollAbout(forearm.inverse() * hand, forearmsAlong[side]);
+    shaper.turn(
+        forearmTwists[side],
+        Quat::fromAxisAngle(forearm * forearmsAlong[side], roll * forearmShare));
 }
 
 Vec3 Fighter::ankleFor(const Stance::Foot& foot, Side side) const
@@ -537,7 +554,25 @@ void Fighter::apply(Pose& pose,
     rollHand(shaper, Left, stance.leftRoll);
     rollHand(shaper, Right, stance.rightRoll);
     curlFingers(pose, stance.fists);
+    dressAndPlace(pose, shaper, placement);
+}
 
+void Fighter::apply(Pose& pose,
+                    const BodyFit& fit,
+                    const CapturedMoment& moment) const
+{
+    auto shaper = PoseShaper {model, pose};
+    fit.write(pose, moment.body, {});
+    followHand(shaper, Left);
+    followHand(shaper, Right);
+    curlFingers(pose, moment.fists);
+    dressAndPlace(pose, shaper, moment.placement);
+}
+
+void Fighter::dressAndPlace(Pose& pose,
+                            PoseShaper& shaper,
+                            const Placement& placement) const
+{
     auto facing = turnedLeft(placement.heading) * leantAhead(placement.pitch);
     auto sag = facing.inverse() * (upward * -1.f) + upward;
     auto pull = facing.inverse() * placement.trail + sag * 0.6f;

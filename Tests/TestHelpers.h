@@ -74,6 +74,17 @@ inline const Material* materialNamed(const Model& model, std::string_view name)
     return found == model.materials.end() ? nullptr : &*found;
 }
 
+inline bool hasSameTurns(const Pose& a, const Pose& b)
+{
+    for (int i = 0; i < a.locals.size(); ++i)
+    {
+        if (a.locals[i].rotation != b.locals[i].rotation)
+            return false;
+    }
+
+    return a.locals.size() == b.locals.size();
+}
+
 #ifdef EACP_MODELS_OWN_ASSET_DIRECTORY
 inline FilePath ownAsset(std::string_view name)
 {

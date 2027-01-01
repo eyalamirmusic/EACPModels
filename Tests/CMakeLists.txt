@@ -38,7 +38,7 @@ endfunction()
 # groups, as NanoTest splits a partly labelled one into an entry per case.
 # Each suite's entries have a prefix, so that group names shared between suites
 # stay distinct and a label on one never reaches another.
-set(models_nightly_groups LiveModel)
+set(models_nightly_groups LiveModel PhysicsGetUp PhysicsRecovery)
 list(JOIN models_nightly_groups "|" models_nightly_alternatives)
 
 nano_add_executable(EACPModelsTests
@@ -55,6 +55,10 @@ nano_add_executable(EACPModelsTests
             ExtensionTests.cpp
             GameMetadataTests.cpp
             GltfImporter.cpp
+            HairSwingTests.cpp
+            HandLifeTests.cpp
+            HumanPerformerTests.cpp
+            IdleLifeTests.cpp
             ImageDecode.cpp
             KhronosMaterials.cpp
             LayeredMaterialTests.cpp
@@ -62,6 +66,7 @@ nano_add_executable(EACPModelsTests
             LibraryHelpers.cpp
             LightsAndUvTransform.cpp
             LiveModelTests.cpp
+            LivingGazeTests.cpp
             LoadSequenceTests.cpp
             MaterialExtensionTests.cpp
             MeshExtractionTests.cpp
@@ -69,12 +74,26 @@ nano_add_executable(EACPModelsTests
             ModelFormatTests.cpp
             ModelMergingTests.cpp
             MotionKeysTests.cpp
+            MotionTakeTests.cpp
             ObjImporterTests.cpp
             OwnAssets.cpp
+            PerformanceTests.cpp
+            PhysicsBoxTests.cpp
+            PhysicsChainTests.cpp
+            PhysicsJointTests.cpp
+            PhysicsTests.cpp
             PoseEvaluationTests.cpp
+            PoseRecordingTests.cpp
             PoseShaperTests.cpp
+            PoseTransitionTests.cpp
             ProceduralTests.cpp
+            RagdollCastTests.cpp
+            RagdollHitTests.cpp
+            RagdollRecoveryTests.cpp
+            RagdollTests.cpp
             ShadowMathsTests.cpp
+            StagingTests.cpp
+            TakeAnalysisTests.cpp
             TextureTests.cpp
         TARGETS eacp-models
         TEST_PREFIX "Models."
@@ -206,10 +225,10 @@ if (TARGET eacp-models-render)
             LayeredGolden Lens LiveSky LoadingScreen MaterialExtensionRender
             ModelImageView Particles PbrRender PrecompiledShaders RainOnGlass
             ReflectionProbe Render ScenePass ScreenOcclusionRender
-            SettingsOverlay ShadowCulling ShadowReuse Shadows Skinning Temporal
-            TraceRender TracedRender TracingSwitch Transmission Upscaling Water
-            WaterFloor WaterMotion WaterSurface Weather WeatherMotion
-            WeatherWater Wind)
+            SettingsOverlay ShadowCulling ShadowReuse Shadows SkinShading
+            SkinSpread Skinning Temporal TraceRender TracedRender TracingSwitch
+            Transmission Upscaling Water WaterFloor WaterMotion WaterSurface
+            Weather WeatherMotion WeatherWater Wind)
     list(JOIN render_nightly_groups "|" render_nightly_alternatives)
 
     nano_add_executable(EACPModelsRenderTests
@@ -238,6 +257,8 @@ if (TARGET eacp-models-render)
                 ScreenOcclusionRenderTests.cpp
                 SequenceTests.cpp
                 ShadowRenderTests.cpp
+                SkinShadingRenderTests.cpp
+                SkinSpreadRenderTests.cpp
                 SkinningRenderTests.cpp
                 TemporalRenderTests.cpp
                 TouchNavigationTests.cpp
@@ -309,6 +330,7 @@ if (TARGET eacp-models-blocks)
                 ScaledTargetTests.cpp
                 ScreenOcclusionTests.cpp
                 ShelterTests.cpp
+                SoftSpotShadowTests.cpp
                 SurfaceMarkTests.cpp
                 TemporalTests.cpp
                 TraceTests.cpp
@@ -381,11 +403,14 @@ endif ()
 # prefix, and ctest labels every entry of a name registered so far, so a label
 # on a Chrome entry would otherwise reach its fast node namesake.
 if (EMSCRIPTEN)
-    set(EACPModelsTests_web_nightly_groups Khronos KhronosMaterials
-            MaterialExtensions Quantization)
+    set(EACPModelsTests_web_nightly_groups HairSwing HairSwingTiming HandLife
+            HumanLayers HumanPerformer HumanStance IdleLife Khronos
+            KhronosMaterials LivingGaze MaterialExtensions OwnAssets
+            Physics PhysicsBoxes PhysicsCast PhysicsGetUp PhysicsRagdoll
+            PhysicsRecovery PhysicsSettling Quantization SkinWrap Staging)
     set(EACPModelsRenderTests_web_nightly_groups FrameReadout SettingsOverlay)
-    set(EACPModelsBlocksTests_web_nightly_groups Atmosphere BlocksWater
-            QualityGovernor)
+    set(EACPModelsBlocksTests_web_nightly_groups Atmosphere BlocksHair
+            BlocksWater QualityGovernor)
     set(trace_web_nightly_groups TraceDevice)
     set(probe_web_nightly_groups EnvironmentDevice ReflectionProbe)
     set(web_suites "")

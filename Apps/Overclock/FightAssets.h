@@ -12,5 +12,7 @@ struct FightAssets
     static ImportResult vesper();
     static ImportResult warden();
     static ImportResult baton();
+    // The motion-capture takes, on a skeleton of their own.
+    static ImportResult moves();
 };
 } // namespace OverclockDemo

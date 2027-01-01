@@ -8,7 +8,7 @@ using namespace OverclockDemo;
 
 namespace
 {
-int printMoves()
+int printMoves(const RehearsalPlan& plan)
 {
     auto street = FightAssets::street();
     auto vesperModel = FightAssets::vesper();
@@ -26,8 +26,33 @@ int printMoves()
                                std::move(*vesperModel.model),
                                std::move(*wardenModel.model),
                                std::move(*batonModel.model));
-    auto poser = FightPoser {fight.model, fight.characters};
+    auto poser = FightPoser {fight.model, fight.characters, plan};
+
+    if (const auto* captured = poser.getCapturedFight())
+    {
+        poser.performShare(0, 1);
+        Console::print(describeCapturedFight(poser));
+        return captured->findFaults().empty() ? 0 : 1;
+    }
+
     Console::print(poser.describeMoves() + describeClearances(poser));
+    return 0;
+}
+
+int printMoveCatalogue()
+{
+    auto moves = FightAssets::moves();
+
+    if (!moves.model)
+    {
+        Console::print("Overclock: the takes did not load");
+        return 1;
+    }
+
+    for (int i = 0; i < moves.model->animations.size(); ++i)
+        Console::print(describeTake(moves.model->animations[i].name,
+                                    analyseTake(MotionTake {*moves.model, i})));
+
     return 0;
 }
 } // namespace
@@ -35,6 +60,10 @@ int printMoves()
 int main(int argc, char** argv)
 {
     auto checkMoves = false;
+    auto listMoves = false;
+    auto rehearsedTakes = std::string {};
+    auto mirrored = false;
+    auto captured = false;
     auto quality = std::optional<OverclockQuality> {};
     auto still = StillSettings {};
     auto sequence = SequenceSettings {};
@@ -65,14 +94,40 @@ int main(int argc, char** argv)
     cli.flag("--check-moves",
              checkMoves,
              "print how close the fight's contacts are and how still its feet "
-             "stand, and exit");
+             "stand, and exit; with --captured, those of the captured fight");
+    cli.flag("--list-moves",
+             listMoves,
+             "print the strikes, the still moments and the planted feet in each "
+             "motion-capture take, and exit");
+    cli.option("--rehearse",
+               rehearsedTakes,
+               "play motion-capture takes instead of the fight: Vesper's, then "
+               "after a comma the first Warden's, or one for both");
+    cli.flag("--mirror", mirrored, "swap left and right in the rehearsed takes");
+    cli.flag("--captured",
+             captured,
+             "play the fight made of motion capture, so far its first seconds");
     addBenchOptions(cli, settings);
 
     if (auto code = cli.exitCodeFor(cli.parse(argc, argv)))
         return *code;
 
+    auto rehearsal = std::optional {RehearsalPlan {}};
+
+    if (captured)
+        rehearsal = planCapturedFight();
+    else if (!rehearsedTakes.empty())
+        rehearsal = planRehearsal(
+            rehearsedTakes, mirrored ? TakeSide::Mirrored : TakeSide::AsPerformed);
+
+    if (!rehearsal)
+        return 2;
+
     if (checkMoves)
-        return printMoves();
+        return printMoves(captured ? *rehearsal : RehearsalPlan {});
+
+    if (listMoves)
+        return printMoveCatalogue();
 
     if (frames > 0)
         still.frames = frames;
@@ -90,7 +145,8 @@ int main(int argc, char** argv)
     if (!still.output.empty())
     {
         sized->withControls = settingsOpen;
-        auto view = OverclockView {drawnQuality, settings, 0.0, settingsOpen};
+        auto view =
+            OverclockView {drawnQuality, settings, 0.0, settingsOpen, *rehearsal};
 
         if (!view.loading.finishNow())
             return 1;
@@ -107,7 +163,8 @@ int main(int argc, char** argv)
         if (!settings.renderScale && !settings.autoScale)
             settings.renderScale = 1.f;
 
-        auto view = OverclockView {drawnQuality, settings, sequence.from};
+        auto view =
+            OverclockView {drawnQuality, settings, sequence.from, false, *rehearsal};
 
         if (!view.loading.finishNow())
             return 1;
@@ -132,5 +189,6 @@ int main(int argc, char** argv)
         drawnQuality,
         settings,
         startSeconds,
-        settingsOpen);
+        settingsOpen,
+        *rehearsal);
 }

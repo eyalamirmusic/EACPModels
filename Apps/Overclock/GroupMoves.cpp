@@ -452,7 +452,7 @@ Stance woundUpToThrow()
         });
 }
 
-Stance throwing(float past)
+Stance throwingTheShard(float past)
 {
     return changed(
         [=](Stance& s)
@@ -507,7 +507,7 @@ Footing footingOf(const GroupPart& part, double time)
 void lookWhereNeeded(GroupPart& part, float startHeading, const GroupPart& her)
 {
     constexpr auto fastest = 6.5f;
-    constexpr auto ahead = 0.25;
+    constexpr auto lookAhead = 0.25;
     constexpr auto walking = 0.05f;
 
     auto heading = startHeading;
@@ -521,7 +521,7 @@ void lookWhereNeeded(GroupPart& part, float startHeading, const GroupPart& her)
 
         if (time < part.facesHerFrom)
         {
-            auto next = part.place.at(time + ahead) - here;
+            auto next = part.place.at(time + lookAhead) - here;
             next.y = 0.f;
             toward = length(next) > walking
                          ? next
@@ -744,8 +744,8 @@ void addThrow(GroupStances& stances, double released)
 {
     stances.add(released - 1.15, stoopingForAShard(), 0.2f)
         .add(released - 0.4, woundUpToThrow(), 0.4f)
-        .strike(released, throwing(0.f), 1.5f)
-        .add(released + 0.3, throwing(1.f), 0.4f);
+        .strike(released, throwingTheShard(0.f), 1.5f)
+        .add(released + 0.3, throwingTheShard(1.f), 0.4f);
 }
 
 void walkIn(GroupPart& part, double from, double to, double period)
@@ -1034,8 +1034,8 @@ float groupStrideAt(int fighter, double time)
 
 Span<const Flight> groupFlights(int fighter)
 {
-    const auto& flights = partOf(fighter).flights;
-    return {flights.data(), flights.size()};
+    const auto& fighterFlights = partOf(fighter).flights;
+    return {fighterFlights.data(), fighterFlights.size()};
 }
 
 BatonAim batonAimAt(int fighter, double time)

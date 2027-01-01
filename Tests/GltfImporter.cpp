@@ -138,6 +138,32 @@ auto tGlbGeometry = test("GltfImporter/glbGeometry") = []
     }
 };
 
+auto tDetailTangents = test("GltfImporter/detailMapAloneGetsTangents") = []
+{
+    auto tangentsWith = [](std::string_view material)
+    {
+        constexpr auto original =
+            std::string_view {R"({"normalTexture":{"index":0}})"};
+        auto json = document("data:application/octet-stream;base64,"
+                             + Base64::encode(binary()));
+        json.replace(json.find(original), original.size(), material);
+
+        auto tangents = Vector<Vec4> {};
+        if (auto model = importDocument(json))
+            for (const auto& vertex: model->meshes[0].primitives[0].vertices)
+                tangents.add(vertex.tangent);
+        check(tangents.size() == 3);
+        return tangents;
+    };
+
+    for (const auto& tangent: tangentsWith(R"({"extensions":{
+             "EACP_materials_detail":{"detailNormalTexture":{"index":0}}}})"))
+        check(tangent == Vec4 {1, 0, 0, 1}, "a detail map needs tangents");
+
+    for (const auto& tangent: tangentsWith("{}"))
+        check(tangent == Vec4 {}, "no map, no tangents");
+};
+
 auto tGltfDataUri = test("GltfImporter/dataUri") = []
 {
     auto json =

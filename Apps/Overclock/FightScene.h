@@ -1,6 +1,7 @@
 #pragma once
 
 #include "FightLook.h"
+#include "FightStage.h"
 #include "GroupMoves.h"
 
 #include <optional>
@@ -8,12 +9,6 @@
 
 namespace OverclockDemo
 {
-struct CharacterStart
-{
-    int firstNode = 0;
-    std::string_view rigName;
-};
-
 // The street and everyone in it as one model.
 struct FightModel
 {
@@ -37,15 +32,30 @@ struct BodyCapsule
     float radius = 0.1f;
 };
 
-// Poses everyone, and the wall they break, as the loop has them. The model
-// outlives it.
+// Poses everyone, and the wall they break, as the loop has them or as they
+// rehearse. The model outlives it.
 class FightPoser
 {
 public:
     explicit FightPoser(const Model& modelToPose,
-                        const Vector<CharacterStart>& characters);
+                        const Vector<CharacterStart>& characters,
+                        const RehearsalPlan& plan = {});
 
     Pose poseAt(double seconds) const;
+
+    // Null while the hand-made fight plays.
+    const CapturedPair* getCapturedPair() const { return captured.get(); }
+
+    // Null unless the plan is for the captured fight.
+    const CapturedFight* getCapturedFight() const { return capturedFight; }
+
+    // The captured fight shows what its stage has performed, which starts out as
+    // its first moment. Does nothing for the others.
+    void performShare(int share, int shares);
+    const FightStage* getStage() const { return stage.get(); }
+
+    // One more for the same captured fight, at its start.
+    OwningPointer<FightStage> makeStage() const;
 
     // How far a contact is from touching at its time, in metres.
     float missOf(const Contact& contact) const;
@@ -67,6 +77,11 @@ private:
         const WallImpact* impact = nullptr;
     };
 
+    // The street and those who do not rehearse, as the loop starts, and those who
+    // do at rest.
+    Pose rehearsalSurroundings() const;
+    Pose rehearsedPoseAt(double seconds) const;
+
     // Finds how far each striker's hips must go for the contact to touch.
     void solveLunges();
     void lungeInto(FightMoment& moment, double seconds) const;
@@ -84,8 +99,12 @@ private:
     void carryFragments(Pose& pose, double seconds) const;
 
     const Model& model;
+    Vector<CharacterStart> cast;
     Pose rest;
     Vector<Fighter> fighters;
+    OwningPointer<CapturedPair> captured;
+    const CapturedFight* capturedFight = nullptr;
+    OwningPointer<FightStage> stage;
     Vector<WallChunk> chunks;
     // In the striker's space, for each of allContacts().
     Vector<Vec3> lunges;
@@ -110,6 +129,9 @@ private:
 // Which bodies come too close to each other, to the camera and to the shards.
 std::string describeClearances(const FightPoser& poser);
 
+// The captured fight's phrases and contacts, and how near the two come.
+std::string describeCapturedFight(const FightPoser& poser);
+
 // The dust the wall gives off when it breaks; none at other times.
 Vector<Blocks::ParticleField> wallDustAt(double seconds);
 
@@ -117,9 +139,30 @@ Vector<Blocks::ParticleField> wallDustAt(double seconds);
 class FightScene
 {
 public:
-    FightScene(FightModel loaded, OverclockQuality quality);
+    FightScene(FightModel loaded,
+               OverclockQuality quality,
+               const RehearsalPlan& plan = {});
 
     void showAt(double seconds);
+
+    // Of the captured fight, which has to be done before it is shown. May run
+    // on another thread while the scene is left alone.
+    void performShare(int share, int shares) { poser.performShare(share, shares); }
+
+    const CapturedPair* getCapturedPair() const { return poser.getCapturedPair(); }
+
+    // Of the captured fight's choreography; none when it is fine.
+    std::string findFaults() const
+    {
+        const auto* fight = poser.getCapturedFight();
+        return fight != nullptr ? fight->findFaults() : std::string {};
+    }
+
+    // How far into the loop the street is: its start all through a rehearsal.
+    double streetTimeAt(double seconds) const
+    {
+        return getCapturedPair() != nullptr ? 0.0 : seconds;
+    }
 
     const GpuModel& getGpuModel() const { return shown.getGpuModel(); }
     ModelDeformation deformation() const { return shown.deformation(); }

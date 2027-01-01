@@ -186,6 +186,178 @@ auto tIorBelowOne = test("MaterialExtensions/iorBelowOneKeepsTheDefault") = []
         check(near(model->materials[0].ior, 1.5f));
 };
 
+namespace
+{
+std::optional<Material> importWithSurface(const std::string& material)
+{
+    auto json = std::string(R"({"asset":{"version":"2.0"},
+        "extensionsUsed":["EACP_materials_detail"],
+        "extensionsRequired":["EACP_materials_detail"],"materials":[)");
+    json += material;
+    json += R"(],"textures":[{"source":0},{"source":0}],"images":[{"uri":")";
+    json += onePixelPng;
+    auto model = importDocument(json + R"("}]})");
+    if (!model || model->materials.size() != 1)
+        return {};
+    return model->materials[0];
+}
+
+SurfaceSettings importedSurface(const std::string& extras)
+{
+    auto material = importWithSurface(R"({"extras":{)" + extras + "}}");
+    check(material.has_value(), extras);
+    return material ? material->surface : SurfaceSettings {};
+}
+
+std::optional<DetailLayer> importedDetail(const std::string& extension)
+{
+    auto material = importWithSurface(R"({"extensions":{"EACP_materials_detail":)"
+                                      + extension + "}}");
+    check(material.has_value(), extension);
+    return material ? material->detail : std::nullopt;
+}
+
+void checkDefaultSurface(const SurfaceSettings& surface, const std::string& context)
+{
+    check(surface.model == SurfaceModel::Standard, context);
+    check(near(surface.skinScatterRadius, {0.00367f, 0.00137f, 0.00068f}, 1e-7f),
+          context);
+    check(near(surface.skinSecondRoughnessScale, 1.3f), context);
+    check(near(surface.eyeIrisRadius, 0.15f), context);
+    check(near(surface.hairShift, 0.05f), context);
+    check(surface.hairAlpha == HairAlpha::FromAlphaMode, context);
+}
+} // namespace
+
+auto tSurfaceAbsent = test("MaterialExtensions/surfaceDefaultsWithoutExtras") = []
+{
+    auto material = importWithSurface(R"({"name":"Plain"})");
+    if (!material)
+        return check(false, "material present");
+
+    checkDefaultSurface(material->surface, "no extras");
+    check(!material->detail.has_value());
+    checkDefaultSurface(importedSurface(R"("flakeCoverage":0.5)"), "other extras");
+};
+
+auto tSurfaceModels = test("MaterialExtensions/surfaceModelFromExtras") = []
+{
+    check(importedSurface(R"("surfaceModel":"skin")").model == SurfaceModel::Skin);
+    check(importedSurface(R"("surfaceModel":"eye")").model == SurfaceModel::Eye);
+    check(importedSurface(R"("surfaceModel":"hair")").model == SurfaceModel::Hair);
+};
+
+auto tSurfaceValues = test("MaterialExtensions/surfaceValuesFromExtras") = []
+{
+    auto surface = importedSurface(R"("surfaceModel":"skin",
+        "skinScatterRadius":[0.004,0.002,0.001],"skinSecondRoughnessScale":1.6,
+        "eyeIrisRadius":0.2,"hairShift":0.08,"hairAlpha":"hashed")");
+
+    check(surface.model == SurfaceModel::Skin);
+    check(near(surface.skinScatterRadius, {0.004f, 0.002f, 0.001f}, 1e-7f));
+    check(near(surface.skinSecondRoughnessScale, 1.6f));
+    check(near(surface.eyeIrisRadius, 0.2f));
+    check(near(surface.hairShift, 0.08f));
+    check(surface.hairAlpha == HairAlpha::Hashed);
+
+    auto even = importedSurface(R"("skinScatterRadius":0.003)");
+    check(near(even.skinScatterRadius, {0.003f, 0.003f, 0.003f}, 1e-7f),
+          "one number is every channel's radius");
+
+    auto rough = importedSurface(R"("skinSecondRoughnessScale":9)");
+    check(near(rough.skinSecondRoughnessScale, 4.f), "the scale stops at 4");
+};
+
+auto tSurfaceBadValues = test("MaterialExtensions/badSurfaceValuesFallBack") = []
+{
+    for (auto value: {R"("metal")", R"("Skin")", "1", "true", "null", "[]"})
+    {
+        auto extras = std::string(R"("surfaceModel":)") + value;
+        checkDefaultSurface(importedSurface(extras), extras);
+        extras = std::string(R"("hairAlpha":)") + value;
+        checkDefaultSurface(importedSurface(extras), extras);
+    }
+
+    for (auto key: {"skinScatterRadius",
+                    "skinSecondRoughnessScale",
+                    "eyeIrisRadius",
+                    "hairShift"})
+        for (auto value:
+             {"-0.1", "1e300", "1e999", R"("0.1")", "true", "null", "{}"})
+        {
+            auto extras = std::string("\"") + key + "\":" + value;
+            checkDefaultSurface(importedSurface(extras), extras);
+        }
+
+    for (auto value: {"[]",
+                      "[0.1,0.1]",
+                      "[0.1,0.1,0.1,0.1]",
+                      "[0.1,-0.1,0.1]",
+                      "[0.1,0.1,1e300]",
+                      R"([0.1,"0.1",0.1])"})
+    {
+        auto extras = std::string(R"("skinScatterRadius":)") + value;
+        checkDefaultSurface(importedSurface(extras), extras);
+    }
+
+    checkDefaultSurface(importedSurface(R"("eyeIrisRadius":0)"), "no iris");
+    checkDefaultSurface(importedSurface(R"("skinSecondRoughnessScale":0)"),
+                        "no second highlight");
+
+    auto mixed = importedSurface(R"("surfaceModel":"hair","hairShift":-1)");
+    check(mixed.model == SurfaceModel::Hair, "one bad value spoils no other");
+    check(near(mixed.hairShift, 0.05f));
+};
+
+auto tDetail = test("MaterialExtensions/detailNormalMap") = []
+{
+    auto detail = importedDetail(R"({"detailNormalTexture":{"index":1,"texCoord":1},
+        "detailTiling":24,"detailStrength":0.6})");
+    if (!detail)
+        return check(false, "detail present");
+
+    check(detail->normalTexture.textureIndex == 1);
+    check(detail->normalTexture.texCoord == 1);
+    check(!detail->normalTexture.srgb, "a normal map is linear");
+    check(near(detail->tiling, 24.f));
+    check(near(detail->strength, 0.6f));
+
+    auto defaults = importedDetail(R"({"detailNormalTexture":{"index":0}})");
+    if (!defaults)
+        return check(false, "detail needs only a texture");
+
+    check(defaults->normalTexture.textureIndex == 0);
+    check(defaults->normalTexture.texCoord == 0);
+    check(near(defaults->tiling, 1.f));
+    check(near(defaults->strength, 1.f));
+};
+
+auto tBadDetail = test("MaterialExtensions/badDetailValuesFallBack") = []
+{
+    for (auto extension: {"{}",
+                          R"({"detailTiling":2})",
+                          R"({"detailNormalTexture":1})",
+                          R"({"detailNormalTexture":{}})",
+                          R"({"detailNormalTexture":{"index":-1}})",
+                          R"({"detailNormalTexture":{"index":0.5}})",
+                          R"({"detailNormalTexture":{"index":2}})"})
+        check(!importedDetail(extension), extension);
+
+    for (auto value: {"-1", "1e300", "1e999", R"("2")", "true", "null", "[2]"})
+    {
+        auto detail = importedDetail(
+            std::string(R"({"detailNormalTexture":{"index":0},"detailTiling":)")
+            + value + R"(,"detailStrength":)" + value + "}");
+        check(detail && near(detail->tiling, 1.f), value);
+        check(detail && near(detail->strength, 1.f), value);
+    }
+
+    auto flat = importedDetail(R"({"detailNormalTexture":{"index":0},
+        "detailTiling":0,"detailStrength":0})");
+    check(flat && near(flat->tiling, 1.f), "a tiling of 0 is unusable");
+    check(flat && near(flat->strength, 0.f), "a strength of 0 is flat");
+};
+
 #ifdef EACP_MODELS_SAMPLE_DIRECTORY
 namespace
 {

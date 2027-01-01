@@ -93,6 +93,15 @@ public:
     Blocks::CascadedShadowMap* drawnCascades();
     Blocks::SpotShadowMaps* drawnSpots();
 
+    // Whether each caster program prepared so far came precompiled.
+    struct Precompilation
+    {
+        ShadowCasterFeatures features;
+        bool precompiled = false;
+    };
+
+    Vector<Precompilation> describePrecompilation() const;
+
 private:
     struct CasterKey
     {

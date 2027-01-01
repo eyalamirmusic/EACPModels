@@ -54,10 +54,13 @@ target_sources(eacp-models-blocks PRIVATE
         Quality/DeviceLimits.cpp
         Quality/QualityGovernor.cpp
         Quality/ResolutionSetting.cpp
+        Shading/Eye.cpp
+        Shading/Hair.cpp
         Shading/Haze.cpp
         Shading/Parallax.cpp
         Shading/RainOnGlass.cpp
         Shading/Shading.cpp
+        Shading/Skin.cpp
         Shading/Wetness.cpp
         Shelter/ShelterMap.cpp
         Shelter/ShelterSampling.cpp
@@ -70,6 +73,8 @@ target_sources(eacp-models-blocks PRIVATE
         Shadows/ShadowReceiver.cpp
         Shadows/ShadowTargets.cpp
         Shadows/SpotShadowMaps.cpp
+        Skin/SkinDiffusion.cpp
+        Skin/SkinDiffusionProgram.cpp
         Sky/Atmosphere.cpp
         Sky/AtmosphereScattering.cpp
         Sky/AtmosphereSkyProgram.cpp
@@ -146,13 +151,17 @@ eacp_add_precompiled_shaders(eacp-models-blocks
             Particles/ParticleProgram.cpp
             Particles/ParticlePrograms.cpp
             Present/UpscaleProgram.cpp
+            Shading/Eye.cpp
+            Shading/Hair.cpp
             Shading/Parallax.cpp
             Shading/RainOnGlass.cpp
             Shading/Shading.cpp
+            Shading/Skin.cpp
             Shelter/ShelterSampling.cpp
             Shadows/CascadedShadowReceiver.cpp
             Shadows/LocalShadowReceivers.cpp
             Shadows/ShadowReceiver.cpp
+            Skin/SkinDiffusionProgram.cpp
             Sky/Atmosphere.cpp
             Sky/AtmosphereScattering.cpp
             Sky/AtmosphereSkyProgram.cpp

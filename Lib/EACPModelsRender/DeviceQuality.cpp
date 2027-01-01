@@ -39,6 +39,22 @@ Blocks::TracedLightingSettings tracedLightingFor(DeviceQuality quality)
     return Blocks::tracedSettingsWithinTier(settings);
 }
 
+RenderOptions personRenderOptions(DeviceQuality quality)
+{
+    auto options = RenderOptions {};
+    options.sampleCount = 1;
+    options.tonemapper = Tonemapper::AcesHill;
+    options.multiscatterSpecular = true;
+    options.shadows.enabled = true;
+    options.shadows.spotMapSize = quality == DeviceQuality::Full ? 4096 : 1024;
+    options.screenOcclusion.enabled = true;
+    options.screenOcclusion.radius = 0.35f;
+    // Area lights have no shadow maps and would shine under the shoes.
+    options.screenOcclusion.contactOnDirectLight = 0.8f;
+    options.temporalAntialiasing.enabled = true;
+    return options;
+}
+
 Blocks::TraceGridSize reducedTraceGrid()
 {
     return Blocks::tracedLightingGrid(reducedRenderWidth,

@@ -105,6 +105,9 @@ as the hierarchy is composed, parents first, so its children follow it. The
 renderer's `PoseDeformation` and `AnimatedModel` are built on the same
 `EvaluatedPose`, and `AnimatedModel::showPose` draws one.
 
+For a person who walks, breathes, blinks and looks about, see
+[docs/human.md](docs/human.md).
+
 ## Building blocks for a game's own shaders
 
 `eacp-models-blocks` (namespace `EACPModels::Blocks`) links only
@@ -1023,10 +1026,16 @@ the picture's size and scale (the Vault takes `--width` and `--height`).
   (`OVERCLOCK_LIGHT_ASSET` embeds them elsewhere): smaller textures, fewer
   curls and plainer houses past the street's ends, with the same fight. They
   draw at `Performance`, at about 1280 x 720, lowered further while frames come
-  late. No motion capture is used: the fight is keyed
+  late. The fight is keyed
   in code with the library's `MotionKeys`, `Footwork`, `PoseShaper` and
   `TimeCurve`, and `--check-moves` prints how close its contacts are and how
-  still its feet stand. Moving cameras cut through 28 shots, each with its own
+  still its feet stand. `--captured` plays the first seconds of a version made
+  of motion capture instead, and `--rehearse` single takes. Those are in
+  `Assets/OverclockMoves.glb`, which comes with the app on every platform and
+  which `OverclockMoves.py` makes. The data used in this project was obtained
+  from mocap.cs.cmu.edu. The database was created with funding from NSF
+  EIA-0196217. It may not be resold directly, even converted
+  ([Assets/LICENSE.md](Assets/LICENSE.md)). Moving cameras cut through 28 shots, each with its own
   lens and focus, under a live `Atmosphere` with temporal antialiasing,
   auto-exposure, a grade, bloom, haze, depth of field and motion blur.
   `--quality` is `Performance`, `High` (adds `ScreenOcclusion`) or `Ultra`
@@ -1039,6 +1048,30 @@ the picture's size and scale (the Vault takes `--width` and `--height`).
   the resolution. `--still out.png --at 6` draws the loop's sixth second
   off-screen, `--sequence frames` the whole loop into numbered PNGs, and
   `--frames 600` times that many frames, as in the Raceway.
+- **Human**: a realistic woman stands, breathes, looks about and walks round a
+  softly lit studio, in a loop of about 67 s. Her clips are motion captured;
+  `HumanPerformer` blends them, keeps her planted feet still and adds breath,
+  shifts of the weight, a gaze, blinks, fingers and hair that swings. Skin,
+  eyes and hair have shading of their own, with light that spreads under the
+  skin. [docs/human.md](docs/human.md) shows how to put her, or a person of
+  your own, in an app. `Assets/src/HumanBase.py` and the scripts beside it
+  generate her, and `HumanMoves.py` her clips from the 100STYLE dataset, which
+  is CC BY 4.0: an app that ships `HumanMoves.glb` has to credit it
+  ([Assets/LICENSE.md](Assets/LICENSE.md)). The app embeds both files and opens
+  no others; the web and phones embed a lighter export of her,
+  `Assets/HumanLight.glb` (`HUMAN_LIGHT_ASSET` embeds it elsewhere). `C` goes from the loop's own cuts to each camera in turn (full
+  body, portrait, three-quarter, feet) and back, `Space` pause, `R` start over,
+  `1` breathing, `2` gaze, `3` hands and `4` hair on or off, `U` the
+  resolution. Drag to look at her from any side and use the wheel or a pinch to
+  zoom; the camera stays with her as she walks, until `C`, the Camera button or a
+  double click returns to the shots. `--camera portrait` holds a camera (`cuts`,
+  `body`, `portrait`, `three-quarter` or `feet`), `--at 30` starts at that second, and
+  `--no-breathing`, `--no-gaze`, `--no-hands`, `--no-hair` and
+  `--no-skin-spread` start without one thing each. `--no-dof`, `--no-taa` and
+  `--no-shadows` draw without depth of field, temporal antialiasing or shadow
+  maps. `--still out.png` draws a picture off-screen, `--sequence frames` the
+  whole loop into numbered PNGs, `--bench 600` times that many frames, and
+  `--report` prints how still her feet stand and how her knees bend.
 - **BlocksScene**: a scene built from `eacp-models-blocks` rather than
   opened from a file: instanced cubes and spheres on a ground, shadowed,
   hazed and under a gradient sky, with the camera turning round it.
@@ -1053,7 +1086,9 @@ Android. On those three each carries its default model inside the app (the
 Viewer `Assets/MultiMaterial.glb`, LitScene the room, AnimatedCharacter
 `Assets/TwoBoneRig.glb`, ClockworkWorkshop the workshop, Conservatory the
 palm house, Vault the vault, SunkenTemple the temple, Raceway the circuit
-and its cars and Overclock the street and its fighters on every platform).
+and its cars, Overclock the street and its fighters and Human the woman,
+`Assets/HumanLight.glb` here and `Assets/Human.glb` on desktops, with
+`Assets/HumanMoves.glb`, on every platform).
 On a touch screen one finger orbits, a double tap
 frames the model, and two fingers pinch to zoom and drag to pan.
 

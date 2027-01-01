@@ -282,7 +282,7 @@ std::string readPrimitive(const cgltf_data& data,
             && cgltf_find_accessor(&source, cgltf_attribute_type_tangent, 0)))
         return {};
 
-    auto& slot = model.materials[p.materialIndex].normalTexture;
+    const auto& slot = tangentMapSlot(model.materials[p.materialIndex]);
     if (slot.textureIndex < 0)
         return {};
     if (slot.texCoord < 0 || slot.texCoord > 1

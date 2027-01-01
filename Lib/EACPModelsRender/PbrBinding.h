@@ -27,14 +27,19 @@ PbrFeatures pbrFeaturesFor(const GpuModel& model,
 // specularAntialiasing widens the material's roughness (and its clearcoat's)
 // where the normal turns faster than a pixel can hold the highlight;
 // resolveWeight above 0 stores the output for a luma-weighted resolve
-// (compressForResolve), the scene colour transmission reads included.
+// (compressForResolve), the scene colour transmission reads included;
+// worldUnitsPerMetre is RenderOptions'; hairAlphaFrame is the temporal resolve's
+// frame, which hashed hair needs to be cut out by: without one it falls back to
+// the alpha cutoff.
 void bindMaterial(
     PbrShader& shader,
     const GpuModel& model,
     const GpuMaterial& material,
     int morphTargetCount = 0,
     const SpecularAntialiasing& specularAntialiasing = SpecularAntialiasing::off(),
-    float resolveWeight = 0.f);
+    float resolveWeight = 0.f,
+    float worldUnitsPerMetre = 1.f,
+    std::optional<int> hairAlphaFrame = std::nullopt);
 
 // The joint palette a skinned draw reads; any other draw binds the model's
 // fallback buffer.

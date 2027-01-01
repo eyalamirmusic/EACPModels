@@ -138,6 +138,79 @@ inline constexpr auto density = "flakeDensity";
 
 std::optional<FlakeLayer> flakeLayerFrom(const Extras& extras);
 
+// EACP_materials_detail: a finer tangent-space normal map tiled over the
+// base one, such as skin pores. The extension holds detailNormalTexture
+// ({index, texCoord}), detailTiling and detailStrength. tiling is the map's
+// repeats per texture-coordinate unit and strength scales the normal's x and
+// y, as normalScale does.
+inline constexpr auto detailExtension = "EACP_materials_detail";
+
+struct DetailLayer
+{
+    TextureSlot normalTexture;
+    float tiling = 1;
+    float strength = 1;
+};
+
+enum class SurfaceModel
+{
+    Standard,
+    Skin,
+    Eye,
+    Hair
+};
+
+// How hair turns its texture's alpha into coverage: as the material's
+// alphaMode says, or by a hashed (stochastic) test that needs no sorting.
+enum class HairAlpha
+{
+    FromAlphaMode,
+    Hashed
+};
+
+// What a surface is made of where the metallic-roughness model falls short.
+// No glTF extension carries it, so it comes from the material's extras
+// (SurfaceProperties). Each value matters only to the model it is named for.
+struct SurfaceSettings
+{
+    SurfaceModel model = SurfaceModel::Standard;
+
+    // The distance light spreads under the skin, in metres for red, green and
+    // blue: by default the diffuse mean free paths measured for human skin.
+    Vec3 skinScatterRadius {0.00367f, 0.00137f, 0.00068f};
+
+    // The second, broader highlight's perceptual roughness as a multiple of the
+    // material's own, above 0 and at most 4. Blocks::SkinSpecular's
+    // broadRoughness: its tight highlight keeps a multiple of its own.
+    float skinSecondRoughnessScale = 1.3f;
+
+    // The iris's radius around the centre of the eye's texture, in
+    // texture-coordinate units.
+    float eyeIrisRadius = 0.15f;
+
+    // How far the cuticle's scales tilt the highlight towards the root, in
+    // radians: about 3 degrees.
+    float hairShift = 0.05f;
+
+    HairAlpha hairAlpha = HairAlpha::FromAlphaMode;
+};
+
+// The material extras keys: surfaceModel ("skin", "eye" or "hair"),
+// skinScatterRadius (a number for every channel, or [r, g, b]),
+// skinSecondRoughnessScale, eyeIrisRadius, hairShift and hairAlpha
+// ("hashed"). A missing or unusable value keeps its default.
+namespace SurfaceProperties
+{
+inline constexpr auto model = "surfaceModel";
+inline constexpr auto skinScatterRadius = "skinScatterRadius";
+inline constexpr auto skinSecondRoughnessScale = "skinSecondRoughnessScale";
+inline constexpr auto eyeIrisRadius = "eyeIrisRadius";
+inline constexpr auto hairShift = "hairShift";
+inline constexpr auto hairAlpha = "hairAlpha";
+} // namespace SurfaceProperties
+
+SurfaceSettings surfaceSettingsFrom(const Extras& extras);
+
 struct Material
 {
     std::string name;
@@ -175,7 +248,13 @@ struct Material
     float dispersion = 0;
 
     std::optional<FlakeLayer> flakes;
+    std::optional<DetailLayer> detail;
+    SurfaceSettings surface;
 
     Extras extras;
 };
+
+// The map tangents are made for: the normal map, or the detail map of a
+// material with no other. Its textureIndex is -1 when there is neither.
+const TextureSlot& tangentMapSlot(const Material& material);
 } // namespace EACPModels

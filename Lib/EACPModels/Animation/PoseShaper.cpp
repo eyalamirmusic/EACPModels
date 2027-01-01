@@ -1,50 +1,12 @@
 #include "PoseShaper.h"
 
+#include "BoneTurns.h"
+
 #include <algorithm>
 #include <cmath>
 
 namespace EACPModels
 {
-namespace
-{
-Vec3 withoutPartAlong(const Vec3& vector, const Vec3& unit)
-{
-    return vector - unit * dot(vector, unit);
-}
-
-Vec3 anyAcross(const Vec3& unit)
-{
-    auto axis =
-        std::abs(unit.y) < 0.9f ? Vec3 {0.f, 1.f, 0.f} : Vec3 {1.f, 0.f, 0.f};
-    return normalize(cross(unit, axis));
-}
-
-Vec3 acrossOr(const Vec3& wanted, const Vec3& unit)
-{
-    constexpr auto shortest = 1e-5f;
-    auto across = withoutPartAlong(wanted, unit);
-    return length(across) > shortest ? normalize(across) : anyAcross(unit);
-}
-
-float angleAbout(const Vec3& axis, const Vec3& from, const Vec3& to)
-{
-    return std::atan2(dot(cross(from, to), axis), dot(from, to));
-}
-
-// The turn that lays one pair of perpendicular directions over another.
-Quat turnBetween(const Vec3& fromAlong,
-                 const Vec3& fromAcross,
-                 const Vec3& toAlong,
-                 const Vec3& toAcross)
-{
-    auto axis = acrossOr(cross(fromAlong, toAlong), fromAlong);
-    auto swing = Quat::fromAxisAngle(axis, angleAbout(axis, fromAlong, toAlong));
-    auto swung = acrossOr(swing * fromAcross, toAlong);
-    auto twist = Quat::fromAxisAngle(toAlong, angleAbout(toAlong, swung, toAcross));
-    return twist * swing;
-}
-} // namespace
-
 Limb makeLimb(const Model& model, int upper, int lower, int end, const Vec3& hinge)
 {
     auto pose = restPose(model);

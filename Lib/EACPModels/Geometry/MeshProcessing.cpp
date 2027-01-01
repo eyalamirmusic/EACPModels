@@ -275,7 +275,7 @@ int normalMapTextureCoordinateSet(const Model& model, const Primitive& p)
 {
     if (p.materialIndex < 0 || p.materialIndex >= model.materials.size())
         return 0;
-    auto set = model.materials[p.materialIndex].normalTexture.texCoord;
+    auto set = tangentMapSlot(model.materials[p.materialIndex]).texCoord;
     return set == 1 ? 1 : 0;
 }
 

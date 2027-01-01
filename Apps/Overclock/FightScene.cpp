@@ -426,8 +426,10 @@ FightModel assembleFight(Model street,
 }
 
 FightPoser::FightPoser(const Model& modelToPose,
-                       const Vector<CharacterStart>& characters)
+                       const Vector<CharacterStart>& characters,
+                       const RehearsalPlan& plan)
     : model(modelToPose)
+    , cast(characters)
     , rest(restPose(modelToPose))
 {
     for (const auto& character: characters)
@@ -450,6 +452,23 @@ FightPoser::FightPoser(const Model& modelToPose,
 
     for (int i = 0; i < stackedCrates; ++i)
         crateNodes[i] = findNode(model, stackedCrateName(i));
+
+    if (plan.isWanted())
+    {
+        if (plan.isFight)
+        {
+            auto fight = makeOwned<CapturedFight>(plan.library, model, characters);
+            capturedFight = fight.get();
+            captured = std::move(fight);
+            stage = makeStage();
+        }
+        else
+        {
+            captured = makeOwned<Rehearsal>(plan, model, characters);
+        }
+
+        return;
+    }
 
     solveLunges();
     solveThrows();
@@ -575,8 +594,56 @@ void FightPoser::lungeInto(FightMoment& moment, double seconds) const
     }
 }
 
+void FightPoser::performShare(int share, int shares)
+{
+    if (stage)
+        stage->performShare(share, shares);
+}
+
+OwningPointer<FightStage> FightPoser::makeStage() const
+{
+    return makeOwned<FightStage>(
+        model, cast, fighters, *capturedFight, rehearsalSurroundings());
+}
+
+Pose FightPoser::rehearsalSurroundings() const
+{
+    constexpr auto start = 0.0;
+
+    auto opening = fightAt(start);
+    auto pose = rest;
+
+    for (int i = rehearserCount; i < fighters.size(); ++i)
+    {
+        const auto& standing = opening.characters[i];
+        fighters[i].apply(pose, standing.placement, standing.stance);
+    }
+
+    breakWall(pose, start);
+    carryBatons(pose, opening, start);
+    carryShards(pose, start);
+    carryFragments(pose, start);
+    return pose;
+}
+
+Pose FightPoser::rehearsedPoseAt(double seconds) const
+{
+    auto pose = rehearsalSurroundings();
+
+    for (int i = 0; i < rehearserCount; ++i)
+        fighters[i].apply(pose, captured->fitOf(i), captured->momentOf(i, seconds));
+
+    return pose;
+}
+
 Pose FightPoser::poseAt(double seconds) const
 {
+    if (stage)
+        return stage->performedPoseAt(seconds);
+
+    if (captured)
+        return rehearsedPoseAt(seconds);
+
     auto moment = fightAt(seconds);
     lungeInto(moment, seconds);
     auto pose = rest;
@@ -1218,9 +1285,11 @@ Vector<Blocks::ParticleField> wallDustAt(double seconds)
     return {dust};
 }
 
-FightScene::FightScene(FightModel loaded, OverclockQuality quality)
+FightScene::FightScene(FightModel loaded,
+                       OverclockQuality quality,
+                       const RehearsalPlan& plan)
     : shown(std::move(loaded.model))
-    , poser(shown.getModel(), loaded.characters)
+    , poser(shown.getModel(), loaded.characters, plan)
     , street(streetLights(shown.getModel(), quality))
 {
     replaceLights(shown.getGpuModel(), street);
@@ -1229,7 +1298,7 @@ FightScene::FightScene(FightModel loaded, OverclockQuality quality)
 
 void FightScene::showAt(double seconds)
 {
-    if (auto isLit = !isStreetHidden(seconds); isLit != streetIsLit)
+    if (auto isLit = !isStreetHidden(streetTimeAt(seconds)); isLit != streetIsLit)
     {
         streetIsLit = isLit;
         replaceLights(shown.getGpuModel(), isLit ? street : lightsUnderTheCircuit());

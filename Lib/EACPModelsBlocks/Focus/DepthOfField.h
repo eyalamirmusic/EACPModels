@@ -15,6 +15,16 @@
 // from the G-buffer's view depth, near and far in one gather.
 namespace EACPModels::Blocks
 {
+// Where DepthOfField finds the view depth: in a G-buffer's motion target, or as
+// TemporalAntialiasing's history has it (TemporalSettings::keptDepth). Read by
+// the frame's own depth, a dithered surface's pattern would come back through the
+// blur, which the resolve had just taken away.
+enum class FocusDepth
+{
+    Motion,
+    TemporalHistory
+};
+
 class DepthOfField final
 {
 public:
@@ -23,13 +33,14 @@ public:
     DepthOfField(DepthOfField&&) noexcept;
     DepthOfField& operator=(DepthOfField&&) noexcept;
 
-    // Blurs scene (RGBA16Float) by the depth in motion (a G-buffer motion
-    // target, any size) into the result, the scene's size. False, with no
+    // Blurs scene (RGBA16Float) by the depth in depthImage (any size, holding it
+    // as focusDepth says) into the result, the scene's size. False, with no
     // result, while disabled or when the target or program could not be made.
     bool render(GPU::Frame& frame,
                 const GPU::Texture& scene,
-                const GPU::Texture& motion,
-                const DepthOfFieldSettings& settings);
+                const GPU::Texture& depthImage,
+                const DepthOfFieldSettings& settings,
+                FocusDepth focusDepth = FocusDepth::Motion);
 
     const GPU::Texture* getResult() const;
 

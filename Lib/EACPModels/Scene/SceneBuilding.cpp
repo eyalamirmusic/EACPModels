@@ -67,9 +67,9 @@ int addLightNode(Model& model, const Light& light, const TRS& placement)
     return model.nodes.size() - 1;
 }
 
-int findNode(const Model& model, std::string_view name)
+int findNode(const Model& model, std::string_view name, int firstNode)
 {
-    for (int i = 0; i < model.nodes.size(); ++i)
+    for (int i = firstNode; i < model.nodes.size(); ++i)
         if (model.nodes[i].name == name)
             return i;
 

@@ -62,6 +62,18 @@ stale: export and stage both. `ConservatoryLight.py` runs `Conservatory.py` the
 same way, and replaces a few of its lines by their text, so its export fails
 when one of those has changed.
 
+## The human's files
+
+- `Human.glb` and `HumanLight.glb` both come from `HumanBase.py` and the
+  `Human*.py` scripts it imports (not `HumanMoves.py`), with `full` or `light` as
+  its last argument: a change to any of them makes both files stale. Export and
+  stage both.
+- The build never exports them, because the scripts need source files that have to
+  be downloaded by hand. `docs/human.md`, "Making a person", has the commands.
+- Apps/Human embeds the light file on iOS, Android and the web, or with
+  `-DHUMAN_LIGHT_ASSET=ON`. Joints, face shapes and materials are found by name:
+  `OwnAssets/humanLightStandsInForTheFull` checks that the light file keeps them.
+
 ## Overclock's files
 
 - `OverclockStreetLight.py`, `OverclockVesperLight.py` and

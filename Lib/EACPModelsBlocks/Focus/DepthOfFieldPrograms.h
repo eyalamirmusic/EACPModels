@@ -16,23 +16,24 @@ inline constexpr int depthOfFieldTaps = 40;
 // foreground spreads over what is behind it, while a tap behind the pixel
 // spreads no wider than twice the pixel's own blur, so a sharp subject does
 // not bleed into the background. Depth comes from a G-buffer's motion target
-// (its view depth in z). Prepare it into an RGBA16Float target.
+// (its view depth in z), or from a temporal history that keeps it (FocusDepth).
+// Prepare it into an RGBA16Float target.
 struct DepthOfFieldProgram final : ComposedProgram
 {
     DepthOfFieldProgram();
 
-    EACP_SHADER(sceneImage, motionImage, texelSize, lens)
+    EACP_SHADER(sceneImage, depthImage, texelSize, lens)
 
     void define() override;
 
     GPU::Uniform<GPU::Texture2D> sceneImage;
-    GPU::Uniform<GPU::Texture2D> motionImage;
+    GPU::Uniform<GPU::Texture2D> depthImage;
 
     // xy: a texel in uv, zw: the size in texels.
     GPU::Uniform<GPU::Float4> texelSize;
 
     // x: circleOfConfusionScale, y: the focus distance, z: the widest radius
-    // in pixels.
+    // in pixels, w: 1 where depthImage holds one over the depth in its alpha.
     GPU::Uniform<GPU::Float4> lens;
 };
 } // namespace EACPModels::Blocks

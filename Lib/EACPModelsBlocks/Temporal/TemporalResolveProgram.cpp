@@ -1,5 +1,6 @@
 #include "TemporalResolveProgram.h"
 
+#include "../GBuffer/GBufferEncoding.h"
 #include "../Program/CatmullRom.h"
 
 namespace EACPModels::Blocks
@@ -70,6 +71,10 @@ void TemporalResolveProgram::define()
     auto high = currentColour;
     auto motionHere = at(motionImage, 0.f, 0.f);
     auto nearest = motionHere;
+    auto inverseDepth = 1.f / max(motionHere.z(), 1e-4f);
+    auto furthest = inverseDepth;
+    auto closest = inverseDepth;
+    auto isDithered = hasDitheredCoverage(motionHere);
 
     for (int y = -1; y <= 1; ++y)
         for (int x = -1; x <= 1; ++x)
@@ -85,6 +90,11 @@ void TemporalResolveProgram::define()
 
             auto motion = at(motionImage, dx, dy);
             nearest = select(motion.z() < nearest.z(), motion, nearest);
+
+            auto neighbourInverse = 1.f / max(motion.z(), 1e-4f);
+            furthest = min(furthest, neighbourInverse);
+            closest = max(closest, neighbourInverse);
+            isDithered = isDithered || hasDitheredCoverage(motion);
         }
 
     auto previousUv = uv - nearest.xy();
@@ -92,8 +102,9 @@ void TemporalResolveProgram::define()
     auto clipped = clipToBox(history, low, high);
 
     auto responsiveness = clamp(motionHere.w() - 1.f, 0.f, 1.f);
-    auto weight = parameters.x()
-                  + max(responsiveWeight - parameters.x(), 0.f) * responsiveness;
+    auto steadyWeight = select(isDithered, parameters.z(), parameters.x());
+    auto weight =
+        steadyWeight + max(responsiveWeight - steadyWeight, 0.f) * responsiveness;
     auto currentWeight = weight / (currentColour.x() + 1.f);
     auto historyWeight = (1.f - weight) / (max(clipped.x(), 0.f) + 1.f);
     auto blended = (currentColour * currentWeight + clipped * historyWeight)
@@ -103,6 +114,19 @@ void TemporalResolveProgram::define()
                     && previousUv.y() >= 0.f && previousUv.y() <= 1.f;
     auto readsHistory = parameters.y() > 0.5f && onScreen;
     auto resolved = select(readsHistory, fromYCoCg(blended), current);
-    setFragment(float4(max(resolved, 0.f), 1.f));
+
+    auto alpha = var(constant(1.f));
+    auto resolveDepth = [&]
+    {
+        auto before = sampleLevel(historyImage, previousUv, 0.f).w();
+        auto held = clamp(before, furthest, closest);
+        auto keepsNearest = parameters.w() > 1.5f;
+        auto followed = select(
+            keepsNearest, max(held, inverseDepth), mix(held, inverseDepth, weight));
+        alpha = select(readsHistory, followed, inverseDepth);
+    };
+    ifThen(parameters.w() > 0.5f, resolveDepth);
+
+    setFragment(float4(max(resolved, 0.f), alpha.get()));
 }
 } // namespace EACPModels::Blocks

@@ -1856,16 +1856,11 @@ Vec3 hipsOf(int fighter, double time)
 // What trails is led by the hips and by how they turn.
 Vec3 trailOf(int fighter, double time)
 {
-    constexpr auto clothReach = 1.1f;
-    constexpr auto farthest = 0.9f;
-
     // Cloth swings in the action's time, which the slow stretch holds back.
     auto rate = static_cast<double>(actionCurve().rateAt(loopTime(time)));
     auto hipsBefore = [=](double at)
     { return hipsOf(fighter, time + (at - time) / rate); };
-    auto trail = trailBehind(hipsBefore, time) * clothReach;
-    auto away = length(trail);
-    return away > farthest ? trail * (farthest / away) : trail;
+    return clothTrail(hipsBefore, time);
 }
 
 FightMoment::Character fighterAt(int fighter, double seconds)
@@ -2148,6 +2143,16 @@ Vector<Contact> contactsAt(double seconds)
     }
 
     return happening;
+}
+
+Vec3 clothTrail(const std::function<Vec3(double)>& hips, double time)
+{
+    constexpr auto clothReach = 1.1f;
+    constexpr auto farthest = 0.9f;
+
+    auto trail = trailBehind(hips, time) * clothReach;
+    auto away = length(trail);
+    return away > farthest ? trail * (farthest / away) : trail;
 }
 
 FightMoment fightAt(double seconds)

@@ -10,6 +10,7 @@
 #include "PrecompiledVariants.h"
 #include "ResolveExpandShader.h"
 #include "ShadowCasterShader.h"
+#include "SkinCompositeShader.h"
 #include "TonemapShader.h"
 
 #include <eacp/GPU/Codegen/ShaderSets.h>
@@ -27,6 +28,10 @@ EACP_SHADER_SET()
     visitWithOverrides<PbrShader>(overridesOf(precompiledPbrVariants()));
     visitWithOverrides(PbrShader(PbrShadingRate::PerSample).graph(),
                        overridesOf(precompiledPerSamplePbrVariants()));
+    visitWithOverrides(
+        PbrShader(PbrShadingRate::PerPixel, PbrOutput::SkinLayers).graph(),
+        overridesOf(precompiledSkinLayerVariants(), PbrOutput::SkinLayers));
+    visit<SkinCompositeShader>();
     visitWithOverrides<ShadowCasterShader>(
         overridesOf(precompiledShadowCasterVariants()));
     visitWithOverrides<GBufferShader>(overridesOf(precompiledGBufferVariants()));

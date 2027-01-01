@@ -22,7 +22,7 @@ inline constexpr auto gBufferSurfaceTarget = 0;
 // minus last frame's, x right and y down), the view depth (the clip w, which
 // for a perspective projection is the distance along the view axis) in z,
 // and 1 in w where something was drawn, up to 2 where the temporal resolve
-// should lean less on its history (withResponsiveness).
+// should lean less on its history (withResponsiveness), or ditheredCoverage.
 inline constexpr auto gBufferMotionTarget = 1;
 
 // What the motion target is cleared to: no motion, and a depth past anything
@@ -67,6 +67,17 @@ inline GPU::Float4 withResponsiveness(const GPU::Float4& motion,
 {
     using namespace eacp::GPU;
     return float4(motion.xyz(), 1.f + clamp(responsiveness, 0.f, 1.f));
+}
+
+// The w of a surface cut out by thresholds that change every frame, as hashed
+// hair is (hairResolvedAlphaThreshold): the temporal resolve averages it over
+// more frames, or the thresholds' pattern would show.
+inline constexpr auto ditheredCoverage = 0.75f;
+
+inline GPU::Bool hasDitheredCoverage(const GPU::Float4& motion)
+{
+    using namespace eacp::GPU;
+    return abs(motion.w() - ditheredCoverage) < 0.125f;
 }
 
 template <typename Program>

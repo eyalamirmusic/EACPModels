@@ -288,6 +288,87 @@ inline eacp::Vector<PbrFeatures> overclockVariants()
     return variants;
 }
 
+// A draw of the Human demo's person, who stands in screen-space occlusion and is
+// not ray traced.
+inline PbrFeatures onPerson(PbrFeatures features)
+{
+    features.specularEnvironment = true;
+    features.skinning = true;
+    features.shadows = true;
+    features.multiscatter = features.surfaceModel != SurfaceModel::Hair;
+    return withScreenOcclusion(features);
+}
+
+inline PbrFeatures withExpressions(PbrFeatures features)
+{
+    features.morphTargets = true;
+    return features;
+}
+
+inline PbrFeatures withSurfaceMaps(PbrFeatures features)
+{
+    features.baseColourTexture = true;
+    features.metallicRoughnessTexture = true;
+    features.normalTexture = true;
+    features.occlusionTexture = true;
+    return features;
+}
+
+// A realistic human's skin: untextured, for the tests and a first look, then the
+// body, the head, lit through where it is thin, and the eyes' moist corners.
+inline eacp::Vector<PbrFeatures> skinVariants()
+{
+    auto body = withSurfaceMaps({.surfaceModel = SurfaceModel::Skin});
+    auto head = body;
+    head.diffuseTransmission = true;
+    auto eyeCorner =
+        PbrFeatures {.clearcoat = true, .surfaceModel = SurfaceModel::Skin};
+
+    return {{.specularEnvironment = true, .surfaceModel = SurfaceModel::Skin},
+            {.specularEnvironment = true,
+             .diffuseTransmission = true,
+             .surfaceModel = SurfaceModel::Skin},
+            withExpressions(onPerson(body)),
+            withExpressions(onPerson(head)),
+            withExpressions(onPerson(eyeCorner))};
+}
+
+// A realistic human's eyes: the eyeballs, the clearcoat their cornea, then the
+// shade under the lids and the wet line along them.
+inline eacp::Vector<PbrFeatures> eyeVariants()
+{
+    return {
+        onPerson({.baseColourTexture = true,
+                  .clearcoat = true,
+                  .surfaceModel = SurfaceModel::Eye}),
+        withExpressions(
+            onPerson({.baseColourTexture = true, .specularExtension = true})),
+        withExpressions(onPerson({.baseColourTexture = true, .clearcoat = true}))};
+}
+
+// A realistic human's hair: untextured, for the tests and a first look, the cards
+// of the head, then the brows and lashes, which are plain geometry.
+// RenderOptions::multiscatterSpecular leaves the strands as they are.
+inline eacp::Vector<PbrFeatures> hairVariants()
+{
+    return {{.specularEnvironment = true, .surfaceModel = SurfaceModel::Hair},
+            onPerson(withSurfaceMaps({.surfaceModel = SurfaceModel::Hair})),
+            withExpressions(onPerson({}))};
+}
+
+// What else the Human demo draws: the teeth and tongue, the clothes, the shoes
+// and the plain studio around them.
+inline eacp::Vector<PbrFeatures> humanVariants()
+{
+    auto studio = PbrFeatures {
+        .specularEnvironment = true, .shadows = true, .multiscatter = true};
+
+    return {withExpressions(onPerson({.baseColourTexture = true})),
+            onPerson(withSurfaceMaps({.sheen = true})),
+            onPerson(withSurfaceMaps({})),
+            withScreenOcclusion(studio)};
+}
+
 inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
 {
     auto variants = eacp::Vector<PbrFeatures> {
@@ -459,6 +540,18 @@ inline eacp::Vector<PbrFeatures> precompiledPbrVariants()
     for (const auto& rally: rallyCockpitVariants())
         variants.add(withTracedLighting(rally));
 
+    for (const auto& skin: skinVariants())
+        variants.add(skin);
+
+    for (const auto& eye: eyeVariants())
+        variants.add(eye);
+
+    for (const auto& hair: hairVariants())
+        variants.add(hair);
+
+    for (const auto& human: humanVariants())
+        variants.add(human);
+
     return variants;
 }
 
@@ -473,13 +566,20 @@ inline eacp::Vector<PbrFeatures> precompiledPerSamplePbrVariants()
     return variants;
 }
 
-// The solid caster, Overclock's fighters, then the Conservatory's and the temple's
-// leaves.
+// PbrShader's sets at PbrOutput::SkinLayers, a shader of its own.
+inline eacp::Vector<PbrFeatures> precompiledSkinLayerVariants()
+{
+    return skinVariants();
+}
+
+// The solid caster, Overclock's fighters, the Human demo's hair, then the
+// Conservatory's and the temple's leaves.
 inline eacp::Vector<ShadowCasterFeatures> precompiledShadowCasterVariants()
 {
     return {{.instances = true},
             {.skinning = true},
             {.skinning = true, .morphTargets = true},
+            {.baseColourTexture = true, .alphaMasked = true, .skinning = true},
             {.baseColourTexture = true, .alphaMasked = true},
             {.baseColourTexture = true, .alphaMasked = true, .instances = true}};
 }
@@ -506,7 +606,12 @@ inline eacp::Vector<GBufferFeatures> precompiledGBufferVariants()
         {.baseColourTexture = true,
          .metallicRoughnessTexture = true,
          .alphaMasked = true,
-         .instances = true}};
+         .instances = true},
+        {.baseColourTexture = true,
+         .metallicRoughnessTexture = true,
+         .alphaMasked = true,
+         .skinning = true,
+         .hair = true}};
 }
 
 // One tone curve per Tonemapper.
@@ -520,13 +625,14 @@ inline eacp::Vector<GPU::OverrideValues> precompiledTonemapVariants()
     return variants;
 }
 
-template <typename Features>
-eacp::Vector<GPU::OverrideValues> overridesOf(const eacp::Vector<Features>& variants)
+template <typename Features, typename... Output>
+eacp::Vector<GPU::OverrideValues> overridesOf(const eacp::Vector<Features>& variants,
+                                              Output... output)
 {
     auto overrides = eacp::Vector<GPU::OverrideValues> {};
 
     for (const auto& features: variants)
-        overrides.add(features.overrides());
+        overrides.add(features.overrides(output...));
 
     return overrides;
 }

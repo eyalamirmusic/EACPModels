@@ -1,16 +1,22 @@
 eacp_add_app(Overclock
         Main.cpp
+        CapturedFight.cpp
+        CapturedMoves.cpp
         FightAssets.cpp
         FightCameras.cpp
         FightClock.cpp
+        FightHits.cpp
         FightLook.cpp
         FightMoves.cpp
         FightScene.cpp
+        FightScript.cpp
+        FightStage.cpp
         Fighter.cpp
         FinaleMoves.cpp
         GroupMoves.cpp
         MoveChecks.cpp
         OverclockView.cpp
+        Rehearsal.cpp
         BUNDLE_ID com.eacpmodels.overclock
         DISPLAY_NAME "Overclock"
         DESCRIPTION "A 90 second martial-arts loop: Vesper faces the Wardens in a market street after rain, which gives way to a world of circuitry. ${EACP_MODELS_TOUCH_HINT}")
@@ -98,6 +104,10 @@ blender_export_assets(Overclock
         OUTPUT_DIR "${EACP_MODELS_ASSET_DIRECTORY}"
         OPTIONS --quantize --meshopt
         ${embed_light})
+
+eacp_models_bundle_assets(Overclock ALL_PLATFORMS
+        DIRECTORY "${EACP_MODELS_ASSET_DIRECTORY}"
+        FILES OverclockMoves.glb)
 
 eacp_set_gui_subsystem(Overclock)
 set_default_target_setting(Overclock)

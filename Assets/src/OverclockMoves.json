@@ -1,0 +1,282 @@
+{
+  "source": "CMU Graphics Lab Motion Capture Database, cgspeed BVH conversion",
+  "mirror": "https://raw.githubusercontent.com/una-dinosauria/cmu-mocap",
+  "commit": "09a07f54f3bbb58797325f009282d0b2048a2871",
+  "trials": [
+    {
+      "id": "135_04",
+      "description": "Front Kick",
+      "sha256": "3f19170cae9f0a4b17f152a5ccccdf49544e8b050fb56471fc58af4959ff8a7b"
+    },
+    {
+      "id": "14_01",
+      "description": "boxing",
+      "sha256": "8eb8626892235ec66f815e7950cbba9e3d9a01a8556dd36c56a336fcab81952e"
+    },
+    {
+      "id": "144_20",
+      "description": "Punch_Sequence",
+      "sha256": "d8e4025891f8ffc94ff53839525b0e71cfacd2cbec30a181bd738ec8220cbfce"
+    },
+    {
+      "id": "90_16",
+      "description": "fall on face",
+      "sha256": "ebc45afc7082ae62c361275599ba3182ce2380de2386cfdd564447410766e6d9"
+    },
+    {
+      "id": "140_01",
+      "description": "Get Up Face Down",
+      "sha256": "0e877369973888a526fc9230661ab53c12cd1a20023a71e0a3abcc8c1507bbc5"
+    },
+    {
+      "id": "13_17",
+      "description": "boxing",
+      "sha256": "5eba9811c5031d661f013e7269233c21878a9b70be0a1a4bed49baaec0161634"
+    },
+    {
+      "id": "14_02",
+      "description": "boxing",
+      "sha256": "ec705327a1442b3e5679bbbfa1aef31c8d845936b63c4c91462227af89cbd7f5"
+    },
+    {
+      "id": "15_13",
+      "description": "boxing",
+      "sha256": "580f9f3b0ac0f373ef6553b281b2eb51d6ab0af92f0a9b5bae47445d0c0e06a3"
+    },
+    {
+      "id": "17_10",
+      "description": "boxing",
+      "sha256": "e37994992995df7dd6f1fd05a13be0439c885706b8c8ca0ea730388cf9e57899"
+    },
+    {
+      "id": "02_05",
+      "description": "punch/strike",
+      "sha256": "19e935a336e06981c1680b79c7db7cd9b2c95ff404696f6742181b9e4da39057"
+    },
+    {
+      "id": "111_19",
+      "description": "Punch Kick",
+      "sha256": "e17f4620d4ed87c15c17fb95290425f8dfb240a73ca6d94e4208bcbed8ab739b"
+    },
+    {
+      "id": "113_13",
+      "description": "Punch and kick",
+      "sha256": "7c00ca5e76d025f16d0d3b895feef79f4306f1a82bbb91219502258a3e868a2f"
+    },
+    {
+      "id": "141_14",
+      "description": "Punch and Kick",
+      "sha256": "7103a940b905348b5ff6d76989c165c814dd5494fbe91fa3c85e65835dd57ae9"
+    },
+    {
+      "id": "143_23",
+      "description": "Punching",
+      "sha256": "718db7ec0e356968b8581c79c015b99eba0cd6a53020d8c8b51f1fcbe033416e"
+    },
+    {
+      "id": "143_24",
+      "description": "Kicking",
+      "sha256": "a2a1fd3f140a991f24a539c986d6a2ea72572a213da8134e500cf280edf22860"
+    },
+    {
+      "id": "86_01",
+      "description": "jumps kicks and punches",
+      "sha256": "b8da3c3efed50b1cd6afe64ad0fc562592a9682736a20b36fd92bb8e2fb7a301"
+    },
+    {
+      "id": "56_03",
+      "description": "vignettes - fists up, wipe window, yawn, stretch, angrily grab, smash against wall, lift open window, throw punches, skip",
+      "sha256": "6b8347ad311834d62a798f13c232459dc339aa71dc355caa87be783ae61be7a7"
+    },
+    {
+      "id": "76_01",
+      "description": "walk backwards then attack with a punch",
+      "sha256": "e3960bfa65f2b416e66df1aa27b515441a04c7091a15d7adec9bee5132ff6529"
+    },
+    {
+      "id": "135_01",
+      "description": "Bassai",
+      "sha256": "a351786e15b58f9e7894b9d108daa744c96bab17f218dc9b222cb5c24a6ca958"
+    },
+    {
+      "id": "135_02",
+      "description": "Empi",
+      "sha256": "63435cb532eeb34e84e3d588d36c5e8c726ac4b4d20ae8797bf1011ec01ea4ae"
+    },
+    {
+      "id": "135_07",
+      "description": "Mawashigeri",
+      "sha256": "3857e82a102ca71405886a999b24d1a9855885e9bf28ecef6b40309957fd42d2"
+    },
+    {
+      "id": "135_09",
+      "description": "Oiduki",
+      "sha256": "2987e899a16c4d327e08564bd00d2f45c9b2bd9729e4a36085645fcefd947b19"
+    },
+    {
+      "id": "135_10",
+      "description": "Syutouuke",
+      "sha256": "434a4d47eb32359ead0cee1dde934578c5db14c2e7a1976c98f4af648446998b"
+    },
+    {
+      "id": "135_11",
+      "description": "Yokogeri",
+      "sha256": "ad881f45100255b20657d5750ef65b4996e56e7e006e9408195c07d7f49611c8"
+    },
+    {
+      "id": "144_07",
+      "description": "Left_Blocks",
+      "sha256": "f5861729e56fa5e98194a3f52e25a2e07f8760a3e8cb5d84ccadc1733f58b890"
+    },
+    {
+      "id": "144_26",
+      "description": "Right_Blocks",
+      "sha256": "f567566f023914c566b6dd8a39234a61bf9b82f111e98e388ca76ea3adb614f1"
+    },
+    {
+      "id": "144_13",
+      "description": "Left_Punch_Sequence001",
+      "sha256": "0cc6d4bd771970fa1a07d33b8bf5e42f12e72e4ee9bd61afecd53ac09d07cbe3"
+    },
+    {
+      "id": "144_21",
+      "description": "Punch_Sequence001",
+      "sha256": "7f68c6c5b62e3b56821ee4b289845451d6fcba30583ec6ecf05087ab8eb6ac46"
+    },
+    {
+      "id": "87_01",
+      "description": "Jump with kick and spin",
+      "sha256": "219de6877497edd1ac2d40f305b5b8d70b21197a9563092dce20ca705c099748"
+    },
+    {
+      "id": "88_06",
+      "description": "jump and spin kick",
+      "sha256": "ffb8132848778af3c6d20c6e5d7f0878b92eca5240c534c9a97cb1190eb65f98"
+    },
+    {
+      "id": "90_05",
+      "description": "jump kick",
+      "sha256": "8de04bdcb91579538e37ce123faa076fdf16d898aab3f69b99a18204fe5a2319"
+    },
+    {
+      "id": "90_06",
+      "description": "jump kick",
+      "sha256": "690874fad8f1c76552f816a38249177a2cf61d8e91c8eed5246124e19c2387dc"
+    },
+    {
+      "id": "90_18",
+      "description": "RugPullFall",
+      "sha256": "32a6bcf85820af466fb141f7e05a7131fbb7d0b76a4f7d407379c6f9457cac10"
+    },
+    {
+      "id": "85_15",
+      "description": "90TwistsFall",
+      "sha256": "ae1facb074cef48426c950b366ec2199fa94a663428ec1fc7a17215707cae360"
+    },
+    {
+      "id": "91_59",
+      "description": "360 smallStumble",
+      "sha256": "9a6c361ea92b64b662e4ce768988694b11908a41f690ecbd7d89aa3d17dbd8f9"
+    },
+    {
+      "id": "111_06",
+      "description": "Get up from floor",
+      "sha256": "4875cdda65849c2a993611c3f77225c64edcfd4502aa143832b922bd343ce40c"
+    },
+    {
+      "id": "139_16",
+      "description": "Get Up From Ground",
+      "sha256": "ed3b10df446bc12caa2666f625f1fdb190f63b12c0caae9daaddfa7748fb135e"
+    },
+    {
+      "id": "140_08",
+      "description": "Get Up From Ground Laying on Back",
+      "sha256": "70e80d6da7acbbf840eeb0b149715e5668dff0d18b15168d2a1ad82d3de8d30c"
+    },
+    {
+      "id": "139_09",
+      "description": "Ducking",
+      "sha256": "6e71a29196ca8de2260287b6e5c815bcc8800235afa85ee2fed42e7ed8fdfca3"
+    },
+    {
+      "id": "18_03",
+      "description": "A pulls B; B resists (2 subjects - subject A)",
+      "sha256": "9ad0bd0cdb3c55c712bc495b07ebea2fd472132d824a79e3b0a50dcbfc16c1f1"
+    },
+    {
+      "id": "19_03",
+      "description": "A pulls B; B resists (2 subjects - subject B)",
+      "sha256": "d1005fc10d57099176cee6475b920d92df2c53d7105e34c6720f07f0c0c866ed"
+    },
+    {
+      "id": "22_12",
+      "description": "A stumbles into B (2 subjects - subject A)",
+      "sha256": "5a0106657cd39d31b3104239d485a8674d1ed99a52df1b3c2eeec0aeb91bc7de"
+    },
+    {
+      "id": "23_12",
+      "description": "A stumbles into B (2 subjects - subject B)",
+      "sha256": "e8fff3de8e6baa3df6db5b54e0a3aa98efd0d4b630f4ba60592c2cfb57ade688"
+    },
+    {
+      "id": "76_03",
+      "description": "avoid attacker",
+      "sha256": "ee3c4f559ad2fde91b40b77b076d149c2269e33da4acd6c87bfa03d596f1104a"
+    },
+    {
+      "id": "76_04",
+      "description": "defensive guard pose",
+      "sha256": "d27e9f73ef5925e8bc68dedd732659db83c0fa00b0f11d613bfade1259815dad"
+    },
+    {
+      "id": "77_03",
+      "description": "ready stance",
+      "sha256": "c639c5515f8b0c976ee760ff8854cee51598f14eeb1b8cacfe42c0d01885ef83"
+    },
+    {
+      "id": "76_11",
+      "description": "quick large steps backwards",
+      "sha256": "136fbddeaa956c7b826b663ddaecf0b3ddd62312d5a31c1d4b3317b04514b0d0"
+    },
+    {
+      "id": "07_01",
+      "description": "walk",
+      "sha256": "f8d82ea6ed1aab0cb7d9ee680f476b65471e2322e1da84add8a8527a2cb0b9a2"
+    },
+    {
+      "id": "141_33",
+      "description": "Walk Sideways, Foot to Foot",
+      "sha256": "46f9cb8efecbe4ed071df093e20dcaeb9b82fa8d14cfcfaa91079cfcd921bb54"
+    },
+    {
+      "id": "69_16",
+      "description": "turn in place",
+      "sha256": "a4c6eb92819e35f052ee9180f238e72d4dcc6b58e455d8e7e1e15b70275e3d54"
+    },
+    {
+      "id": "127_05",
+      "description": "Run to Quick Stop",
+      "sha256": "302c1681bb27966fd389b567c4403ec2cbae874b5d5017ff0116a7a4955a89ea"
+    },
+    {
+      "id": "104_13",
+      "description": "StumbleWalk",
+      "sha256": "05b4bd8bbe394c1e5a04bce761e7069dc2066d1eb5ac0a472d3415df42321b37"
+    },
+    {
+      "id": "81_05",
+      "description": "push heavy object",
+      "sha256": "de960294dea18c5b3d63dc3e9c7a38abe47323ce99bce573cc3abdc2c940c194"
+    },
+    {
+      "id": "02_08",
+      "description": "swordplay",
+      "sha256": "6b0e2dfc0d3f5085851952673c295057e3586961ec91a78f8ea52ec7b2ba85da"
+    },
+    {
+      "id": "113_24",
+      "description": "Throw",
+      "sha256": "32442be34ca31bda6e74f8c48a74e1ec92f52d1eb6a4defa6b3e60496b1848a9"
+    }
+  ]
+}

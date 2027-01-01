@@ -36,13 +36,16 @@ GBufferFeatures gBufferFeaturesFor(const GpuModel& model,
     features.morphTargets = primitive.hasMorphTargets();
     features.instances = instanced;
     features.parallax = material.extensions.hasParallax();
+    features.hair = isMasked(material) && !material.unlit
+                    && material.extensions.surface.model == SurfaceModel::Hair;
     return features;
 }
 
 void bindGBufferMaterial(GBufferShader& shader,
                          const GpuModel& model,
                          const GpuMaterial& material,
-                         const GpuPrimitive& primitive)
+                         const GpuPrimitive& primitive,
+                         std::optional<int> hairAlphaFrame)
 {
     const auto& base = material.baseColour;
     const auto& baseRows = base.uvTransform;
@@ -52,8 +55,12 @@ void bindGBufferMaterial(GBufferShader& shader,
         parameters,
         1,
         {baseRows.row0.x, baseRows.row0.y, baseRows.row0.z, texCoordSet(base)});
-    setColumn(
-        parameters, 2, {baseRows.row1.x, baseRows.row1.y, baseRows.row1.z, 0.f});
+    setColumn(parameters,
+              2,
+              {baseRows.row1.x,
+               baseRows.row1.y,
+               baseRows.row1.z,
+               hairAlphaStep(material.extensions.surface, hairAlphaFrame)});
     setColumn(parameters,
               3,
               {isMasked(material) ? material.alphaCutoff : 0.f,
@@ -74,7 +81,11 @@ void bindGBufferMaterial(GBufferShader& shader,
                                           0.f};
 
     shader.baseColourSampler = samplerFor(model, base);
-    shader.baseColourTexture = textureOf(model, base);
+    const auto& baseTexture = textureOf(model, base);
+    shader.baseColourTexture = baseTexture;
+    shader.baseColourSize =
+        Array<float, 2> {static_cast<float>(baseTexture.width()),
+                         static_cast<float>(baseTexture.height())};
     shader.metallicRoughnessSampler = samplerFor(model, roughness);
     shader.metallicRoughnessTexture = textureOf(model, roughness);
 

@@ -39,6 +39,30 @@ Sources are in `Lib/EACPModelsBlocks`, namespace `EACPModels::Blocks`.
   `samplePointShadow`) take what they read as expressions and their filter as
   a `ShadowFilterChoice` (the override, or one fixed), so the uniform
   receivers and the PBR renderer share them.
+- `sampleSoftSpotShadow` has only comparisons to find blockers with: eacp
+  refuses a plain read of a comparing map, and a second binding would cost a
+  texture slot. Each tap bisects for its blocker by ratio, never evenly, which
+  would smear contacts by a share of the lamp's distance. Its comparisons
+  follow the receiver's plane, or a lit floor would shade itself.
+- Its filter radius is half the penumbra. `SoftSpotShadowTests.cpp` measures the
+  widths, and writes them and a picture to the golden output's `Blocks` folder.
+
+## Skin, eyes and hair
+
+- `Shading/Skin.h`, `Eye.h` and `Hair.h` are functions only, each on the CPU
+  and for a shader from one template. The PBR
+  renderer's `EyeShading.h` and `HairShading.h` build on the last two.
+- `Skin.h` has the diffusion profile and its blur kernel, the light through
+  thin parts, the two-lobed shine, and the shine's occlusion and cavities.
+- `SkinDiffusion` blurs the diffuse light alone, in screen space, with no pass
+  open: depth goes in the light's alpha and the scatter radius in the
+  albedo's, 0 where it is not skin.
+- `Eye.h` works in texture coordinates from the iris's centre, with the view
+  and light in the eye's tangent frame.
+- `Hair.h`'s lobes hold the strand's cosine: multiply them by the light and its
+  shadow, not by n.l. `HairLobeSet::WithoutTrt` is for phones and the web.
+- `hairAlphaThreshold` takes `hairPixelSize` (derivatives, so fragment shaders
+  only) and a frame index, which stays 0 without a temporal resolve.
 
 ## Tracing
 

@@ -32,18 +32,48 @@ add_library(eacp-models STATIC)
 
 target_sources(eacp-models PRIVATE
         Animation/AnimationPlayer.cpp
+        Animation/ArmBalance.cpp
+        Animation/BodyFit.cpp
+        Animation/BodyPose.cpp
+        Animation/BoneTurns.cpp
+        Animation/FaceWeights.cpp
+        Animation/FootHolds.cpp
+        Animation/FootKeeper.cpp
+        Animation/FootPlacing.cpp
         Animation/Footwork.cpp
+        Animation/Gaze.cpp
+        Animation/HairSwing.cpp
+        Animation/HandLife.cpp
+        Animation/HandShape.cpp
+        Animation/HeldFeet.cpp
         Animation/Hierarchy.cpp
+        Animation/HumanPerformer.cpp
+        Animation/IdleLife.cpp
+        Animation/LimbReach.cpp
+        Animation/LivingGaze.cpp
         Animation/Morph.cpp
         Animation/MotionKeys.cpp
+        Animation/MotionTake.cpp
+        Animation/Performance.cpp
+        Animation/PerformanceAnalysis.cpp
         Animation/Pose.cpp
         Animation/PoseEvaluation.cpp
+        Animation/PoseRecording.cpp
         Animation/PoseShaper.cpp
+        Animation/PoseTransition.cpp
         Animation/PosedBounds.cpp
         Animation/Sampler.cpp
         Animation/Skeleton.cpp
         Animation/SkinPalette.cpp
+        Animation/Staging.cpp
+        Animation/StandingLeg.cpp
+        Animation/StrikeAim.cpp
+        Animation/TakeAnalysis.cpp
+        Animation/TakeCatalogue.cpp
+        Animation/TakeStrikes.cpp
         Animation/TimeCurve.cpp
+        Animation/TravellingClip.cpp
+        Animation/WeightTransfer.cpp
         Blender/BlendImport.cpp
         Blender/BlenderLocator.cpp
         Extraction/MaterialColours.cpp
@@ -52,6 +82,7 @@ target_sources(eacp-models PRIVATE
         Files/AssetProvenance.cpp
         Files/BundledAssets.cpp
         Geometry/MeshProcessing.cpp
+        Geometry/VertexCurvature.cpp
         Import/GltfAnimations.cpp
         Import/GltfDequantizingNodes.cpp
         Import/GltfImporter.cpp
@@ -81,6 +112,21 @@ target_sources(eacp-models PRIVATE
         Model/Extras.cpp
         Model/Material.cpp
         ModelFormat.cpp
+        Physics/BoxCollision.cpp
+        Physics/ChainContacts.cpp
+        Physics/Collision.cpp
+        Physics/ContactSolver.cpp
+        Physics/Corrections.cpp
+        Physics/HangingChains.cpp
+        Physics/HitReaction.cpp
+        Physics/JointSolver.cpp
+        Physics/Ragdoll.cpp
+        Physics/RagdollDescription.cpp
+        Physics/RagdollJoining.cpp
+        Physics/Rotations.cpp
+        Physics/Shape.cpp
+        Physics/World.cpp
+        Physics/WorldSleeping.cpp
         Procedural/ColouredCube.cpp
         Procedural/ExtensionGallery.cpp
         Procedural/GroundAndCube.cpp

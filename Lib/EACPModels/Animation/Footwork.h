@@ -16,6 +16,15 @@ struct Footing
     Vec3 toLocal(const Vec3& world) const;
 };
 
+// Where the way between two footings leads when it sets out from start instead,
+// its distance scaled. A take placed at start is, at any time, on
+// travelledFrom(start, its first footing, its footing then); the next take
+// starts from its last.
+Footing travelledFrom(const Footing& start,
+                      const Footing& from,
+                      const Footing& to,
+                      float scale = 1.f);
+
 struct FootStep
 {
     double start = 0.0;

@@ -22,7 +22,8 @@ struct OverclockView final : TouchNavigable<GPU::GPUView>
         OverclockQuality qualityToUse = overclockQualityForThisDevice(),
         const BenchSettings& benchSettings = {},
         double startSeconds = 0.0,
-        bool settingsOpen = false);
+        bool settingsOpen = false,
+        const RehearsalPlan& plan = {});
 
     void jumpTo(double secondsToShow);
 
@@ -43,7 +44,9 @@ struct OverclockView final : TouchNavigable<GPU::GPUView>
     Controls::FrameReadout readout {*this, resolution, settings};
 
 private:
-    void addLoading(double startSeconds);
+    void addLoading(double startSeconds, const RehearsalPlan& plan);
+    void addPerforming();
+    const CapturedPair* getCapturedPair() const;
     void applySettings(const BenchSettings& benchSettings);
     void updateScene(Threads::FrameTime time);
     void renderScene(GPU::Frame& frame);

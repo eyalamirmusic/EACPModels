@@ -1,4 +1,6 @@
+#include "LargeShaderDevice.h"
 #include "RenderTestHelpers.h"
+#include "TestHelpers.h"
 
 #include <EACPModelsRender/EACPModelsRender.h>
 #include <EACPModelsRender/Environment/AtmosphereBackgroundShaders.h>
@@ -18,6 +20,8 @@
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/GPU/GPU.h>
+
+#include <utility>
 
 using namespace nano;
 using namespace EACPModels::Render;
@@ -285,6 +289,55 @@ auto tAntialiasingShaders =
 
     for (const auto& features: precompiledPerSamplePbrVariants())
         check(shader.isPrecompiled(features.overrides()));
+};
+
+eacp::Vector<EACPModels::PunctualLight> lampOnPerson()
+{
+    return {EACPModels::makeSpotLight(
+        {1.5f, 2.5f, 3.f}, {0.f, 0.9f, 0.f}, 200.f, 0.4f, 0.95f)};
+}
+
+RenderOptions smallPersonRenderOptions()
+{
+    auto options = personRenderOptions();
+    options.shadows.spotMapSize = 256;
+    return options;
+}
+
+// Each variant a changed material adds here costs the demo about a second before
+// its first frame on D3D12, until PrecompiledVariants.h lists it.
+auto tHumanVariants = test("PrecompiledShaders/theHumanDrawsWithoutCompiling") = []
+{
+    if (!drawsLargeShaders())
+        return;
+
+    auto human = EACPModels::importGltf(TestHelpers::ownAsset("Human.glb"));
+    check(human.model.has_value(), human.error);
+
+    if (!human.model)
+        return;
+
+    auto model = EACPModels::makeGroundAndCube(false);
+    EACPModels::appendModel(model, std::move(*human.model));
+
+    auto camera =
+        EACPModels::cameraLookingAt({0.f, 0.9f, 4.f}, {0.f, 0.9f, 0.f}, 0.7f);
+    auto view =
+        ModelImageView {GpuModel::upload(model), camera, smallPersonRenderOptions()};
+    replaceLights(view.gpuModel, lampOnPerson());
+    check(view.renderImage(128, 128).isValid());
+
+    auto casters = 0;
+
+    for (const auto& program: view.renderer.describePrecompilation())
+    {
+        check(program.precompiled, program.program + ": " + program.variant);
+
+        if (program.program == "ShadowCasterShader")
+            ++casters;
+    }
+
+    check(casters > 1, "the lamp draws the person's shadow");
 };
 
 void checkListedOnce(const eacp::Vector<PbrFeatures>& variants)

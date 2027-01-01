@@ -73,6 +73,8 @@ TRS blendTransforms(const TRS& from, const TRS& to, float amount)
 Pose restPose(const Model& model)
 {
     auto pose = Pose {};
+    pose.locals.reserve(model.nodes.size());
+    pose.weights.reserve(model.nodes.size());
 
     for (const auto& node: model.nodes)
     {
@@ -85,7 +87,15 @@ Pose restPose(const Model& model)
 
 void applyAnimation(Pose& pose, const Animation& animation, float time)
 {
-    for (const auto& channel: animation.channels)
+    applyChannels(pose, animation, animation.channels, time);
+}
+
+void applyChannels(Pose& pose,
+                   const Animation& animation,
+                   const Vector<AnimationChannel>& channels,
+                   float time)
+{
+    for (const auto& channel: channels)
     {
         if (channel.nodeIndex < 0 || channel.nodeIndex >= pose.locals.size()
             || channel.nodeIndex >= pose.weights.size() || channel.samplerIndex < 0

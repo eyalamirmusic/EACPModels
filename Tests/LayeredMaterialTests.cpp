@@ -1,6 +1,7 @@
 #include "TestHelpers.h"
 
 #include <EACPModels/EACPModels.h>
+#include <EACPModels/Lighting/BurleyDiffusion.h>
 
 #include <NanoTest/NanoTest.h>
 
@@ -517,6 +518,153 @@ auto tSheenAlbedo = test("Sheen/albedoIsAShareOfTheLight") = []
     auto direct =
         sheenDirectionalAlbedo(1.f - sinParameter * sinParameter, roughness, 256);
     check(near(stored, direct, 1e-4f));
+};
+
+// Blocks::SkinProfile's defaults, which this library cannot include.
+constexpr auto wrapSkinRadius = Vec3 {0.00367f, 0.00137f, 0.00068f};
+constexpr auto wrapSkinAlbedo = Vec3 {0.44f, 0.22f, 0.13f};
+
+float wrapCosine(int step, int steps)
+{
+    return static_cast<float>(step) * 2.f / static_cast<float>(steps) - 1.f;
+}
+
+// The same light the long way: over the whole sphere about the point, patch by
+// patch, with no closed form for a ring.
+float wrappedLightByPatches(float nDotL, float scaledCurvature)
+{
+    constexpr auto polarSteps = 2000;
+    constexpr auto aroundSteps = 200;
+    auto sine = std::sqrt(1.f - nDotL * nDotL);
+    auto light = 0.0;
+    auto total = 0.0;
+
+    for (int polar = 0; polar < polarSteps; ++polar)
+    {
+        auto angle = (static_cast<float>(polar) + 0.5f) * pi / polarSteps;
+        auto chord = 2.f * std::sin(angle * 0.5f);
+        auto weight = burleyDiffusion(chord, scaledCurvature) * std::sin(angle);
+
+        for (int around = 0; around < aroundSteps; ++around)
+        {
+            auto turn = (static_cast<float>(around) + 0.5f) * 2.f * pi / aroundSteps;
+            auto cosine =
+                nDotL * std::cos(angle) + sine * std::sin(angle) * std::cos(turn);
+            light += weight * std::max(cosine, 0.f);
+            total += weight;
+        }
+    }
+
+    return static_cast<float>(light / total);
+}
+
+auto tSkinWrapFlat = test("SkinWrap/flatSkinIsLambert") = []
+{
+    for (int step = 0; step <= 200; ++step)
+    {
+        auto cosine = wrapCosine(step, 200);
+        check(near(skinWrapAt(cosine, 0.f), std::max(cosine, 0.f), 1e-5f));
+        check(near(skinWrappedLight(cosine, 0.f), std::max(cosine, 0.f), 1e-5f));
+        check(near(skinWrappedLight(cosine, 1e-4f), std::max(cosine, 0.f), 0.01f));
+    }
+};
+
+auto tSkinWrapReference = test("SkinWrap/matchesTheIntegralOverTheSphere") = []
+{
+    for (auto curvature: {0.1f, 0.4f, 1.f})
+        for (auto cosine: {-0.5f, 0.f, 0.3f, 1.f})
+        {
+            auto patches = wrappedLightByPatches(cosine, curvature);
+            auto rings = skinWrappedLight(cosine, curvature);
+            check(near(rings, patches, 1e-3f),
+                  std::to_string(rings) + " against " + std::to_string(patches));
+        }
+};
+
+auto tSkinWrapCurvature = test("SkinWrap/lightWrapsFurtherAsCurvatureGrows") = []
+{
+    for (auto cosine: {-0.3f, -0.1f, 0.f})
+    {
+        auto previous = skinWrapAt(cosine, 0.f);
+
+        for (auto curvature: {0.05f, 0.1f, 0.2f, 0.4f, 0.7f, 1.f})
+        {
+            auto light = skinWrapAt(cosine, curvature);
+            check(light > previous);
+            previous = light;
+        }
+    }
+};
+
+auto tSkinWrapRed = test("SkinWrap/redWrapsFurtherThanBlue") = []
+{
+    auto lightAt = [](int channel, float cosine, float radius)
+    {
+        auto shape =
+            burleyShapeDistance(wrapSkinRadius[channel], wrapSkinAlbedo[channel]);
+        return skinWrapAt(cosine, shape / radius);
+    };
+
+    for (auto radius: {0.004f, 0.01f, 0.03f})
+        for (auto cosine: {-0.05f, 0.f})
+        {
+            auto red = lightAt(0, cosine, radius);
+            auto green = lightAt(1, cosine, radius);
+            auto blue = lightAt(2, cosine, radius);
+            check(red > green && green > blue);
+        }
+};
+
+auto tSkinWrapEnergy = test("SkinWrap/noLightIsGainedOrLost") = []
+{
+    constexpr auto steps = 2000;
+
+    for (auto curvature: {0.f, 0.01f, 0.05f, 0.15f, 0.4f, 0.8f, 1.f})
+    {
+        auto total = 0.f;
+
+        for (int step = 0; step < steps; ++step)
+            total +=
+                skinWrapAt((static_cast<float>(step) + 0.5f) * 2.f / steps - 1.f,
+                           curvature)
+                * 2.f / steps;
+
+        check(near(total, 0.5f, 0.5f * 0.02f), std::to_string(total));
+    }
+};
+
+auto tSkinWrapOrder = test("SkinWrap/brightensTowardsTheLight") = []
+{
+    for (int row = 0; row <= 40; ++row)
+    {
+        auto curvature = static_cast<float>(row) / 32.f;
+        auto previous = 0.f;
+
+        for (int step = 0; step <= 200; ++step)
+        {
+            auto light = skinWrapAt(wrapCosine(step, 200), curvature);
+            check(std::isfinite(light) && light >= 0.f && light <= 1.f);
+            check(light >= previous - 1e-6f);
+            previous = light;
+        }
+    }
+};
+
+auto tSkinWrapError = test("SkinWrap/tableStaysNearTheIntegral") = []
+{
+    auto worst = 0.f;
+
+    for (int row = 0; row <= 50; ++row)
+        for (int step = 0; step <= 130; ++step)
+        {
+            auto height = static_cast<float>(row) / 50.f;
+            auto cosine = wrapCosine(step, 130);
+            auto exact = skinWrappedLight(cosine, height * height, 512);
+            auto stored = skinWrapAt(cosine, height * height);
+            worst = std::max(worst, std::abs(stored - exact));
+        }
+
+    check(worst < skinWrapTableError, std::to_string(worst));
 };
 
 auto tSoftShadow = test("SoftShadows/penumbraWidensWithTheGap") = []

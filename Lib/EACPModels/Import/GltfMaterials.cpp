@@ -226,13 +226,21 @@ std::optional<int> wholeNumber(const Extras& object, std::string_view key)
     return static_cast<int>(*number);
 }
 
-std::optional<HeightLayer> heightOf(const cgltf_data& data, const char* json)
+// An extension cgltf does not know, which it keeps as JSON; empty when absent.
+Extras unparsedExtension(const cgltf_material& source, std::string_view name)
 {
-    auto extension = parseExtras(json ? json : "");
-    auto scale = extension.getNumber("heightScale");
-    auto* info = extension.find("heightTexture");
-    if (!scale || !(*scale > 0) || !std::isfinite(*scale) || !info
-        || !info->isObject())
+    for (const auto& extension: Span(source.extensions, source.extensions_count))
+        if (extension.name && name == extension.name)
+            return parseExtras(extension.data ? extension.data : "");
+    return {};
+}
+
+std::optional<TextureSlot> unparsedSlot(const cgltf_data& data,
+                                        const Extras& extension,
+                                        std::string_view key)
+{
+    auto* info = extension.find(key);
+    if (!info || !info->isObject())
         return {};
 
     auto texture = Extras {*info};
@@ -240,20 +248,42 @@ std::optional<HeightLayer> heightOf(const cgltf_data& data, const char* json)
     if (!index || *index >= static_cast<int>(data.textures_count))
         return {};
 
-    auto result = HeightLayer {};
-    result.texture.textureIndex = *index;
-    result.texture.texCoord = wholeNumber(texture, "texCoord").value_or(0);
-    result.scale = static_cast<float>(*scale);
+    auto result = TextureSlot {};
+    result.textureIndex = *index;
+    result.texCoord = wholeNumber(texture, "texCoord").value_or(0);
     return result;
 }
 
 std::optional<HeightLayer> heightOf(const cgltf_data& data,
                                     const cgltf_material& source)
 {
-    for (const auto& extension: Span(source.extensions, source.extensions_count))
-        if (extension.name && std::string_view(extension.name) == heightExtension)
-            return heightOf(data, extension.data);
-    return {};
+    auto extension = unparsedExtension(source, heightExtension);
+    auto scale = extension.getNumber("heightScale");
+    auto texture = unparsedSlot(data, extension, "heightTexture");
+    if (!scale || !(*scale > 0) || !std::isfinite(*scale) || !texture)
+        return {};
+
+    return HeightLayer {.texture = *texture, .scale = static_cast<float>(*scale)};
+}
+
+std::optional<DetailLayer> detailOf(const cgltf_data& data,
+                                    const cgltf_material& source)
+{
+    auto extension = unparsedExtension(source, detailExtension);
+    auto texture = unparsedSlot(data, extension, "detailNormalTexture");
+    if (!texture)
+        return {};
+
+    auto result = DetailLayer {.normalTexture = *texture};
+    if (auto number = extension.getNumber("detailTiling"))
+        if (auto tiling = static_cast<float>(*number);
+            std::isfinite(tiling) && tiling > 0.f)
+            result.tiling = tiling;
+    if (auto number = extension.getNumber("detailStrength"))
+        if (auto strength = static_cast<float>(*number);
+            std::isfinite(strength) && strength >= 0.f)
+            result.strength = strength;
+    return result;
 }
 
 void importMaterialExtensions(const cgltf_data& data,
@@ -272,7 +302,9 @@ void importMaterialExtensions(const cgltf_data& data,
     if (source.has_dispersion && source.dispersion.dispersion > 0)
         result.dispersion = source.dispersion.dispersion;
     result.flakes = flakeLayerFrom(result.extras);
+    result.surface = surfaceSettingsFrom(result.extras);
     result.height = heightOf(data, source);
+    result.detail = detailOf(data, source);
 
     if (source.has_ior && source.ior.ior >= 1)
         result.ior = source.ior.ior;

@@ -19,11 +19,12 @@ GBufferFeatures gBufferFeaturesFor(const GpuModel& model,
                                    bool instanced);
 
 // The alpha cutoff, the roughness and the textures and UV transforms they are
-// read through.
+// read through. hairAlphaFrame is bindMaterial's.
 void bindGBufferMaterial(GBufferShader& shader,
                          const GpuModel& model,
                          const GpuMaterial& material,
-                         const GpuPrimitive& primitive);
+                         const GpuPrimitive& primitive,
+                         std::optional<int> hairAlphaFrame = std::nullopt);
 
 // This frame's and last frame's palettes for a skinned draw; the model's
 // fallback buffer for both otherwise.

@@ -29,6 +29,15 @@ Vec3 Footing::toLocal(const Vec3& world) const
     return facing(-heading) * (world - position);
 }
 
+Footing travelledFrom(const Footing& start,
+                      const Footing& from,
+                      const Footing& to,
+                      float scale)
+{
+    return {.position = start.toWorld(from.toLocal(to.position) * scale),
+            .heading = start.heading + to.heading - from.heading};
+}
+
 Vector<FootStep> evenSteps(double from, double to, double period, double swing)
 {
     auto steps = Vector<FootStep> {};

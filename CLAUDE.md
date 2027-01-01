@@ -33,6 +33,7 @@ dependency fetched through CPM, never vendored or edited here.
   traced GI, particles, water, lens finish; the README's entry has the rest.
 - `Apps/Raceway` — a looping GT race seen by replay cameras (`Assets/src/Raceway*.py`).
 - `Apps/Overclock` — a looping 90 s martial-arts fight (`Assets/src/Overclock*.py`).
+- `Apps/Human` — a realistic person stands, looks about and walks (`Assets/src/Human*.py`).
 - `Tests` — the `EACPModelsTests` NanoTest suite (the framework eacp's own
   tests use).
 - `CMake/` — `CPM.cmake` (fetches CPM 0.40.2, eacp's version),
@@ -45,6 +46,7 @@ dependency fetched through CPM, never vendored or edited here.
 - Read `docs/claude/pbr-renderer.md` when working on `Lib/EACPModelsRender`.
 - Read `docs/claude/apps-and-assets.md` when working on `Apps`, mobile or web
   builds, bundled models, or exporting assets from Blender.
+- Read `docs/human.md` when working on `HumanPerformer`, its layers or `Apps/Human`.
 
 ## Build Commands
 

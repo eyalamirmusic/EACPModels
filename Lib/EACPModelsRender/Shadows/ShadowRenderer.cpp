@@ -822,6 +822,18 @@ Blocks::SpotShadowMaps* ShadowRenderer::drawnSpots()
                                                                 : nullptr;
 }
 
+Vector<ShadowRenderer::Precompilation> ShadowRenderer::describePrecompilation() const
+{
+    auto described = Vector<Precompilation> {};
+
+    for (const auto& entry: casterShaders)
+        described.add({.features = entry.key.features,
+                       .precompiled = entry.shader->isPrecompiled(
+                           entry.key.features.overrides())});
+
+    return described;
+}
+
 void ShadowRenderer::bind(PbrShader& shader, const GpuModel& model)
 {
     ensureStandIns(nullptr);

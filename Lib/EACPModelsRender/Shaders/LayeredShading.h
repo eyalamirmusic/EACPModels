@@ -256,6 +256,28 @@ inline Float ltcPolygonIntegral(Blocks::ComposedProgram& program,
     return select(facing, integral, program.constant(0.f));
 }
 
+// The polygon's vector irradiance over pi, the sum ltcPolygonIntegral takes its
+// integral from for the clamped cosine: its length the light's strength, its
+// direction towards the light, and nothing behind the light.
+inline Float3 polygonIrradiance(Blocks::ComposedProgram& program,
+                                const Float3& position,
+                                const Array<Float3, 4>& corners)
+{
+    auto lightNormal = cross(corners[1] - corners[0], corners[3] - corners[0]);
+    auto facing = dot(lightNormal, position - corners[0]) >= 0.f;
+
+    auto towards = Array<Float3, 4> {};
+
+    for (int i = 0; i < 4; ++i)
+        towards[i] = normalize(corners[i] - position);
+
+    auto sum = Detail::edgeVectorFormFactor(towards[1], towards[0])
+               + Detail::edgeVectorFormFactor(towards[2], towards[1])
+               + Detail::edgeVectorFormFactor(towards[3], towards[2])
+               + Detail::edgeVectorFormFactor(towards[0], towards[3]);
+    return select(facing, sum, float3(program.constant(0.f), 0.f, 0.f));
+}
+
 // Three values in [0, 1) for a flake cell.
 inline Float3 cellHash(const Float2& cell)
 {

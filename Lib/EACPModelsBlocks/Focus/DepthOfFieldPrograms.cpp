@@ -12,7 +12,7 @@ using namespace eacp::GPU;
 DepthOfFieldProgram::DepthOfFieldProgram()
 {
     sceneImage.sampling = {TextureFilter::Linear, TextureAddressMode::Clamp};
-    motionImage.sampling = {TextureFilter::Nearest, TextureAddressMode::Clamp};
+    depthImage.sampling = {TextureFilter::Nearest, TextureAddressMode::Clamp};
     compile();
     setVertices(fullscreenCorners);
 }
@@ -31,7 +31,10 @@ void DepthOfFieldProgram::define()
     auto widest = lens.z();
 
     auto depthAt = [&](const Float2& at)
-    { return sampleLevel(motionImage, at, 0.f).z(); };
+    {
+        auto stored = sampleLevel(depthImage, at, 0.f);
+        return select(lens.w() > 0.5f, 1.f / max(stored.w(), 1e-5f), stored.z());
+    };
     auto blurAt = [&](const Float& depth)
     { return abs(circleOfConfusion(depth, scale, focus, widest)); };
 

@@ -21,6 +21,7 @@ target_sources(eacp-models-render PRIVATE
         Environment/KeyLight.cpp
         Environment/ReflectionProbe.cpp
         Environment/SkyRenderer.cpp
+        EyeTilt.cpp
         FlyThroughCamera.cpp
         GBufferBinding.cpp
         GpuModel.cpp
@@ -38,6 +39,7 @@ target_sources(eacp-models-render PRIVATE
         Shadows/ShadowRenderer.cpp
         Shadows/ShadowView.cpp
         SkeletonOverlay.cpp
+        Skin/SkinLayers.cpp
         Tonemap.cpp
         Tracing/TracedScene.cpp
         Tracing/TracingSwitch.cpp

@@ -11,7 +11,7 @@
 namespace EACPModels
 {
 // A glTF object's "extras": what Blender writes from an object's, a mesh's, a
-// material's or a scene's custom properties. json is null where the file has
+// material's, an action's or a scene's custom properties. json is null where the file has
 // none. The getters read one key of an extras object and are empty when the
 // key is missing or holds another type.
 struct Extras

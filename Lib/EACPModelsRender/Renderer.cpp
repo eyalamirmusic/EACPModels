@@ -1,5 +1,7 @@
 #include "Renderer.h"
 
+#include "BindingPacking.h"
+#include "DeviceQuality.h"
 #include "GBufferBinding.h"
 #include "Shaders/GBufferShader.h"
 #include "Shaders/PbrShader.h"
@@ -12,6 +14,7 @@
 #include <EACPModels/Maths/NormalMatrix.h>
 #include <EACPModels/Scene/CameraPath.h>
 #include <eacp/Core/Maths/Constants.h>
+#include <eacp/Core/Utils/Logging.h>
 #include <eacp/Core/Utils/Time.h>
 
 #include <algorithm>
@@ -25,6 +28,14 @@ namespace
 {
 // The longest time between frames the water's motion is followed over.
 constexpr auto longestWaterStep = 0.1f;
+
+bool drawsHashedHair(const GpuModel& model)
+{
+    return std::any_of(model.materials.begin(),
+                       model.materials.end(),
+                       [](const GpuMaterial& material)
+                       { return isHashedHair(material.extensions.surface); });
+}
 
 // The light the water draws the sun as.
 std::optional<int> firstDirectionalLight(const GpuModel& model)
@@ -674,6 +685,42 @@ void drawSurfaceMarks(GPU::RenderPass& pass,
         options.surfaceMarks->draw(pass, viewProjection, eye);
 }
 
+bool drawsReducedHair(const RenderOptions& options)
+{
+    static const auto deviceAsksForIt =
+        qualityForThisDevice() == DeviceQuality::Reduced;
+    return options.reducedHair.value_or(deviceAsksForIt);
+}
+
+bool cutsHairPlainly(const RenderOptions& options)
+{
+    static const auto deviceAsksForIt =
+        qualityForThisDevice() == DeviceQuality::Reduced;
+    return options.plainHairUnderFallbackUpscaler.value_or(deviceAsksForIt)
+           && GPU::Device::shared().usesUpscalerFallback();
+}
+
+bool spreadsSkinLight(const RenderOptions& options)
+{
+    static const auto deviceAffordsIt =
+        qualityForThisDevice() == DeviceQuality::Full;
+    return !options.unlit && options.skinDiffusion.value_or(deviceAffordsIt);
+}
+
+bool isSpreadSkin(const GpuMaterial& material)
+{
+    const auto& extensions = material.extensions;
+    return extensions.surface.model == SurfaceModel::Skin && !material.unlit
+           && material.alphaMode != AlphaMode::Blend
+           && !extensions.hasTransmission();
+}
+
+const GpuMaterial* firstSpreadSkin(const GpuModel& model)
+{
+    auto found = std::ranges::find_if(model.materials, isSpreadSkin);
+    return found != model.materials.end() ? &*found : nullptr;
+}
+
 float resolveWeightFor(const RenderOptions& options, int sampleCount)
 {
     if (!options.lumaWeightedResolve || sampleCount <= 1 || options.bloom.enabled
@@ -882,8 +929,12 @@ bool Renderer::preparePipelinesFor(const GpuModel& model, const RenderOptions& a
         key.features.tracedLighting = traces;
         key.features.screenOcclusion = !traces && asked.screenOcclusion.enabled;
         key.features.localLighting = localLighting;
-        key.sampleCount = sampleCount;
-        key.shadingRate = shadingRate;
+
+        if (key.output == PbrOutput::Colour)
+        {
+            key.sampleCount = sampleCount;
+            key.shadingRate = shadingRate;
+        }
 
         if (hasPipeline(key))
             continue;
@@ -913,6 +964,54 @@ bool Renderer::hasPipeline(const PipelineKey& key) const
         pipelines, [&](const PipelineEntry& entry) { return entry.key == key; });
 }
 
+namespace
+{
+std::string describeOverrides(const GPU::OverrideValues& overrides)
+{
+    auto described = std::string {};
+
+    for (const auto& entry: overrides.entries())
+    {
+        if (entry.value.bits == 0)
+            continue;
+
+        described += described.empty() ? "" : " ";
+        described += entry.name;
+
+        if (entry.value.type != GPU::PipelineConstantType::Bool)
+            described += "=" + std::to_string(entry.value.asInt());
+    }
+
+    return described.empty() ? "defaults" : described;
+}
+
+std::string pbrShaderName(PbrOutput output, PbrShadingRate shadingRate)
+{
+    if (output == PbrOutput::SkinLayers)
+        return "PbrShader (skin layers)";
+
+    return shadingRate == PbrShadingRate::PerSample ? "PbrShader (per sample)"
+                                                    : "PbrShader";
+}
+
+// A draw without a pipeline is left out of the picture and nothing else says so.
+// An asynchronous one is invalid until it is ready.
+template <typename Program>
+void prepareOrReport(const std::string& name,
+                     Program& program,
+                     const GPU::RenderPipelineDescriptor& descriptor,
+                     const GPU::OverrideValues& overrides)
+{
+    program.prepare(descriptor, overrides);
+
+    if (!program.pipeline().isValid() && !GPU::AsyncPipelines::isSupported())
+        eacp::LOG(name,
+                  ": the device made no pipeline, so its draws are missing (",
+                  describeOverrides(overrides),
+                  ")");
+}
+} // namespace
+
 PbrShader& Renderer::shaderFor(const PipelineKey& key)
 {
     for (auto& entry: pipelines)
@@ -921,7 +1020,7 @@ PbrShader& Renderer::shaderFor(const PipelineKey& key)
             return *entry.shader;
     }
 
-    auto shader = makeOwned<PbrShader>(key.shadingRate);
+    auto shader = makeOwned<PbrShader>(key.shadingRate, key.output);
     auto desc = GPU::RenderPipelineDescriptor {};
     desc.colorFormat = key.colorFormat;
     desc.sampleCount = key.sampleCount;
@@ -932,7 +1031,14 @@ PbrShader& Renderer::shaderFor(const PipelineKey& key)
     desc.depth = true;
     desc.depthCompare = GPU::DepthCompare::LessEqual;
     desc.depthWrite = key.depthWrite;
-    shader->prepare(desc, key.features.overrides());
+
+    if (key.output == PbrOutput::SkinLayers)
+        SkinLayers::addTargetsTo(desc);
+
+    prepareOrReport(pbrShaderName(key.output, key.shadingRate),
+                    *shader,
+                    desc,
+                    key.features.overrides(key.output));
 
     auto* pointer = shader.get();
     pipelines.add(PipelineEntry {key, std::move(shader)});
@@ -952,7 +1058,7 @@ GBufferShader& Renderer::gBufferShaderFor(const GBufferKey& key)
     desc.topology = key.topology;
     desc.cullMode = key.cullMode;
     desc.frontFace = key.frontFace;
-    shader->prepare(desc, key.features.overrides());
+    prepareOrReport("GBufferShader", *shader, desc, key.features.overrides());
 
     auto* pointer = shader.get();
     gBufferPipelines.add(GBufferEntry {key, std::move(shader)});
@@ -1308,15 +1414,33 @@ void Renderer::renderShown(GPU::Frame& frame,
 
     auto antialiasing = options.temporalAntialiasing;
     antialiasing.enabled = antialiasing.enabled && !upscales;
+    auto focusesOnHair = options.depthOfField.enabled && drawsHashedHair(model);
+    if (focusesOnHair)
+        antialiasing.keptDepth = Blocks::KeptDepth::Nearest;
+
+    // The mean blurs away what the upscaler leaves of the hair's pattern.
+    auto focusDepthResolve = Blocks::TemporalSettings {
+        .enabled = upscales && focusesOnHair, .keptDepth = Blocks::KeptDepth::Mean};
     auto upscaling = options.upscaling;
     upscaling.enabled = upscales;
     upscaling.colourFormat = hdrFormat;
 
     auto jitter = temporal.beginFrame(width, height, antialiasing);
     auto upscaleJitter = upscaler.beginFrame(input, output, upscaling);
+    focusDepth.beginFrame(width, height, focusDepthResolve);
 
     if (upscales)
         jitter = upscaleJitter;
+
+    hairAlphaFrame.reset();
+
+    auto resolvesHair =
+        !temporalResolveFailed && !(upscales && cutsHairPlainly(options));
+
+    if (upscales && resolvesHair)
+        hairAlphaFrame = upscaler.getFrameIndex();
+    else if (antialiasing.enabled && resolvesHair)
+        hairAlphaFrame = temporal.getFrameIndex();
 
     projectionJitter = Blocks::getJitterInClipSpace(jitter, width, height);
 
@@ -1405,6 +1529,9 @@ void Renderer::renderShown(GPU::Frame& frame,
             frame, model, camera, asked, deformation, width, height, drawsGBuffer);
         tracesBehindGlass = false;
     }
+
+    skinDrawnApart =
+        drawSkinLayers(frame, model, camera, options, deformation, target);
 
     auto drawPart = [&](const GPU::RenderPassDescriptor& descriptor,
                         ScenePart part,
@@ -1516,7 +1643,9 @@ void Renderer::renderShown(GPU::Frame& frame,
     }
 
     const auto* scene = &expandedScene(frame, target);
+    skinDrawnApart = false;
     resolveWeight = 0.f;
+    hairAlphaFrame.reset();
     tracedThisFrame = false;
     occludedThisFrame = false;
     overlayTracedThisFrame = false;
@@ -1528,18 +1657,34 @@ void Renderer::renderShown(GPU::Frame& frame,
         motion != nullptr && temporal.resolve(frame, *scene, *motion, antialiasing))
         scene = temporal.getResult();
 
+    if (const auto* motion = gBufferTargets.getMotion(); motion != nullptr)
+        focusDepth.resolve(frame, *scene, *motion, focusDepthResolve);
+
     if (const auto* motion = gBufferTargets.getMotion();
         upscales && motion != nullptr && gBufferTargets.getSurface() != nullptr
         && upscaler.upscale(frame, *scene, *gBufferTargets.getSurface(), *motion))
         scene = upscaler.getResult();
 
+    temporalResolveFailed = (antialiasing.enabled && scene != temporal.getResult())
+                            || (upscales && scene != upscaler.getResult());
+
     if (options.drawsOverScene())
         scene = &effectsOver(frame, *scene, model, camera, options, aspect);
+
+    const auto* resolvedDepth = focusesOnHair && !focusSeesPastGlass
+                                    ? (upscales ? focusDepth : temporal).getHistory()
+                                    : nullptr;
 
     if (const auto* motion = focusSeesPastGlass ? gBufferTargets.getMotionSnapshot()
                                                 : gBufferTargets.getMotion();
         motion != nullptr && options.depthOfField.enabled
-        && focus.render(frame, *scene, *motion, options.depthOfField))
+        && focus.render(frame,
+                        *scene,
+                        resolvedDepth != nullptr ? *resolvedDepth : *motion,
+                        options.depthOfField,
+                        resolvedDepth != nullptr
+                            ? Blocks::FocusDepth::TemporalHistory
+                            : Blocks::FocusDepth::Motion))
         scene = focus.getResult();
 
     particleView.lens = options.depthOfField;
@@ -1646,6 +1791,7 @@ void Renderer::captureReflectionProbe(GPU::Frame& frame,
 
     auto jitter = std::exchange(projectionJitter, Vec2 {});
     auto weight = std::exchange(resolveWeight, 0.f);
+    auto alphaFrame = std::exchange(hairAlphaFrame, std::nullopt);
 
     auto sampleCount = sceneSampleCountFor(options);
     auto drawFace =
@@ -1681,6 +1827,7 @@ void Renderer::captureReflectionProbe(GPU::Frame& frame,
 
     projectionJitter = jitter;
     resolveWeight = weight;
+    hairAlphaFrame = alphaFrame;
 
     if (cascadesFollowCamera)
     {
@@ -1799,6 +1946,7 @@ void Renderer::drawGBuffer(GPU::Frame& frame,
         key.features = gBufferFeaturesFor(
             model, material, primitive, item.skinned, item.batch != nullptr);
         key.features.parallax = key.features.parallax && options.parallax;
+        key.features.hair = key.features.hair && !options.unlit;
 
         auto& shader = gBufferShaderFor(key);
         auto index = indexOf(instance);
@@ -1828,7 +1976,7 @@ void Renderer::drawGBuffer(GPU::Frame& frame,
         shader.shelterHeights = shadingTablesFor(model);
         shader.wind.set(item.wind);
 
-        bindGBufferMaterial(shader, model, material, primitive);
+        bindGBufferMaterial(shader, model, material, primitive, hairAlphaFrame);
         bindGBufferJointMatrices(
             shader,
             model,
@@ -2096,25 +2244,6 @@ const Blocks::AutoExposure& Renderer::autoExposure() const
 
 namespace
 {
-std::string describeOverrides(const GPU::OverrideValues& overrides)
-{
-    auto described = std::string {};
-
-    for (const auto& entry: overrides.entries())
-    {
-        if (entry.value.bits == 0)
-            continue;
-
-        described += described.empty() ? "" : " ";
-        described += entry.name;
-
-        if (entry.value.type != GPU::PipelineConstantType::Bool)
-            described += "=" + std::to_string(entry.value.asInt());
-    }
-
-    return described.empty() ? "defaults" : described;
-}
-
 template <typename Program>
 ProgramPrecompilation describeProgram(const std::string& name,
                                       const Program& program,
@@ -2132,15 +2261,23 @@ Vector<ProgramPrecompilation> Renderer::describePrecompilation() const
 
     for (const auto& entry: pipelines)
         described.add(
-            describeProgram(entry.key.shadingRate == PbrShadingRate::PerSample
-                                ? "PbrShader (per sample)"
-                                : "PbrShader",
+            describeProgram(pbrShaderName(entry.key.output, entry.key.shadingRate),
                             *entry.shader,
-                            entry.key.features.overrides()));
+                            entry.key.features.overrides(entry.key.output)));
+
+    if (skinLayers.wasComposited())
+        described.add({.program = "SkinCompositeShader",
+                       .variant = "defaults",
+                       .precompiled = skinLayers.isPrecompiled()});
 
     for (const auto& entry: gBufferPipelines)
         described.add(describeProgram(
             "GBufferShader", *entry.shader, entry.key.features.overrides()));
+
+    for (const auto& entry: shadowMaps.describePrecompilation())
+        described.add({.program = "ShadowCasterShader",
+                       .variant = describeOverrides(entry.features.overrides()),
+                       .precompiled = entry.precompiled});
 
     for (const auto& entry: tonemapShaders)
         if (entry.shader)
@@ -2186,6 +2323,7 @@ void Renderer::resetTemporalHistory()
 {
     temporal.resetHistory();
     upscaler.resetHistory();
+    focusDepth.resetHistory();
     exposureChain.resetHistory();
     traced.resetHistory();
     shadowMaps.forgetMaps();
@@ -2498,6 +2636,50 @@ void Renderer::drawScene(GPU::RenderPass& pass,
                   0);
 }
 
+bool Renderer::drawSkinLayers(GPU::Frame& frame,
+                              const GpuModel& model,
+                              const SceneCamera& camera,
+                              const RenderOptions& options,
+                              const ModelDeformation& deformation,
+                              const GPU::Texture& target)
+{
+    const auto* skin = firstSpreadSkin(model);
+    auto width = target.width();
+    auto height = target.height();
+
+    if (skin == nullptr || target.sampleCount() != 1 || !spreadsSkinLight(options)
+        || !skinLayers.prepareComposite(GPU::pixelFormatFor(hdrFormat))
+        || !skinLayers.prepare(width, height))
+    {
+        skinLayers.release();
+        return false;
+    }
+
+    {
+        auto pass = skinLayers.beginPass(frame);
+        drawScenePart(pass,
+                      model,
+                      camera,
+                      GPU::pixelFormatFor(SkinLayers::format),
+                      1,
+                      options,
+                      deformation,
+                      ScenePart::skinLayers,
+                      nullptr,
+                      0);
+    }
+
+    if (sceneDraws.draws == 0)
+        return false;
+
+    auto aspect = static_cast<float>(width) / static_cast<float>(height);
+    skinLayers.spreadLight(
+        frame,
+        camera.projection(aspect),
+        {.scatterRadius = skin->extensions.surface.skinScatterRadius});
+    return true;
+}
+
 int Renderer::drawScenePart(GPU::RenderPass& pass,
                             const GpuModel& model,
                             const SceneCamera& camera,
@@ -2524,10 +2706,11 @@ int Renderer::drawScenePart(GPU::RenderPass& pass,
 
     const auto fallbackMaterial = GpuMaterial {};
     cullToCamera(culler, options, viewProjection, camera, pass.targetHeight());
-    auto wanted = part == ScenePart::everything ? WantedDraws::together
-                  : part == ScenePart::beforeCopy
-                      ? WantedDraws::transmissiveApart
-                      : WantedDraws::transmissiveAndBlended;
+    auto drawsSkinLayers = part == ScenePart::skinLayers;
+    auto wanted =
+        part == ScenePart::everything || drawsSkinLayers ? WantedDraws::together
+        : part == ScenePart::beforeCopy ? WantedDraws::transmissiveApart
+                                        : WantedDraws::transmissiveAndBlended;
     auto lists = collectDrawLists(model,
                                   viewMatrix,
                                   fallbackMaterial,
@@ -2585,12 +2768,25 @@ int Renderer::drawScenePart(GPU::RenderPass& pass,
             const auto& instance = *item.instance;
             const auto& primitive = *item.primitive;
             const auto& material = *item.material;
+            auto isApart =
+                (drawsSkinLayers || skinDrawnApart) && isSpreadSkin(material);
+
+            if (drawsSkinLayers && !isApart)
+                continue;
+
             auto visible = visibleInstances(item, model, culler);
             sceneDraws.culledInstances += visible.culled;
 
             if (!visible.any())
             {
                 ++sceneDraws.culledDraws;
+                continue;
+            }
+
+            if (isApart && !drawsSkinLayers)
+            {
+                ++sceneDraws.draws;
+                sceneDraws.instances += visible.count;
                 continue;
             }
 
@@ -2614,6 +2810,7 @@ int Renderer::drawScenePart(GPU::RenderPass& pass,
                 isBlend ? GPU::BlendMode::AlphaBlend : GPU::BlendMode::None;
             key.depthWrite = !isBlend;
             key.shadingRate = shadingRateFor(options, sampleCount);
+            key.output = drawsSkinLayers ? PbrOutput::SkinLayers : PbrOutput::Colour;
             key.features = pbrFeaturesFor(
                 model, material, environmentForDraws, colorFormat, options.unlit);
             key.features.parallax = key.features.parallax && options.parallax;
@@ -2621,8 +2818,10 @@ int Renderer::drawScenePart(GPU::RenderPass& pass,
             key.features.morphTargets = primitive.hasMorphTargets();
             key.features.shadows = drawsShadows && !key.features.unlit;
             key.features.instances = item.batch != nullptr;
+            auto isHair = key.features.surfaceModel == SurfaceModel::Hair;
+            key.features.reducedHair = isHair && drawsReducedHair(options);
             key.features.multiscatter =
-                options.multiscatterSpecular && !key.features.unlit;
+                options.multiscatterSpecular && !key.features.unlit && !isHair;
             key.features.screenOcclusion = occludedThisFrame && !key.features.unlit;
             key.features.tracedLighting = readsTracedLighting(overTracedLayer)
                                           && !occludedThisFrame
@@ -2648,7 +2847,9 @@ int Renderer::drawScenePart(GPU::RenderPass& pass,
                          material,
                          primitive.morphTargetCount,
                          options.specularAntialiasing,
-                         resolveWeight);
+                         resolveWeight,
+                         options.worldUnitsPerMetre,
+                         hairAlphaFrame);
             bindMorphTargets(
                 shader, model, primitive, morphWeightsFor(instance, deformation));
 
@@ -2687,8 +2888,17 @@ int Renderer::drawScenePart(GPU::RenderPass& pass,
         }
     };
 
+    if (drawsSkinLayers)
+    {
+        drawList(lists.opaque);
+        return transmissionLayers;
+    }
+
     if (part != ScenePart::afterCopy)
     {
+        if (skinDrawnApart)
+            skinLayers.composite(pass);
+
         drawList(lists.opaque);
         drawSurfaceMarks(
             pass, viewProjection, cameraPosition, colorFormat, sampleCount, options);

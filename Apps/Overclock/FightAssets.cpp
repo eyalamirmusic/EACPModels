@@ -34,4 +34,9 @@ ImportResult FightAssets::baton()
 {
     return importBundledGltf("OverclockBaton.glb");
 }
+
+ImportResult FightAssets::moves()
+{
+    return importBundledGltf("OverclockMoves.glb");
+}
 } // namespace OverclockDemo

@@ -14,6 +14,7 @@
 #include "../Present/UpscaleProgram.h"
 #include "../Program/BlockVariants.h"
 #include "../Shadows/ShadowCasters.h"
+#include "../Skin/SkinDiffusionProgram.h"
 #include "../Sky/AtmosphereSkyProgram.h"
 #include "../Sky/GradientSkyProgram.h"
 #include "../Temporal/TemporalResolveProgram.h"
@@ -77,6 +78,7 @@ EACP_SHADER_SET()
     visit<LightShaftMarchProgram, LightShaftCompositeProgram>();
     visit<DepthOfFieldProgram>();
     visit<MotionBlurRowProgram, MotionBlurTileProgram, MotionBlurProgram>();
+    visit<SkinDiffusionProgram>();
     visit<EmissiveParticleProgram, LitParticleProgram>();
     visit<UpscaleProgram>();
     visit<RipplePotentialKernel, RippleDisturbKernel, RippleStepKernel>();

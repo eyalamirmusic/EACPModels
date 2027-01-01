@@ -24,6 +24,7 @@ DEMOS = {
     "BlocksScene": ["--frames", "1300"],
     "ClockworkWorkshop": ["--frames", "240"],
     "Conservatory": ["--at", "126"],
+    "Human": ["--camera", "portrait", "--at", "34.2"],
     "LitScene": ["--frames", "300"],
     "MaterialShowcase": [],
     "Overclock": ["--at", "6"],

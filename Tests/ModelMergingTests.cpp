@@ -58,6 +58,7 @@ Material materialWithEveryLayer()
     material.iridescence.emplace();
     material.diffuseTransmission.emplace();
     material.height.emplace();
+    material.detail.emplace();
     return material;
 }
 
@@ -82,7 +83,8 @@ Vector<TextureSlot*> everySlot(Material& material)
             &material.iridescence->thicknessTexture,
             &material.diffuseTransmission->texture,
             &material.diffuseTransmission->colourTexture,
-            &material.height->texture};
+            &material.height->texture,
+            &material.detail->normalTexture};
 }
 
 void addMaterialsAndMeshes(Model& model, const std::string& name)

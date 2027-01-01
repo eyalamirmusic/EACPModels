@@ -3,6 +3,9 @@
 
 #include <EACPModels/EACPModels.h>
 #include <EACPModelsRender/EACPModelsRender.h>
+#include <EACPModelsRender/Shaders/GBufferShader.h>
+#include <EACPModelsRender/Shaders/PbrShader.h>
+#include <EACPModelsRender/Shaders/ShadowCasterShader.h>
 
 #include <NanoTest/NanoTest.h>
 #include <eacp/Core/Maths/Maths.h>
@@ -12,6 +15,8 @@
 
 #include <cmath>
 #include <optional>
+#include <set>
+#include <string>
 #include <string_view>
 
 using namespace nano;
@@ -293,6 +298,60 @@ auto tOrbitCameraFrameAndProjection =
     check(std::abs(ndc.x) < 1e-3f);
     check(std::abs(ndc.y) < 1e-3f);
     check(ndc.z > 0.f && ndc.z < 1.f);
+};
+
+bool readsTextureThroughASampler(const Expr& expr)
+{
+    return expr.kind == ExprKind::TextureFunction && expr.sampler >= 0;
+}
+
+bool readsTextureOnItsOwn(const Expr& expr)
+{
+    return expr.kind == ExprKind::Sample || expr.kind == ExprKind::Fetch
+           || expr.kind == ExprKind::TextureQuery
+           || (expr.kind == ExprKind::TextureFunction && expr.sampler < 0);
+}
+
+// In Vulkan's GLSL a texture read both ways is two variables at one binding,
+// which MoltenVK (the Android emulator on a Mac) turns into Metal that does not
+// compile: "cannot reserve 'texture' resource location at index 5".
+void checkEachTextureIsReadOneWay(const ShaderGraph& graph, const std::string& name)
+{
+    auto throughSampler = std::set<int> {};
+    auto onItsOwn = std::set<int> {};
+
+    for (auto node = 0; node < graph.nodeCount(); ++node)
+    {
+        const auto& expr = graph.expr(node);
+
+        if (readsTextureThroughASampler(expr))
+            throughSampler.insert(expr.index);
+
+        if (readsTextureOnItsOwn(expr))
+            onItsOwn.insert(expr.index);
+    }
+
+    check(!throughSampler.empty(), name + " samples through a SamplerBinding");
+
+    for (auto slot: throughSampler)
+        check(!onItsOwn.contains(slot),
+              name + ": texture slot " + std::to_string(slot)
+                  + " is sampled through a SamplerBinding and also fetched or "
+                    "measured with dimensions(): pass its size in a uniform");
+}
+
+auto tTexturesReadOneWay =
+    test("Render/noTextureIsBothSampledThroughASamplerAndMeasured") = []
+{
+    checkEachTextureIsReadOneWay(PbrShader {}.graph(), "PbrShader");
+    checkEachTextureIsReadOneWay(PbrShader {PbrShadingRate::PerSample}.graph(),
+                                 "PbrShader (per sample)");
+    checkEachTextureIsReadOneWay(
+        PbrShader {PbrShadingRate::PerPixel, PbrOutput::SkinLayers}.graph(),
+        "PbrShader (skin layers)");
+    checkEachTextureIsReadOneWay(GBufferShader {}.graph(), "GBufferShader");
+    checkEachTextureIsReadOneWay(ShadowCasterShader {}.graph(),
+                                 "ShadowCasterShader");
 };
 
 #ifdef EACP_MODELS_OWN_ASSET_DIRECTORY
@@ -932,6 +991,21 @@ auto tTracingAffordable =
 
     enableRayTracedLighting(options, DeviceQuality::Full, 1.f);
     check(options.rtAo && options.rayTracingTier.memoryBudgetBytes == 0);
+};
+
+auto tPersonOptions = test("DeviceQuality/aPersonIsDrawnWithoutMsaa") = []
+{
+    for (auto quality: {DeviceQuality::Full, DeviceQuality::Reduced})
+    {
+        auto options = personRenderOptions(quality);
+        check(options.sampleCount == 1 && options.temporalAntialiasing.enabled);
+        check(options.tonemapper == Tonemapper::AcesHill);
+        check(options.multiscatterSpecular && options.shadows.enabled
+              && options.screenOcclusion.enabled);
+    }
+
+    check(personRenderOptions(DeviceQuality::Reduced).shadows.spotMapSize
+          < personRenderOptions(DeviceQuality::Full).shadows.spotMapSize);
 };
 
 auto tStartsRayTraced = test("DeviceQuality/heavyScenesStartTracedAtFullAlone") = []

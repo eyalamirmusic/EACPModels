@@ -18,8 +18,9 @@ Bounds sceneBounds(const Model& model);
 // index. The node is not made a scene root.
 int addLightNode(Model& model, const Light& light, const TRS& placement = {});
 
-// The first node with this name, or -1.
-int findNode(const Model& model, std::string_view name);
+// The first node with this name from firstNode on, or -1. Give a character's
+// first node (see appendModel) where several in the model share names.
+int findNode(const Model& model, std::string_view name, int firstNode = 0);
 
 // The world-space centre of a node's mesh bounds, the node placed by its entry
 // in `worlds` (from worldMatrices). None when it has no mesh.

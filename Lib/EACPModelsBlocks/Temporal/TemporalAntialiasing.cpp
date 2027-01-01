@@ -23,6 +23,15 @@ bool hasSize(const GPU::Texture& texture, int width, int height)
     return texture.isValid() && texture.width() == width
            && texture.height() == height;
 }
+
+// An even average of every frame since the history started, until enough of them
+// have added up for a dithered surface's pattern to fade below sight.
+float ditheredWeight(float currentWeight, int framesBefore)
+{
+    constexpr auto settledWeight = 0.03f;
+    auto even = 1.f / static_cast<float>(framesBefore + 1);
+    return std::max(std::min(currentWeight, settledWeight), even);
+}
 } // namespace
 
 TemporalAntialiasing::TemporalAntialiasing() = default;
@@ -171,10 +180,11 @@ bool TemporalAntialiasing::resolve(GPU::Frame& frame,
                                      1.f / static_cast<float>(height),
                                      static_cast<float>(width),
                                      static_cast<float>(height)};
-    resolveProgram.parameters = Vec4 {std::clamp(settings.currentWeight, 0.f, 1.f),
+    auto weight = std::clamp(settings.currentWeight, 0.f, 1.f);
+    resolveProgram.parameters = Vec4 {weight,
                                       canReadHistory ? 1.f : 0.f,
-                                      0.f,
-                                      0.f};
+                                      ditheredWeight(weight, frameIndex),
+                                      static_cast<float>(settings.keptDepth)};
 
     {
         auto descriptor = GPU::RenderPassDescriptor {};

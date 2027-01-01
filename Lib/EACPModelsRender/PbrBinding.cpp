@@ -77,7 +77,10 @@ float lightRecordKind(LightType type)
 
 void bindMaterialExtensions(PbrShader& shader,
                             const GpuModel& model,
-                            const GpuMaterialExtensions& extensions)
+                            const GpuMaterialExtensions& extensions,
+                            const GPU::Texture& baseColour,
+                            float worldUnitsPerMetre,
+                            std::optional<int> hairAlphaFrame)
 {
     auto factors = Array<float, 16> {};
     setColumn(factors.data(),
@@ -126,6 +129,26 @@ void bindMaterialExtensions(PbrShader& shader,
         setColumn(flakes.data(), 1, {layer->roughness, layer->density, 0.f}, 0.f);
     }
     shader.flakeParameters = flakes;
+
+    const auto& surface = extensions.surface;
+    auto surfaceParameters = Array<float, 16> {};
+    setColumn(surfaceParameters.data(),
+              0,
+              surface.skinScatterRadius,
+              surface.skinSecondRoughnessScale);
+    setColumn(surfaceParameters.data(),
+              1,
+              {surface.eyeIrisRadius,
+               surface.hairShift,
+               surface.hairAlpha == HairAlpha::Hashed ? 1.f : 0.f},
+              extensions.detailStrength);
+    setColumn(surfaceParameters.data(),
+              2,
+              {worldUnitsPerMetre,
+               hairAlphaStep(surface, hairAlphaFrame),
+               static_cast<float>(baseColour.width())},
+              static_cast<float>(baseColour.height()));
+    shader.surfaceParameters = surfaceParameters;
 
     const auto& maps = materialMapArrayFor(model, extensions);
     auto usesArray = hasMaterialMapArray(model, extensions);
@@ -199,6 +222,15 @@ PbrFeatures pbrFeaturesFor(const GpuModel& model,
     features.diffuseTransmission = extensions.hasDiffuseTransmission();
     features.flakes = extensions.hasFlakes();
     features.parallax = extensions.hasParallax();
+    features.surfaceModel = extensions.surface.model;
+
+    // The strands' own shading takes these layers' place.
+    if (features.surfaceModel == SurfaceModel::Hair)
+    {
+        features.anisotropy = false;
+        features.diffuseTransmission = false;
+    }
+
     return features;
 }
 
@@ -207,7 +239,9 @@ void bindMaterial(PbrShader& shader,
                   const GpuMaterial& material,
                   int morphTargetCount,
                   const SpecularAntialiasing& specularAntialiasing,
-                  float resolveWeight)
+                  float resolveWeight,
+                  float worldUnitsPerMetre,
+                  std::optional<int> hairAlphaFrame)
 {
     auto alphaCutoff =
         material.alphaMode == AlphaMode::Mask ? material.alphaCutoff : 0.f;
@@ -258,7 +292,12 @@ void bindMaterial(PbrShader& shader,
         shader.occlusionSampler, shader.occlusionTexture, model, material.occlusion);
     bindSlot(
         shader.emissiveSampler, shader.emissiveTexture, model, material.emissive);
-    bindMaterialExtensions(shader, model, material.extensions);
+    bindMaterialExtensions(shader,
+                           model,
+                           material.extensions,
+                           textureFor(model, material.baseColour),
+                           worldUnitsPerMetre,
+                           hairAlphaFrame);
 }
 
 void bindLights(PbrShader& shader, const GpuModel& model, float lightCutoff)

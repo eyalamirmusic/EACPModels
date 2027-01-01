@@ -1,10 +1,12 @@
 #include "GpuModel.h"
 
+#include "EyeTilt.h"
 #include "PbrBinding.h"
 #include "Tracing/TracedScene.h"
 
 #include <EACPModels/Animation/Hierarchy.h>
 #include <EACPModels/Animation/SkinPalette.h>
+#include <EACPModels/Geometry/VertexCurvature.h>
 #include <EACPModels/Lighting/ShadingTables.h>
 #include <EACPModels/Maths/NormalMatrix.h>
 #include <EACPModels/Scene/SceneTraversal.h>
@@ -219,6 +221,12 @@ GpuTextureSlot convertSlot(const Model& model, const TextureSlot& slot)
     return result;
 }
 
+void tileUvs(UvTransform& transform, float repeats)
+{
+    transform.row0 = transform.row0 * repeats;
+    transform.row1 = transform.row1 * repeats;
+}
+
 GpuMaterialExtensions convertExtensions(const Model& model, const Material& material)
 {
     auto result = GpuMaterialExtensions {};
@@ -290,7 +298,22 @@ GpuMaterialExtensions convertExtensions(const Model& model, const Material& mate
     for (int map = 0; map < materialMapCount; ++map)
         result.maps[map] = convertSlot(model, slots[map]);
 
+    result.surface = material.surface;
+
+    if (const auto& detail = material.detail)
+    {
+        result.detailStrength = detail->strength;
+        tileUvs(result.maps[indexOf(MaterialMap::detailNormal)].uvTransform,
+                detail->tiling);
+    }
+
     return result;
+}
+
+bool hasHashedHair(const Material& material)
+{
+    return material.surface.model == SurfaceModel::Hair
+           && material.surface.hairAlpha == HairAlpha::Hashed;
 }
 
 void convertMaterials(const Model& model, GpuModel& result)
@@ -312,7 +335,8 @@ void convertMaterials(const Model& model, GpuModel& result)
         gpuMat.roughnessFactor = material.roughnessFactor;
         gpuMat.normalScale = material.normalScale;
         gpuMat.occlusionStrength = material.occlusionStrength;
-        gpuMat.alphaMode = material.alphaMode;
+        gpuMat.alphaMode =
+            hasHashedHair(material) ? AlphaMode::Mask : material.alphaMode;
         gpuMat.alphaCutoff = material.alphaCutoff;
         gpuMat.doubleSided = material.doubleSided;
         gpuMat.unlit = material.unlit;
@@ -470,7 +494,31 @@ GPU::Buffer uploadIndices(GPU::Device& device,
     return device.makeBuffer(indices16, GPU::BufferUsage::Index);
 }
 
-GpuPrimitive uploadPrimitive(GPU::Device& device, const Primitive& primitive)
+SurfaceModel surfaceModelOf(const Model& model, const Primitive& primitive)
+{
+    auto index = primitive.materialIndex;
+    return index >= 0 && index < model.materials.size()
+               ? model.materials[index].surface.model
+               : SurfaceModel::Standard;
+}
+
+// What GpuVertex::curvature holds for the primitive's material, empty for none.
+Vector<float> surfaceShapes(const Model& model, const Primitive& primitive)
+{
+    switch (surfaceModelOf(model, primitive))
+    {
+        case SurfaceModel::Skin:
+            return vertexCurvatures(primitive);
+        case SurfaceModel::Eye:
+            return eyeTilts(primitive);
+        default:
+            return {};
+    }
+}
+
+GpuPrimitive uploadPrimitive(GPU::Device& device,
+                             const Model& model,
+                             const Primitive& primitive)
 {
     auto gpuPrim = GpuPrimitive {};
     gpuPrim.topology = toTopology(primitive.topology);
@@ -493,6 +541,11 @@ GpuPrimitive uploadPrimitive(GPU::Device& device, const Primitive& primitive)
         vertices.add(toGpuVertex(v, gpuPrim.skinned));
         gpuPrim.bounds.include(v.position);
     }
+
+    auto shapes = surfaceShapes(model, primitive);
+
+    for (int i = 0; i < shapes.size(); ++i)
+        vertices[i].curvature = shapes[i];
 
     gpuPrim.vertexBuffer.emplace(
         device.makeBuffer(vertices, GPU::BufferUsage::Vertex));
@@ -577,7 +630,7 @@ void uploadMeshes(GPU::Device& device, const Model& model, GpuModel& result)
         gpuMesh.primitives.reserve(mesh.primitives.size());
 
         for (const auto& primitive: mesh.primitives)
-            gpuMesh.primitives.add(uploadPrimitive(device, primitive));
+            gpuMesh.primitives.add(uploadPrimitive(device, model, primitive));
 
         result.meshes.add(std::move(gpuMesh));
     }

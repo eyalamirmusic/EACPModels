@@ -80,6 +80,9 @@ void visitTextureSlots(Material& material, Visitor&& visit)
 
     if (auto& height = material.height)
         visit(height->texture);
+
+    if (auto& detail = material.detail)
+        visit(detail->normalTexture);
 }
 
 AppendedIndices endOf(const Model& model)

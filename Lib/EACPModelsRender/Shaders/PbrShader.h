@@ -6,15 +6,19 @@
 #include "../GpuModel.h"
 #include "../Shadows/ShadowLayout.h"
 #include "../Transmission/SceneColourSampling.h"
+#include "EyeShading.h"
+#include "HairShading.h"
 #include "InstanceTransform.h"
 #include "LayeredShading.h"
 #include "ShaderFeatures.h"
+#include "SkinShading.h"
 
 #include <EACPModelsBlocks/Occlusion/ScreenOcclusionSampling.h>
 #include <EACPModelsBlocks/Shading/Parallax.h>
 #include <EACPModelsBlocks/Shading/RainOnGlass.h>
 #include <EACPModelsBlocks/Shading/SceneUniforms.h>
 #include <EACPModelsBlocks/Shading/Shading.h>
+#include <EACPModelsBlocks/Shading/Skin.h>
 #include <EACPModelsBlocks/Shading/Wetness.h>
 #include <EACPModelsBlocks/Shadows/CascadedShadowReceiver.h>
 #include <EACPModelsBlocks/Shadows/LocalShadowReceivers.h>
@@ -28,6 +32,11 @@
 namespace EACPModels::Render
 {
 inline constexpr float roughnessFloor = 0.03f;
+
+// How much of a detail map's tile a pixel covers where skin's detail starts to
+// fade, and where it is gone.
+inline constexpr float detailFadeStart = 1.f / 64.f;
+inline constexpr float detailFadeEnd = 1.f / 8.f;
 
 inline GPU::Float clampedRoughness(const GPU::Float& roughness)
 {
@@ -238,7 +247,8 @@ struct PbrShader final : Blocks::ComposedProgram
     GPU::Uniform<GPU::Float4> tracedLights;
     GPU::Uniform<GPU::Float4> tracedView;
 
-    // MaterialMap 14 (height) in its first two columns, the rest unused.
+    // MaterialMap 14 (the detail normal map, its tiling in the rows) and 15
+    // (height).
     GPU::Uniform<GPU::Float4x4> materialMapUvs7;
 
     // RenderOptions::fog over every surface, and taken back off the scene
@@ -281,12 +291,23 @@ struct PbrShader final : Blocks::ComposedProgram
     GPU::Uniform<GPU::Float4> localLightingMinimum;
     GPU::Uniform<GPU::Float4> localLightingMaximum;
 
+    // Material::surface, for the surfaceModel variants, and the detail normal
+    // map's strength: [0] the skin's scatter radius in metres in xyz and the
+    // second highlight's roughness scale in w, [1] (the iris's radius in uv
+    // units, the hair's shift in radians, 1 for hashed hair alpha, the detail
+    // strength, 0 without a detail layer), [2] the world's units in a metre in
+    // x, hairAlphaStep's value in y and the base colour texture's size in zw.
+    // The size comes from here because MoltenVK rejects a shader that asks
+    // dimensions() of a texture it samples through a SamplerBinding.
+    GPU::Uniform<GPU::Float4x4> surfaceParameters;
+
     // EACP_SHADER's list stops at 27 members, so the reflection is written
     // out as lists, the shadow members after the rest, then the material
     // extensions and the scene colour, then the layered materials, then the
     // traced lighting, then the height map's matrix, then the fog, then the
     // rain, then the water, then the caustics, then the wind, then the wetness,
-    // then the local lighting, so every slot the others had stays where it was.
+    // then the local lighting, then the surface settings, so every slot the
+    // others had stays where it was.
     void reflectMembers(eacp::GPU::ShaderVisitor& visitor) override
     {
         reflectSurfaceMembers(visitor);
@@ -318,6 +339,7 @@ struct PbrShader final : Blocks::ComposedProgram
         wetness.visit(visitor);
         EACP_GPU_FIELDS(
             visitor, localLightingOrigin, localLightingMinimum, localLightingMaximum)
+        EACP_GPU_FIELDS(visitor, surfaceParameters)
     }
 
     void reflectSurfaceMembers(eacp::GPU::ShaderVisitor& visitor) {
@@ -355,8 +377,10 @@ struct PbrShader final : Blocks::ComposedProgram
     {
     }
 
-    explicit PbrShader(PbrShadingRate rateToShadeAt)
+    explicit PbrShader(PbrShadingRate rateToShadeAt,
+                       PbrOutput outputToWrite = PbrOutput::Colour)
         : shadingRate(rateToShadeAt)
+        , output(outputToWrite)
     {
         auto smoothClamped = GPU::TextureSampling {GPU::TextureFilter::Linear,
                                                    GPU::TextureAddressMode::Clamp};
@@ -409,6 +433,7 @@ struct PbrShader final : Blocks::ComposedProgram
         using eacp::GPU::sampleLevel;
         using eacp::GPU::select;
         using eacp::GPU::sin;
+        using eacp::GPU::smoothstep;
         using eacp::GPU::sqrt;
         using eacp::GPU::toInt;
         using eacp::GPU::toUInt;
@@ -424,7 +449,6 @@ struct PbrShader final : Blocks::ComposedProgram
         auto isUnlit = overrideConstant<Bool>("unlit", false);
         auto hasSpecularIbl =
             overrideConstant<Bool>("hasSpecularEnvironment", false);
-        auto encodeForDisplay = overrideConstant<Bool>("encodeForDisplay", false);
         auto hasSkinning = overrideConstant<Bool>("hasSkinning", false);
         auto hasMorphTargets = overrideConstant<Bool>("hasMorphTargets", false);
         auto hasShadows = overrideConstant<Bool>("hasShadows", false);
@@ -449,6 +473,13 @@ struct PbrShader final : Blocks::ComposedProgram
         auto hasScreenOcclusion =
             overrideConstant<Bool>("hasScreenOcclusion", false);
 
+        auto surfaceModel = overrideConstant<GPU::Int>(
+            "surfaceModel", static_cast<int>(SurfaceModel::Standard));
+        auto isSkin = surfaceModel == static_cast<int>(SurfaceModel::Skin);
+        auto isEye = surfaceModel == static_cast<int>(SurfaceModel::Eye);
+        auto isHair = surfaceModel == static_cast<int>(SurfaceModel::Hair);
+        auto isReducedHair = overrideConstant<Bool>("reducedHair", false);
+
         auto restPosition = vertexInput(&GpuVertex::position);
         auto restNormal = vertexInput(&GpuVertex::normal);
         auto restTangent = vertexInput(&GpuVertex::tangent);
@@ -457,6 +488,7 @@ struct PbrShader final : Blocks::ComposedProgram
         auto colour = vertexInput(&GpuVertex::colour);
         auto joints = vertexInput(&GpuVertex::joints);
         auto jointWeights = vertexInput(&GpuVertex::weights);
+        auto restCurvature = vertexInput(&GpuVertex::curvature);
         auto instance = pullSwitchableInstanceTransform(*this);
 
         auto morphTargetCount = toUInt(materialParameters[3].x());
@@ -542,6 +574,19 @@ struct PbrShader final : Blocks::ComposedProgram
         auto fragModelScale = varying(float3(worldAxisLength(1.f, 0.f, 0.f),
                                              worldAxisLength(0.f, 1.f, 0.f),
                                              worldAxisLength(0.f, 0.f, 1.f)));
+
+        // A joint palette may hold a scale of its own, which the skinned
+        // normal is longer by.
+        auto poseScale = length(normal) / max(length(morphedNormal), 1e-6f);
+        auto restScale =
+            (worldAxisLength(1.f, 0.f, 0.f) + worldAxisLength(0.f, 1.f, 0.f)
+             + worldAxisLength(0.f, 0.f, 1.f))
+            / 3.f;
+        // An eye's tilt in its place is an angle's, and has no scale.
+        auto fragCurvature =
+            varying(select(isEye,
+                           restCurvature,
+                           restCurvature / max(poseScale * restScale, 1e-6f)));
         auto interpolatedUv0 = varying(uv0, surface);
         auto interpolatedUv1 = varying(uv1, surface);
         auto fragColour = varying(colour, surface);
@@ -658,16 +703,92 @@ struct PbrShader final : Blocks::ComposedProgram
         };
 
         auto white = float4(constant(1.f), 1.f, 1.f, 1.f);
+        auto mapSample = [&](MaterialMap map)
+        {
+            auto uv = uvFor(mapColumn(map, 0), mapColumn(map, 1));
+            auto layer = max(mapLayer(map), 0.f);
+            return select(hasMap(map), sample(materialMaps, uv, layer), white);
+        };
+
+        // An eye is seen through its cornea: the iris where the view ray bent
+        // there meets it, in the frame of the way the eye looks.
+        const auto& irisDefaults = Blocks::defaultIrisShape;
+        const auto& ringDefaults = Blocks::defaultLimbalRing;
+        auto irisRadius = max(surfaceParameters[1].x(), 1e-4f);
+        auto irisShape =
+            Blocks::IrisShapeValues {irisRadius,
+                                     constant(irisDefaults.chamberDepth),
+                                     constant(irisDefaults.indexOfRefraction),
+                                     constant(irisDefaults.edgeWidth)};
+        auto eyeUv = select(uvRow0s[0].w() > 0.5f, interpolatedUv1, interpolatedUv0);
+        auto eyeUvGradients = Blocks::Shading::surfaceUvGradients(
+            fragPosition, eyeUv, geometricNormal);
+        auto fromIrisCentre = eyeUv - 0.5f;
+        auto eyeFrame = EyeShading::frameAt(geometricNormal,
+                                            surfaceTangent,
+                                            eyeUvGradients.v,
+                                            fromIrisCentre,
+                                            fragCurvature);
+        auto irisOffset = var(noOffset);
+        ifThen(isEye && tangentFrameUsable,
+               [&]
+               {
+                   irisOffset = Blocks::irisRefraction(
+                       irisShape, fromIrisCentre, eyeFrame.toLocal(v));
+               });
+        auto placeOnIris = fromIrisCentre + irisOffset.get();
+        auto irisShare = EyeShading::irisShare(length(placeOnIris) / irisRadius);
 
         auto baseUv = uvFor(uvRow0s[0], uvRow1s[0]);
-        auto baseSample =
-            select(hasBaseColourMap,
-                   sample(baseColourTexture, baseColourSampler, baseUv),
-                   white);
-        auto base = baseSample * baseColourFactor * fragColour;
+        auto seenBase =
+            var(select(hasBaseColourMap,
+                       sample(baseColourTexture, baseColourSampler, baseUv),
+                       white));
+
+        // The level of detail goes by the surface's own coordinates: the
+        // offset's change where the iris ends would blur a ring there.
+        ifThen(isEye && hasBaseColourMap,
+               [&]
+               {
+                   auto seenUv =
+                       transformUv(uvRow0s[0],
+                                   uvRow1s[0],
+                                   select(uvRow0s[0].w() > 0.5f, fragUv1, fragUv0)
+                                       + irisOffset.get());
+                   seenBase = sampleGrad(baseColourTexture,
+                                         baseColourSampler,
+                                         seenUv,
+                                         dfdx(baseUv),
+                                         dfdy(baseUv));
+               });
+        ifThen(isEye,
+               [&]
+               {
+                   auto ring = Blocks::LimbalRingValues {
+                       irisRadius,
+                       irisRadius * (ringDefaults.width / ringDefaults.radius),
+                       constant(ringDefaults.strength)};
+                   auto kept = Blocks::limbalDarkening(ring, length(placeOnIris));
+                   auto seen = seenBase.get();
+                   seenBase = float4(seen.xyz() * kept, seen.w());
+               });
+        auto base = seenBase.get() * baseColourFactor * fragColour;
 
         auto alphaMasked = alphaCutoff > 0.f;
-        ifThen(alphaMasked && base.w() < alphaCutoff, [this] { discard(); });
+        auto baseTextureSize =
+            float2(surfaceParameters[2].z(), surfaceParameters[2].w());
+        auto strandDifference =
+            HairShading::strandDifference(baseUv, baseTextureSize);
+        auto hairIsCutAway =
+            HairShading::isCutAway(base.w(),
+                                   alphaCutoff,
+                                   surfaceParameters[2].y(),
+                                   fragmentCoordinate().xy(),
+                                   length(fragPosition - cameraPosition),
+                                   baseUv,
+                                   baseTextureSize);
+        auto isCutAway = select(isHair, hairIsCutAway, base.w() < alphaCutoff);
+        ifThen(alphaMasked && isCutAway, [this] { discard(); });
         auto alpha = select(alphaMasked, constant(1.f), base.w());
 
         auto mrUv = uvFor(uvRow0s[1], uvRow1s[1]);
@@ -805,9 +926,54 @@ struct PbrShader final : Blocks::ComposedProgram
             normalize(normalize(surfaceTangent) * tangentNormal.x()
                       + normalize(surfaceBitangent) * tangentNormal.y()
                       + geometricNormal * tangentNormal.z());
-        auto surfaceNormal = select(
+        auto broadNormal = select(
             hasNormalMap && tangentFrameUsable, mappedNormal, geometricNormal);
+
+        // Skin's pores and fine lines: the detail normal turned onto the
+        // normal map's (reoriented normal mapping), so that both keep their
+        // full slope, and gone before its tiles are too small to draw.
+        auto hasSkinDetail =
+            isSkin && tangentFrameUsable && hasMap(MaterialMap::detailNormal);
+        auto detailUv = uvFor(mapColumn(MaterialMap::detailNormal, 0),
+                              mapColumn(MaterialMap::detailNormal, 1));
+        auto detailTilesPerPixel = length(fwidth(detailUv));
+        auto detailStrength =
+            surfaceParameters[1].w()
+            * (1.f
+               - smoothstep(detailFadeStart, detailFadeEnd, detailTilesPerPixel));
+        auto encodedDetail = Blocks::Shading::decodeTangentNormal(
+            mapSample(MaterialMap::detailNormal));
+        auto detailNormal = normalize(
+            float3(encodedDetail.xy() * detailStrength, encodedDetail.z()));
+        auto straightUp = float3(constant(0.f), 0.f, 1.f);
+        auto broadTangentNormal =
+            select(hasNormalMap, normalize(tangentNormal), straightUp);
+        auto turnAxis = broadTangentNormal + straightUp;
+        auto turnedFrom = detailNormal * float3(constant(-1.f), -1.f, 1.f);
+        auto detailedTangentNormal =
+            turnAxis * (dot(turnAxis, turnedFrom) / max(turnAxis.z(), 1e-4f))
+            - turnedFrom;
+        auto detailedNormal =
+            normalize(normalize(surfaceTangent) * detailedTangentNormal.x()
+                      + normalize(surfaceBitangent) * detailedTangentNormal.y()
+                      + geometricNormal * detailedTangentNormal.z());
+        auto surfaceNormal = select(hasSkinDetail, detailedNormal, broadNormal);
+
+        // The detail map has no height: its slopes stand for the pores' walls,
+        // which see less of the light the shine is made of.
+        auto skinCavity =
+            select(hasSkinDetail,
+                   Blocks::skinCavity(encodedDetail.z(), detailStrength),
+                   constant(1.f));
+
         auto rainedNormal = var(surfaceNormal);
+        ifThen(isEye && tangentFrameUsable,
+               [&]
+               {
+                   auto ofIris =
+                       EyeShading::irisNormal(eyeFrame, placeOnIris / irisRadius);
+                   rainedNormal = normalize(mix(surfaceNormal, ofIris, irisShare));
+               });
         ifThen(
             hasTransmission && rain.active(),
             [&]
@@ -852,7 +1018,8 @@ struct PbrShader final : Blocks::ComposedProgram
         };
         ifThen(hasWeather, [&] { ifThen(wetness.isOn(), soak); });
 
-        auto metallic = wetMetallic.get();
+        auto metallic =
+            select(isSkin || isEye || isHair, constant(0.f), wetMetallic.get());
         auto n = rainedNormal.get();
 
         auto antialiasing = materialParameters[3];
@@ -867,12 +1034,6 @@ struct PbrShader final : Blocks::ComposedProgram
         auto nDotV = clamp(dot(n, v), 1e-4f, 1.f);
 
         const auto& extensionFactors = materialExtensions;
-        auto mapSample = [&](MaterialMap map)
-        {
-            auto uv = uvFor(mapColumn(map, 0), mapColumn(map, 1));
-            auto layer = max(mapLayer(map), 0.f);
-            return select(hasMap(map), sample(materialMaps, uv, layer), white);
-        };
         auto srgbChannelToLinear = [&](const Float& encoded)
         {
             return select(encoded <= 0.04045f,
@@ -888,6 +1049,30 @@ struct PbrShader final : Blocks::ComposedProgram
         auto splat = [&](const Float& value) { return float3(value, value, value); };
         auto one = float3(constant(1.f), 1.f, 1.f);
 
+        // Skin's two highlights, and the one roughness between them that its
+        // single read of the environment stands in for both with. Skin reflects
+        // what skin does whatever the material's ior; KHR_materials_specular's
+        // weight and its map still scale it.
+        const auto& skinDefaults = Blocks::defaultSkinSpecular;
+        auto tightShare = skinDefaults.tightShare;
+        auto skinSpecular =
+            Blocks::SkinSpecularValues {constant(skinDefaults.tightRoughness),
+                                        surfaceParameters[0].w(),
+                                        constant(skinDefaults.tightShare),
+                                        constant(skinDefaults.reflectance)};
+        auto skinLobeRoughness = [&](const Float& scale)
+        { return clamp(roughness * scale, Blocks::skinMinimumRoughness, 1.f); };
+        auto skinTightRoughness = skinLobeRoughness(skinSpecular.tightRoughness);
+        auto skinBroadRoughness = skinLobeRoughness(skinSpecular.broadRoughness);
+        auto betweenSkinLobes = [&](const auto& tight, const auto& broad)
+        { return tight * tightShare + broad * (1.f - tightShare); };
+        auto reflectionRoughness =
+            select(isSkin,
+                   betweenSkinLobes(skinTightRoughness, skinBroadRoughness),
+                   select(isHair,
+                          max(roughness, HairShading::smoothestReflection),
+                          roughness));
+
         auto ior = extensionFactors[1].x();
         auto iorRatio = (ior - 1.f) / (ior + 1.f);
         auto iorF0 = iorRatio * iorRatio;
@@ -898,14 +1083,21 @@ struct PbrShader final : Blocks::ComposedProgram
         auto specularStrength =
             extensionFactors[0].w() * mapSample(MaterialMap::specular).w();
         auto specularTint = select(hasSpecularExtension, specularColour, one);
-        auto specularWeight =
+        auto materialSpecularWeight =
             select(hasSpecularExtension, specularStrength, constant(1.f));
+        auto specularWeight = select(isEye,
+                                     materialSpecularWeight * (1.f - irisShare)
+                                         * EyeShading::whiteReflection,
+                                     materialSpecularWeight);
 
         auto baseRgb = wetColour.get();
         auto diffuseColour = baseRgb * (1.f - metallic);
-        auto dielectricF0 = min(splat(iorF0) * specularTint, 1.f) * specularWeight;
+        auto dielectricF0 = select(isSkin,
+                                   splat(constant(skinDefaults.reflectance)),
+                                   min(splat(iorF0) * specularTint, 1.f))
+                            * specularWeight;
         auto f0 = dielectricF0 * (1.f - metallic) + baseRgb * metallic;
-        auto f90 = splat(select(hasSpecularExtension,
+        auto f90 = splat(select(hasSpecularExtension || isEye,
                                 specularWeight * (1.f - metallic) + metallic,
                                 constant(1.f)));
         auto alphaRoughness = roughness * roughness;
@@ -1103,6 +1295,79 @@ struct PbrShader final : Blocks::ComposedProgram
             * (1.f - metallic);
         auto backNormal = n * -1.f;
 
+        // Of that share, skin lets through what its thickness leaves, red the
+        // most, and sheds the rest from its lit side as if it had no end.
+        auto skinThickness =
+            thickness * dot(fragModelScale, float3(constant(1.f), 1.f, 1.f) / 3.f);
+        auto shapePerRadius =
+            Blocks::skinShapeDistance({.scatterRadius = {1.f, 1.f, 1.f}});
+        auto unitsPerMetre = max(surfaceParameters[2].x(), 1e-6f);
+        auto skinShapeDistance =
+            surfaceParameters[0].xyz() * unitsPerMetre
+            * float3(constant(shapePerRadius.x), shapePerRadius.y, shapePerRadius.z);
+
+        // Skin's diffuse light wraps around it by its curvature, and sees a
+        // normal per channel without the bumps that light spreads across. The
+        // curvature is the vertices' (vertexCurvatures): from how the normal
+        // and the position change over a pixel it would be another one on
+        // each triangle, and show them all. Where SkinLayers spreads the light
+        // later, all of this is left out, or it would be softened twice.
+        auto writesSkinLayers = output == PbrOutput::SkinLayers;
+        auto skinCurvature =
+            var(writesSkinLayers
+                    ? constant(0.f)
+                    : clamp(fragCurvature * faceSign,
+                            0.f,
+                            SkinShading::tightestCurvaturePerMetre / unitsPerMetre));
+        auto skinScaledCurvature = skinShapeDistance * skinCurvature.get();
+        auto skinBlurredShare =
+            writesSkinLayers
+                ? splat(constant(0.f))
+                : SkinShading::blurredShare(skinShapeDistance, unitsPerMetre);
+        auto skinNormalFor = [&](const Float& blurred)
+        { return normalize(mix(n, geometricNormal, blurred)); };
+        auto skinNormals = Array<Float3, 3> {skinNormalFor(skinBlurredShare.x()),
+                                             skinNormalFor(skinBlurredShare.y()),
+                                             skinNormalFor(skinBlurredShare.z())};
+        auto skinWrappedLight = [&](const Float3& l)
+        {
+            auto cosines = float3(dot(skinNormals[0], l),
+                                  dot(skinNormals[1], l),
+                                  dot(skinNormals[2], l));
+            return SkinShading::wrappedLight(
+                shadingTables, cosines, skinScaledCurvature);
+        };
+
+        // An eye's diffuse light per unit of light: soft in the white, and in
+        // the iris gathered by the cornea on the side away from the light.
+        auto eyeCosine = [&](const Float3& l)
+        { return EyeShading::softenedCosine(dot(n, l), irisShare); };
+        auto gatheredInIris = [&](const Float3& l)
+        {
+            return Blocks::irisCaustic(irisShape,
+                                       placeOnIris,
+                                       eyeFrame.toLocal(l),
+                                       constant(Blocks::defaultIrisCausticStrength));
+        };
+
+        // Skin looks for its shadow as far off the surface as light spreads
+        // in it, where its own far side does not hide the wrapped light yet
+        // another surface still does.
+        auto widestShapeDistance =
+            max(skinShapeDistance.x(),
+                max(skinShapeDistance.y(), skinShapeDistance.z()));
+        auto wrapReach = writesSkinLayers ? 0.f : SkinShading::reachInShapeDistances;
+        auto shadowedPosition = var(select(
+            isSkin,
+            fragPosition + geometricNormal * (widestShapeDistance * wrapReach),
+            fragPosition));
+        auto shadowedNormal = var(geometricNormal);
+        auto diffuseThroughShare =
+            select(isSkin,
+                   Blocks::skinTransmission(skinThickness, skinShapeDistance)
+                       * diffuseThrough,
+                   splat(diffuseThrough));
+
         // Metallic flakes: one per cell of a grid flakeDensity cells to the
         // uv unit, present in coverage of them, each tilted at random by up
         // to the flake roughness and mirror-like. Where the cells shrink
@@ -1209,16 +1474,19 @@ struct PbrShader final : Blocks::ComposedProgram
                     auto soft = Blocks::SpotSoftShadow {.lightSize = softness.z(),
                                                         .nearPlane = softness.x(),
                                                         .farPlane = softness.y()};
-                    visibility = Blocks::sampleSoftSpotShadow(
-                        *this, lookup, soft, fragPosition, geometricNormal);
+                    visibility = Blocks::sampleSoftSpotShadow(*this,
+                                                              lookup,
+                                                              soft,
+                                                              shadowedPosition.get(),
+                                                              shadowedNormal.get());
                 },
                 [&]
                 {
                     visibility = Blocks::sampleSpotShadow(*this,
                                                           lookup,
                                                           pbrShadowFilter,
-                                                          fragPosition,
-                                                          geometricNormal);
+                                                          shadowedPosition.get(),
+                                                          shadowedNormal.get());
                 });
 
             return visibility.get();
@@ -1237,7 +1505,7 @@ struct PbrShader final : Blocks::ComposedProgram
                 .normalOffsetTexels = shadowHeader().y(),
             };
             return Blocks::samplePointShadow(
-                *this, lookup, fragPosition, geometricNormal);
+                *this, lookup, shadowedPosition.get(), shadowedNormal.get());
         };
 
         auto lightVisibility =
@@ -1250,7 +1518,10 @@ struct PbrShader final : Blocks::ComposedProgram
 
             ifThen(kind > 0.5f && kind < 1.5f,
                    [&]
-                   { visibility = cascadeShadowAt(fragPosition, geometricNormal); });
+                   {
+                       visibility = cascadeShadowAt(shadowedPosition.get(),
+                                                    shadowedNormal.get());
+                   });
             ifThen(kind > 1.5f && kind < 2.5f,
                    [&] { visibility = spotShadow(slot.y(), origin, axis); });
             ifThen(kind > 2.5f, [&] { visibility = pointShadow(origin); });
@@ -1265,6 +1536,66 @@ struct PbrShader final : Blocks::ComposedProgram
         auto directSheen = var(float3(constant(0.f), 0.f, 0.f));
         auto directFlakes = var(float3(constant(0.f), 0.f, 0.f));
         auto lightIndex = var(0u);
+
+        // Skin's diffuse light is gathered apart from everything else it sends
+        // to the eye, and joins it in one place: skinDiffuseLight below.
+        auto dark = float3(constant(0.f), 0.f, 0.f);
+        auto skinDiffuse = var(dark);
+        auto setSkinDiffuseApart = [&](const Float3& diffuseLight)
+        {
+            ifThen(isSkin, [&] { skinDiffuse += diffuseLight; });
+            return select(isSkin, dark, diffuseLight);
+        };
+
+        // Hair goes by its strands, which the mesh's tangent follows.
+        auto strand = HairShading::Strand {
+            .along = select(dot(fragTangent, fragTangent) > 1e-12f,
+                            normalize(fragTangent),
+                            upAxis),
+            .colour = baseRgb,
+            .cuticleShift = surfaceParameters[1].y()
+                            + strandDifference * HairShading::tiltVariation,
+            .normal = n,
+            .cardNormal = geometricNormal,
+            .withoutTrt = isReducedHair,
+            .none = dark};
+        auto hairRoughness =
+            HairShading::strandRoughness(wetRoughness.get())
+            * (strandDifference * HairShading::roughnessVariation + 1.f);
+
+        // A light's shadow on hair fades with the hair it crosses: read as if
+        // from several depths nearer the light, those still in the dark add up
+        // to what the hair, or anything beyond it, holds back.
+        auto shadowReads = select(isHair,
+                                  select(isReducedHair,
+                                         constant(HairShading::reducedShadowReads),
+                                         constant(HairShading::shadowReads)),
+                                  constant(1.f));
+        auto lightVisibilityThroughHair =
+            [&](const Float3& l, const Float3& origin, const Float3& axis)
+        {
+            auto visible = var(constant(0.f));
+            auto read = var(constant(0.f));
+
+            loop(read.get() < shadowReads,
+                 [&]
+                 {
+                     ifThen(isHair,
+                            [&]
+                            {
+                                auto depth = HairShading::shadowDepth(read.get(),
+                                                                      shadowReads);
+                                shadowedPosition =
+                                    fragPosition + l * (depth * unitsPerMetre);
+                                shadowedNormal = l;
+                            });
+                     visible += lightVisibility(lightIndex.get(), origin, axis)
+                                / shadowReads;
+                     read += 1.f;
+                 });
+
+            return visible.get();
+        };
 
         // What the water's surface makes of the sun's light at this point.
         auto causticSun = toUInt(causticLight.x());
@@ -1318,12 +1649,67 @@ struct PbrShader final : Blocks::ComposedProgram
 
             auto identity = float4(constant(1.f), 0.f, 0.f, 1.f);
             auto diffuseIntegral = integralFor(n, identity);
-            auto diffuseLight = radiance * diffuseColour * diffuseIntegral;
-            auto specularLight = radiance * energyCompensation
-                                 * lobe(roughness, nDotV, n, withFilm(f0), f90);
-            direct += diffuseLight + specularLight;
+            auto diffuseLight = var(radiance * diffuseColour * diffuseIntegral);
+            ifThen(isSkin,
+                   [&]
+                   {
+                       auto irradianceVector = LayeredShading::polygonIrradiance(
+                           *this, fragPosition, corners);
+                       diffuseLight =
+                           radiance * diffuseColour
+                           * SkinShading::wrappedRectLight(shadingTables,
+                                                           irradianceVector,
+                                                           skinNormals,
+                                                           skinScaledCurvature);
+                   });
+            ifThen(isEye,
+                   [&]
+                   {
+                       auto irradianceVector = LayeredShading::polygonIrradiance(
+                           *this, fragPosition, corners);
+                       auto strength = length(irradianceVector);
+                       auto l = irradianceVector / max(strength, 1e-6f);
+                       auto softening =
+                           (eyeCosine(l) - max(dot(n, l), 0.f)) * strength;
+                       diffuseLight = radiance * diffuseColour
+                                      * (softening + diffuseIntegral)
+                                      * gatheredInIris(l);
+                   });
+            auto specularLobe =
+                var(lobe(select(isSkin, skinTightRoughness, roughness),
+                         nDotV,
+                         n,
+                         withFilm(f0),
+                         f90));
+            ifThen(isSkin,
+                   [&]
+                   {
+                       auto broad = lobe(skinBroadRoughness, nDotV, n, f0, f90);
+                       specularLobe =
+                           betweenSkinLobes(specularLobe.get(), broad) * skinCavity;
+                   });
 
-            ifThen(hasTransmission, [&] { directDiffuse += diffuseLight; });
+            // All of the rectangle's light from its middle, in lobes as much
+            // wider as it is.
+            ifThen(isHair,
+                   [&]
+                   {
+                       auto irradianceVector = LayeredShading::polygonIrradiance(
+                           *this, fragPosition, corners);
+                       auto strength = length(irradianceVector);
+                       auto l = irradianceVector / max(strength, 1e-6f);
+                       auto widened =
+                           HairShading::widenedRoughness(hairRoughness, strength);
+                       diffuseLight =
+                           radiance * (strength * pi)
+                           * strand.lightFrom(
+                               l, v, widened, constant(1.f), materialOcclusion);
+                       specularLobe = dark;
+                   });
+            auto specularLight = radiance * energyCompensation * specularLobe.get();
+            direct += setSkinDiffuseApart(diffuseLight.get()) + specularLight;
+
+            ifThen(hasTransmission, [&] { directDiffuse += diffuseLight.get(); });
 
             ifThen(hasClearcoat,
                    [&]
@@ -1387,7 +1773,14 @@ struct PbrShader final : Blocks::ComposedProgram
                    });
 
             auto diffuse = (1.f - fresnel) * diffuseColour * (1.f / pi);
-            auto specular = fresnel * specularLobe.get() * energyCompensation;
+            auto skinReflection = Blocks::skinSpecular(skinSpecular,
+                                                       {nDotL, nDotV, nDotH, vDotH},
+                                                       roughness)
+                                  * (specularWeight * skinCavity);
+            auto surfaceReflection =
+                select(isSkin, splat(skinReflection), fresnel * specularLobe.get())
+                * energyCompensation;
+            auto specular = select(isHair, dark, surfaceReflection);
             auto surfaceGathers = select(lightIndex.get() == causticSun,
                                          throughWater.get(),
                                          float3(constant(1.f), 1.f, 1.f));
@@ -1398,8 +1791,8 @@ struct PbrShader final : Blocks::ComposedProgram
             ifThen(hasShadows,
                    [&]
                    {
-                       shadowing = lightVisibility(
-                           lightIndex.get(), light.position, light.direction);
+                       shadowing = lightVisibilityThroughHair(
+                           l, light.position, light.direction);
                    });
 
             // What stands between a light and the far side of a leaf, the
@@ -1427,7 +1820,20 @@ struct PbrShader final : Blocks::ComposedProgram
                    });
 
             ifThen(hasScreenOcclusion,
-                   [&] { shadowing = shadowing.get() * screenLight.get().y(); });
+                   [&]
+                   {
+                       // Skin turning away from a light is in contact with
+                       // itself alone, which the wrapped light allows for.
+                       auto facing = smoothstep(0.f, 0.2f, dot(geometricNormal, l));
+                       auto found = screenLight.get().y();
+                       auto contact =
+                           select(isHair,
+                                  1.f + (found - 1.f) * HairShading::contactShare,
+                                  found);
+                       shadowing =
+                           shadowing.get()
+                           * select(isSkin, 1.f + (contact - 1.f) * facing, contact);
+                   });
 
             auto focus = var(constant(1.f));
             ifThen(underWater && attenuation * nDotL * shadowing.get() > 0.f,
@@ -1435,6 +1841,34 @@ struct PbrShader final : Blocks::ComposedProgram
 
             auto arriving = radiance * (nDotL * shadowing.get() * focus.get());
             auto diffuseLight = var(arriving * diffuse);
+            ifThen(isSkin,
+                   [&]
+                   {
+                       auto wrapped = skinWrappedLight(l)
+                                      * SkinShading::softenedShadow(
+                                          shadowing.get(), skinBlurredShare);
+                       diffuseLight = radiance * wrapped * focus.get() * diffuse;
+                   });
+            ifThen(isEye,
+                   [&]
+                   {
+                       auto reaching = smoothstep(0.f,
+                                                  EyeShading::grazingLightEnd,
+                                                  dot(geometricNormal, l));
+                       diffuseLight = radiance * eyeCosine(l) * diffuse
+                                      * (reaching * shadowing.get() * focus.get()
+                                         * gatheredInIris(l));
+                   });
+            ifThen(isHair,
+                   [&]
+                   {
+                       diffuseLight = radiance * focus.get()
+                                      * strand.lightFrom(l,
+                                                         v,
+                                                         hairRoughness,
+                                                         shadowing.get(),
+                                                         materialOcclusion);
+                   });
 
             // Light from behind reaches a diffusely transmitting surface
             // through its far side; one behind it is not shadowed by the map,
@@ -1446,15 +1880,21 @@ struct PbrShader final : Blocks::ComposedProgram
                        auto lightInFront = dot(geometricNormal, l) > 0.f;
                        auto through = select(
                            lightInFront, shadowing.get(), behindShadowing.get());
+
+                       // Halfway to the eye says nothing of light crossing
+                       // the surface, and would darken an ear held straight
+                       // against the sun: skin goes by how the light enters.
+                       auto entering = select(
+                           isSkin, fresnelSchlick(f0, f90, behindCosine), fresnel);
                        auto transmitted = radiance * (behindCosine * through)
-                                          * (1.f - fresnel) * diffuseThroughColour
+                                          * (1.f - entering) * diffuseThroughColour
                                           * (1.f / pi);
-                       diffuseLight =
-                           diffuseLight.get()
-                           + (transmitted - diffuseLight.get()) * diffuseThrough;
+                       diffuseLight = diffuseLight.get()
+                                      + (transmitted - diffuseLight.get())
+                                            * diffuseThroughShare;
                    });
 
-            direct += diffuseLight.get() + arriving * specular;
+            direct += setSkinDiffuseApart(diffuseLight.get()) + arriving * specular;
 
             ifThen(
                 hasSheen,
@@ -1532,8 +1972,8 @@ struct PbrShader final : Blocks::ComposedProgram
         };
 
         // Lobes a light behind the shading normal can still reach.
-        auto isLitFromBehind =
-            hasTransmission || hasDiffuseTransmission || hasClearcoat;
+        auto isLitFromBehind = hasTransmission || hasDiffuseTransmission
+                               || hasClearcoat || isSkin || isEye || isHair;
 
         auto shadePunctualLight = [&](const auto& light)
         {
@@ -1599,8 +2039,9 @@ struct PbrShader final : Blocks::ComposedProgram
                 ifThen(slot.x() > 0.5f && slot.x() < 1.5f, readShadow);
             };
             ifThen(hasShadows, isShadowed);
-            direct += sun.colour * (sun.intensity * arriving * visibility.get())
-                      * diffuseColour * (1.f / pi);
+            direct += setSkinDiffuseApart(
+                sun.colour * (sun.intensity * arriving * visibility.get())
+                * diffuseColour * (1.f / pi));
         };
         auto lightFromWater = [&]
         {
@@ -1670,28 +2111,63 @@ struct PbrShader final : Blocks::ComposedProgram
             return select(hasSpecularCube, iblSpecular, shSpecular);
         };
 
+        auto strandFacing = strand.facing(v);
+        auto strandCosine = clamp(dot(strandFacing, v), 1e-4f, 1.f);
         auto ambientSpecular =
-            environmentSpecular(
-                specularNormal, nDotV, roughness, withFilm(f0), f90, true)
+            environmentSpecular(select(isHair, strandFacing, specularNormal),
+                                select(isHair, strandCosine, nDotV),
+                                reflectionRoughness,
+                                withFilm(f0),
+                                f90,
+                                true)
             * energyCompensation;
+        auto specularOcclusion = select(
+            isSkin,
+            Blocks::skinSpecularOcclusion(nDotV, occlusion, reflectionRoughness)
+                * skinCavity,
+            occlusion);
 
         // The diffuse light around the surface, occluded: the traced bounce,
         // which found its own occluders, under the material's occlusion
         // alone, or the environment's under both. What comes from behind is
         // the environment's either way, as nothing traces that side.
-        auto ambientIrradiance = select(hasTracedBounce,
-                                        bouncedRadiance * materialOcclusion,
-                                        ambientRadiance(n) * occlusion);
-        auto ambientDiffuse = ambientIrradiance * diffuseColour;
+        auto skinAmbientRadiance = float3(ambientRadiance(skinNormals[0]).x(),
+                                          ambientRadiance(skinNormals[1]).y(),
+                                          ambientRadiance(skinNormals[2]).z());
+        auto ambientIrradiance = select(
+            hasTracedBounce,
+            bouncedRadiance * materialOcclusion,
+            select(isSkin, skinAmbientRadiance, ambientRadiance(n)) * occlusion);
+        auto ambientDiffuse =
+            ambientIrradiance
+            * select(isHair, strand.scatteredAmbient(v), diffuseColour);
+
+        // The light behind hair, where it thins out towards its outline.
+        auto hairEdge = (1.f - nDotV) * (1.f - nDotV);
+        auto ambientThroughHair =
+            select(isHair,
+                   ambientRadiance(-v) * baseRgb
+                       * (hairEdge * occlusion * HairShading::ambientThroughEdge),
+                   dark);
         auto ambientFromBehind =
             ambientRadiance(backNormal) * diffuseThroughColour * occlusion;
-        auto ambientDiffuseLight = select(
-            hasDiffuseTransmission,
-            ambientDiffuse + (ambientFromBehind - ambientDiffuse) * diffuseThrough,
-            ambientDiffuse);
-        auto ambient = ambientDiffuseLight + ambientSpecular * occlusion;
+        auto ambientDiffuseLight =
+            select(hasDiffuseTransmission,
+                   ambientDiffuse
+                       + (ambientFromBehind - ambientDiffuse) * diffuseThroughShare,
+                   ambientDiffuse);
+        auto ambient = setSkinDiffuseApart(ambientDiffuseLight)
+                       + ambientSpecular * specularOcclusion + ambientThroughHair;
 
-        auto lit = direct.get() + ambient + emissive;
+        // All of skin's diffuse light, its colour and what came through from
+        // behind included: what light spreading under the skin would soften.
+        auto skinDiffuseLight = skinDiffuse.get();
+
+        auto litBesideSkinDiffuse = direct.get() + ambient + emissive;
+        auto lit = writesSkinLayers ? litBesideSkinDiffuse
+                                    : select(isSkin,
+                                             litBesideSkinDiffuse + skinDiffuseLight,
+                                             litBesideSkinDiffuse);
 
         // As glTF-Sample-Viewer does, the light through the surface is the
         // opaque scene where the view ray leaves the volume, projected to the
@@ -1804,14 +2280,48 @@ struct PbrShader final : Blocks::ComposedProgram
 
         auto linear = haze.applyTo(
             select(isUnlit, baseRgb, shaded), cameraPosition, fragPosition);
+
+        if (writesSkinLayers)
+        {
+            // The layers over the skin and the haze dim its diffuse light as
+            // they dim the rest, so they join its colour.
+            auto underLayers =
+                select(hasSheen, splat(sheenScale), one)
+                * select(hasFlakes, splat(1.f - flakeWeight), one)
+                * select(hasClearcoat, 1.f - clearcoatFactor * coatFresnel, one);
+            auto throughHaze = 1.f - haze.amountAt(cameraPosition, fragPosition);
+            auto radius = surfaceParameters[0].xyz();
+            auto viewDepth = (viewProjection * float4(fragPosition, 1.f)).w();
+
+            // A cavity shades the light that spreads into it as it does any
+            // other, so part of its occlusion stays with the colour. All of it
+            // in the light would be spread away, and nostrils and the line
+            // between the lips would fill with the light around them. All of it
+            // in the colour would make a lamp that shines into a deep corner
+            // glow around it, as the light is divided by this.
+            auto cavity = max(sqrt(max(occlusion, 0.f)), 0.3f);
+            auto skinColour = max(diffuseColour * cavity, 1e-3f);
+
+            setFragment(
+                skinLightTarget,
+                float4(skinDiffuseLight / skinColour, viewDepth / unitsPerMetre));
+            setFragment(skinColourTarget,
+                        float4(skinColour * underLayers * throughHaze,
+                               max(radius.x(), max(radius.y(), radius.z()))));
+            setFragment(skinShineTarget, float4(linear, 1.f));
+            return;
+        }
+
+        auto encodeForDisplay = overrideConstant<Bool>("encodeForDisplay", false);
         auto displayed = Blocks::Shading::gammaEncode(clamp(linear, 0.f, 1.f), 2.2f);
         auto stored = Blocks::Shading::compressForResolve(linear, resolveWeight);
-        auto output = select(encodeForDisplay, displayed, stored);
+        auto shown = select(encodeForDisplay, displayed, stored);
 
-        setFragment(float4(output, alpha));
+        setFragment(float4(shown, alpha));
     }
 
     const PbrShadingRate shadingRate;
+    const PbrOutput output;
 
 private:
     // Per-sample shading is asked of every varying that changes over a

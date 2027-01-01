@@ -3,6 +3,8 @@
 #include "FightBasics.h"
 #include "FightClock.h"
 
+#include <functional>
+
 namespace OverclockDemo
 {
 // Something of one fighter's that meets a place on another at one time. The
@@ -66,6 +68,9 @@ struct FightMoment
 };
 
 FightMoment fightAt(double seconds);
+
+// A Placement's trail behind hips that have moved this way.
+Vec3 clothTrail(const std::function<Vec3(double)>& hips, double time);
 
 // Whether a foot stands on the ground: then it must not slide.
 bool isFootPlanted(int fighter, Side side, double seconds);

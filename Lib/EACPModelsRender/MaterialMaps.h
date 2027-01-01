@@ -7,7 +7,7 @@ namespace EACPModels::Render
 {
 namespace GPU = eacp::GPU;
 
-// The KHR_materials_* textures. PbrShader has one texture slot left for all
+// The material extensions' textures. PbrShader has one texture slot left for all
 // of them, so each material's are resampled to one size and stacked as the
 // layers of a Texture2DArray, each map keeping its own texCoord set,
 // KHR_texture_transform and layer. The array samples through one declared
@@ -29,10 +29,11 @@ enum class MaterialMap
     iridescenceThickness,
     diffuseTransmission,
     diffuseTransmissionColour,
+    detailNormal,
     height
 };
 
-constexpr int materialMapCount = 15;
+constexpr int materialMapCount = 16;
 
 // PbrShader's materialMapUvs matrices: two maps to a matrix.
 constexpr int materialMapUvMatrices = (materialMapCount + 1) / 2;

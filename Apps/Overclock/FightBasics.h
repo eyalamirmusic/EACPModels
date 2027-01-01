@@ -12,6 +12,13 @@ inline constexpr auto warden = 1;
 inline constexpr auto wardenCount = 6;
 inline constexpr auto fighterCount = 1 + wardenCount;
 
+// One of the characters of a model that holds several.
+struct CharacterStart
+{
+    int firstNode = 0;
+    std::string_view rigName;
+};
+
 inline constexpr auto pavementHeight = 0.11f;
 
 // The guard's feet belong to the footwork; a move's own feet are added to it.
@@ -47,6 +54,15 @@ inline float groundAt(const Vec3& place)
         return pavementHeight;
 
     return camber * std::max(away - level, 0.f);
+}
+
+// On the ground at the footing, however high the footing itself is.
+inline Placement placementOn(const Footing& footing, float scale)
+{
+    const auto& place = footing.position;
+    return {.position = {place.x, groundAt(place), place.z},
+            .heading = footing.heading,
+            .scale = scale};
 }
 
 inline Stance onGuard()

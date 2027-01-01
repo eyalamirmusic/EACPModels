@@ -101,6 +101,7 @@ std::string importAnimations(const cgltf_data& data, Model& model)
         auto& animation = model.animations.emplace_back();
         if (source.name)
             animation.name = source.name;
+        animation.extras = readExtras(data, source.extras);
         for (const auto& input: Span(source.samplers, source.samplers_count))
         {
             auto& sampler = animation.samplers.emplace_back();

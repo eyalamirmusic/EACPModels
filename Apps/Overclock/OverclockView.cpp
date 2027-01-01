@@ -11,7 +11,8 @@ namespace OverclockDemo
 OverclockView::OverclockView(OverclockQuality qualityToUse,
                              const BenchSettings& benchSettings,
                              double startSeconds,
-                             bool settingsOpen)
+                             bool settingsOpen,
+                             const RehearsalPlan& plan)
     : quality(qualityToUse)
     , options(makeFightOptions(qualityToUse))
     , resolution(overclockPixelBudget(qualityToUse))
@@ -22,14 +23,14 @@ OverclockView::OverclockView(OverclockQuality qualityToUse,
     setGrabsFocusOnMouseDown(true);
     navigation.sensitivity = 0.5f;
     options.effects = {&circuit};
-    addLoading(startSeconds);
+    addLoading(startSeconds, plan);
     loading.applyBenchSettings(benchSettings);
     setContinuous(true);
     applySettings(benchSettings);
     settings.setOpen(settingsOpen);
 }
 
-void OverclockView::addLoading(double startSeconds)
+void OverclockView::addLoading(double startSeconds, const RehearsalPlan& plan)
 {
     struct Imported
     {
@@ -69,12 +70,20 @@ void OverclockView::addLoading(double startSeconds)
                                  std::move(imported->warden),
                                  std::move(imported->baton));
         },
-        [this](FightModel loaded)
+        [this, plan](FightModel loaded)
         {
-            scene.emplace(std::move(loaded), quality);
+            scene.emplace(std::move(loaded), quality, plan);
+
+            if (auto faults = scene->findFaults(); !faults.empty())
+                loading.fail("The captured fight does not work out:\n" + faults);
+
             renderer.setReflectionProbe(streetReflections(quality));
         },
         4.f);
+
+    if (plan.isFight)
+        addPerforming();
+
     loading.addWork(
         "Lighting the lamps",
         [] { return Blocks::Atmosphere {blueHourSky()}; },
@@ -96,6 +105,24 @@ void OverclockView::addLoading(double startSeconds)
         heldAtStart = false;
         return true;
     };
+}
+
+void OverclockView::addPerforming()
+{
+    // Under four seconds of the whole loop in each.
+    constexpr auto shares = 24;
+    constexpr auto weightInAll = 8.f;
+
+    for (int i = 0; i < shares; ++i)
+        loading.addWork(
+            "Fighting it out",
+            [this, i]
+            {
+                scene->performShare(i, shares);
+                return true;
+            },
+            [](bool) {},
+            weightInAll / shares);
 }
 
 void OverclockView::applySettings(const BenchSettings& benchSettings)
@@ -130,10 +157,20 @@ void OverclockView::cut()
     shot = currentShot();
 }
 
+const CapturedPair* OverclockView::getCapturedPair() const
+{
+    return scene ? scene->getCapturedPair() : nullptr;
+}
+
 CameraShot OverclockView::currentShot() const
 {
     if (!flying)
+    {
+        if (const auto* pair = getCapturedPair())
+            return rehearsalShotAt(*pair, seconds);
+
         return FightCameras::at(seconds);
+    }
 
     auto free = CameraShot {};
     free.camera = orbit.sceneCamera();
@@ -153,6 +190,9 @@ void OverclockView::followShot()
 
 void OverclockView::showShot(int wanted)
 {
+    if (getCapturedPair() != nullptr)
+        return;
+
     flying = false;
     jumpTo(FightCameras::secondsAt(wrapIndex(wanted, FightCameras::shotCount())));
 }
@@ -258,19 +298,20 @@ void OverclockView::renderScene(GPU::Frame& frame)
     setLens(options, shot, pictureHeight);
     setShutter(options, frameSeconds, pictureHeight);
     options.depthOfField.enabled &= wantsDepthOfField;
-    circuit.settings.wipeCentre = circuitCentreAt(seconds);
-    showCircuitAt(circuit.settings, seconds, shot.camera.eye);
-    circuit.settings.tints = fighterTintsAt(seconds);
+    auto streetTime = scene->streetTimeAt(seconds);
+    circuit.settings.wipeCentre = circuitCentreAt(streetTime);
+    showCircuitAt(circuit.settings, streetTime, shot.camera.eye);
+    circuit.settings.tints = fighterTintsAt(streetTime);
 
-    if (auto patch = circuitPatchAt(seconds); patch.radius > 0.f)
+    if (auto patch = circuitPatchAt(streetTime); patch.radius > 0.f)
     {
         circuit.settings.wipeCentre = patch.centre;
         circuit.settings.wipeRadius = patch.radius;
     }
 
-    options.particles = wallDustAt(seconds);
+    options.particles = wallDustAt(streetTime);
 
-    for (const auto& glow: scene->shardGlowAt(seconds))
+    for (const auto& glow: scene->shardGlowAt(streetTime))
         options.particles.add(glow);
 
     auto pictureWidth = frame.pixelSize().x;

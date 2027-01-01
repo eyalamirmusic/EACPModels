@@ -4,6 +4,7 @@
 
 #include "../Deformation.h"
 #include "../GpuModel.h"
+#include "HairShading.h"
 #include "PbrShader.h"
 
 #include <EACPModelsBlocks/GBuffer/GBufferEncoding.h>
@@ -24,14 +25,16 @@ namespace EACPModels::Render
 // weights both times, so their own motion does not.
 //
 // parameters: [0] base colour factor, [1] the base colour UvTransform row 0
-// in xyz with the texCoord set in w, [2] row 1 in xyz, [3] (alpha cutoff or 0
+// in xyz with the texCoord set in w, [2] row 1 in xyz with hairAlphaStep's value
+// in w, which the isHair variant cuts out by, [3] (alpha cutoff or 0
 // when not masked, morph target count, roughness factor, height scale in
 // metres). roughnessUv: the metallic-roughness UvTransform, row 0 with the
 // texCoord set in w, then row 1. In the hasParallax variant the base colour
 // and roughness read through the same parallax offset as PbrShader's, from
 // heightMaps (the material's MaterialMap array) at heightUv: the height map's
 // UvTransform row 0 with the texCoord set in w, then row 1 with its layer (-1
-// for none) in w.
+// for none) in w. baseColourSize is that texture's in texels, a uniform for the
+// reason PbrShader::surfaceParameters gives.
 struct GBufferShader final : Blocks::ComposedProgram
 {
     GPU::Uniform<GPU::SamplerBinding> baseColourSampler;
@@ -54,6 +57,7 @@ struct GBufferShader final : Blocks::ComposedProgram
 
     GPU::Uniform<GPU::Float4x4> parameters;
     GPU::Uniform<GPU::Float2x4> roughnessUv;
+    GPU::Uniform<GPU::Float2> baseColourSize;
 
     GPU::Uniform<GPU::Texture2DArray> heightMaps;
     GPU::Uniform<GPU::Float2x4> heightUv;
@@ -96,6 +100,7 @@ struct GBufferShader final : Blocks::ComposedProgram
                         previousViewProjection,
                         parameters,
                         roughnessUv,
+                        baseColourSize,
                         heightMaps,
                         heightUv,
                         cameraPosition)
@@ -143,6 +148,7 @@ struct GBufferShader final : Blocks::ComposedProgram
         auto hasMorphTargets = overrideConstant<Bool>("hasMorphTargets", false);
         auto isMasked = overrideConstant<Bool>("alphaMasked", false);
         auto hasParallax = overrideConstant<Bool>("hasParallax", false);
+        auto isHair = overrideConstant<Bool>("isHair", false);
 
         auto restPosition = vertexInput(&GpuVertex::position);
         auto restNormal = vertexInput(&GpuVertex::normal);
@@ -319,7 +325,17 @@ struct GBufferShader final : Blocks::ComposedProgram
         auto alpha = mapAlpha * parameters[0].w() * fragColour.w();
         auto cutoff = parameters[3].x();
 
-        ifThen(isMasked && alpha < cutoff, [this] { discard(); });
+        auto hairIsCutAway =
+            HairShading::isCutAway(alpha,
+                                   cutoff,
+                                   parameters[2].w(),
+                                   fragmentCoordinate().xy(),
+                                   length(fragPosition - cameraPosition),
+                                   baseUv,
+                                   baseColourSize);
+        auto isCutAway = select(isHair, hairIsCutAway, alpha < cutoff);
+
+        ifThen(isMasked && isCutAway, [this] { discard(); });
 
         auto mrUv = uvFor(roughnessUv[0], roughnessUv[1]);
         auto mrTexel =
@@ -374,6 +390,10 @@ struct GBufferShader final : Blocks::ComposedProgram
         auto texels = Blocks::makeGBufferTexels(
             writtenNormal.get(), writtenRoughness.get(), currentClip, previousClip);
         texels.motion = Blocks::withResponsiveness(texels.motion, ringing.get());
+        auto isDithered = isHair && parameters[2].w() > 0.5f;
+        texels.motion = select(isDithered,
+                               float4(texels.motion.xyz(), Blocks::ditheredCoverage),
+                               texels.motion);
         Blocks::writeGBufferTexels(*this, texels);
     }
 };

@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Extras.h"
+
 #include "../Common.h"
 
 #include <string>
@@ -42,5 +44,6 @@ struct Animation
     std::string name;
     Vector<AnimationChannel> channels;
     Vector<AnimationSampler> samplers;
+    Extras extras;
 };
 } // namespace EACPModels
